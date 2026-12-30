@@ -44,6 +44,7 @@
 #include <linux/string.h>
 #include <linux/sysfs.h>
 #include <linux/uaccess.h>
+#include <linux/unaligned.h>
 #include <linux/workqueue.h>
 
 #include "bcm6856_pon.h"
@@ -298,6 +299,21 @@ bcm6856_pon_bob_optical_class(const struct bcm6856_pon_dev *pon)
 		       BCM6856_BOB_OPT_COMBO_DUAL_WDM;
 	}
 
+	/*
+	 * Authoritative optical wavelength from verified FiberHome `fiberhomebdbob`
+	 * SFF-8472 A0h table (e.g. HG5382A3 GN28L95 / UX3361 / GN25L96 are all
+	 * 1310 nm 2.5G GPON/1G EPON optics even when using a Semtech 28L95 chip!).
+	 */
+	if (pon->bob.cal.fmt == BCM6856_CAL_FMT_FH_BINARY &&
+	    pon->bob.cal.fh_wavelength_nm) {
+		if (pon->bob.cal.fh_wavelength_nm >= 1290U &&
+		    pon->bob.cal.fh_wavelength_nm <= 1330U)
+			return BCM6856_BOB_OPT_2P5G_1490_1310;
+		if (pon->bob.cal.fh_wavelength_nm >= 1250U &&
+		    pon->bob.cal.fh_wavelength_nm <= 1285U)
+			return BCM6856_BOB_OPT_10G_ASYM_1577_1270;
+	}
+
 	chip = pon->factory.bob_chiptype;
 	if (!chip || !chip[0])
 		return pon->bob.present ? BCM6856_BOB_OPT_10G_ASYM_1577_1270 :
@@ -314,6 +330,7 @@ bcm6856_pon_bob_optical_class(const struct bcm6856_pon_dev *pon)
 		return BCM6856_BOB_OPT_10G_ASYM_1577_1270;
 
 	if (pon_contains_ci(chip, "25L") || pon_contains_ci(chip, "3320") ||
+	    pon_contains_ci(chip, "3361") || pon_contains_ci(chip, "3363") ||
 	    pon_contains_ci(chip, "7570") || pon_contains_ci(chip, "5177") ||
 	    pon_contains_ci(chip, "GPON") || pon_contains_ci(chip, "EPON") ||
 	    pon_contains_ci(chip, "2G5") || pon_contains_ci(chip, "2.5G") ||
@@ -1711,6 +1728,54 @@ static bool bcm6856_ploam_o7_and_cal_selftest(void)
 	scnprintf((char *)synth_blob, GN28L97B_CAL_HDR_LEN, "<crc=0x%08X>", crc);
 
 	if (bcm6856_pon_bob_validate_cal_blob(synth_blob, pos) >= 0)
+		goto out;
+
+	/* 6. Valid FiberHome `fiberhomebdbob` binary blob (IEEE CRC32 + OEM alt CRC32) */
+	memset(synth_blob, 0, FH_BOB_TOTAL_SIZE);
+	memcpy(synth_blob, "fiberhomebdbob\0", FH_BOB_MAGIC_LEN);
+	memcpy(synth_blob + FH_BOB_OFF_VERSION, "202601010000ST", 14);
+	synth_blob[FH_BOB_OFF_CHIP_ID] = FH_BOB_CHIP_UX3361;
+	put_unaligned_le32(FH_BOB_PAYLOAD_SIZE, synth_blob + FH_BOB_OFF_DATA_SIZE);
+	put_unaligned_le32(FH_BOB_HDR_SIZE, synth_blob + FH_BOB_OFF_HDR_SIZE);
+	synth_blob[FH_BOB_HDR_SIZE + FH_BOB_PAY_A0] = 0x03;
+	synth_blob[FH_BOB_HDR_SIZE + FH_BOB_PAY_A0 + 0x3c] = 0x05;
+	synth_blob[FH_BOB_HDR_SIZE + FH_BOB_PAY_A0 + 0x3d] = 0x1e; /* 1310 nm */
+	for (r = 0; r < 128; r++) {
+		u8 v = (u8)((r * 7U + 0x11U) & 0xffU);
+
+		synth_blob[FH_BOB_HDR_SIZE + FH_BOB_PAY_A2_LOWER + r] = v;
+		synth_blob[FH_BOB_HDR_SIZE + FH_BOB_PAY_LUT0 + r] = (u8)(v ^ 0x55U);
+		synth_blob[FH_BOB_HDR_SIZE + FH_BOB_PAY_LUT1 + r] = (u8)(v ^ 0xa3U);
+		synth_blob[FH_BOB_HDR_SIZE + FH_BOB_PAY_LUT2 + r] = (u8)(v ^ 0x3cU);
+	}
+	/* Standard IEEE CRC32 (~crc32_le(~0U, ...)) */
+	crc = ~crc32_le(~0U, synth_blob + FH_BOB_HDR_SIZE, FH_BOB_PAYLOAD_SIZE);
+	put_unaligned_le32(crc, synth_blob + FH_BOB_OFF_DATA_CRC);
+	crc = ~crc32_le(~0U, synth_blob, FH_BOB_OFF_HDR_CRC);
+	put_unaligned_le32(crc, synth_blob + FH_BOB_OFF_HDR_CRC);
+	if (bcm6856_pon_bob_validate_cal_blob(synth_blob, FH_BOB_TOTAL_SIZE) != 0)
+		goto out;
+
+	/* OEM alternate seed (~crc32_le(0U, ...)) + bit-flip rejection */
+	synth_blob[FH_BOB_OFF_CHIP_ID] = 0x00; /* GN28L95 */
+	crc = ~crc32_le(0U, synth_blob + FH_BOB_HDR_SIZE, FH_BOB_PAYLOAD_SIZE);
+	put_unaligned_le32(crc, synth_blob + FH_BOB_OFF_DATA_CRC);
+	crc = ~crc32_le(0U, synth_blob, FH_BOB_OFF_HDR_CRC);
+	put_unaligned_le32(crc, synth_blob + FH_BOB_OFF_HDR_CRC);
+	if (bcm6856_pon_bob_validate_cal_blob(synth_blob, FH_BOB_TOTAL_SIZE) != 0)
+		goto out;
+
+	synth_blob[FH_BOB_HDR_SIZE + FH_BOB_PAY_LUT0] ^= 0x01;
+	if (bcm6856_pon_bob_validate_cal_blob(synth_blob, FH_BOB_TOTAL_SIZE) >= 0)
+		goto out;
+
+	/* 7. Valid-CRC FiberHome blob with erased all-0xFF LUT page must be rejected */
+	memset(synth_blob + FH_BOB_HDR_SIZE + FH_BOB_PAY_LUT0, 0xff, 128);
+	crc = ~crc32_le(~0U, synth_blob + FH_BOB_HDR_SIZE, FH_BOB_PAYLOAD_SIZE);
+	put_unaligned_le32(crc, synth_blob + FH_BOB_OFF_DATA_CRC);
+	crc = ~crc32_le(~0U, synth_blob, FH_BOB_OFF_HDR_CRC);
+	put_unaligned_le32(crc, synth_blob + FH_BOB_OFF_HDR_CRC);
+	if (bcm6856_pon_bob_validate_cal_blob(synth_blob, FH_BOB_TOTAL_SIZE) >= 0)
 		goto out;
 
 	ok = true;
@@ -3788,7 +3853,7 @@ static ssize_t status_show(struct kobject *kobj,
 		       "watchdog_ticks=%llu\n"
 		       "safety_trips=%llu\n",
 		       pon->soc ? pon->soc->soc_name : "BCM68560_B1",
-		       pon_is_sfp(pon) ? "sfp_sff8472" : "gn28l97b_bob",
+		       bcm6856_pon_bob_trx_type_str(pon),
 		       pon->enabled ? 1U : 0U,
 		       bcm6856_pon_mode_str(pon->mode),
 		       pon->active_mode == BCM6856_PON_MODE_OFF ? "none" :
@@ -3895,10 +3960,14 @@ static ssize_t optical_show(struct kobject *kobj,
 		       "p80_status_reg=0x%02x\n"
 		       "critical_alarm=%u\n",
 		       b->present ? 1U : 0U,
-		       pon_is_sfp(pon) ? (b->sfp_part[0] ? b->sfp_part : "SFP+") : "GN28L97B",
-		       pon_is_sfp(pon) ? "sfp_sff8472" : "gn28l97b_bob",
-		       pon_is_sfp(pon) ? (b->sfp_vendor[0] ? b->sfp_vendor : "-") : "Semtech",
-		       pon_is_sfp(pon) ? (b->sfp_rev[0] ? b->sfp_rev : "-") : "-",
+		       bcm6856_pon_bob_part_str(pon),
+		       bcm6856_pon_bob_trx_type_str(pon),
+		       pon_is_sfp(pon) ? (b->sfp_vendor[0] ? b->sfp_vendor : "-") :
+		       pon_is_fh_bob(pon) ? (b->cal.fh_vendor[0] ? b->cal.fh_vendor : "FiberHome") :
+		       "Semtech",
+		       pon_is_sfp(pon) ? (b->sfp_rev[0] ? b->sfp_rev : "-") :
+		       pon_is_fh_bob(pon) ? (b->cal.fh_version[0] ? b->cal.fh_version : "-") :
+		       "-",
 		       pon_is_sfp(pon) ? (b->sfp_sn[0] ? b->sfp_sn : "-") : (pon->factory.bob_fcsn[0] ? pon->factory.bob_fcsn : "-"),
 		       b->addr,
 		       b->calibrated ? 1U : 0U,
@@ -4914,7 +4983,7 @@ static int dbg_ddm_raw_show(struct seq_file *s, void *unused)
 	(void)bcm6856_pon_bob_poll_ddm(pon);
 
 	seq_printf(s, "%s I2C0 addr=0x%02x present=%u calibrated=%u cal_src=%s crc=0x%08x\n",
-		   pon_is_sfp(pon) ? (pon->bob.sfp_part[0] ? pon->bob.sfp_part : "SFP+") : "GN28L97B",
+		   bcm6856_pon_bob_part_str(pon),
 		   pon->bob.addr, pon->bob.present ? 1U : 0U,
 		   pon->bob.calibrated ? 1U : 0U,
 		   pon->bob.cal.source, pon->bob.cal.active_crc);
@@ -5335,9 +5404,10 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	schedule_delayed_work(&pon->watchdog_work, HZ);
 
 	dev_info(&pdev->dev,
-		 "%s pure-source PON MAC driver ready (trx=%s board=%s sn=%s cal=%s/%d xrdp=%u laser=OFF)\n",
+		 "%s pure-source PON MAC driver ready (trx=%s/%s board=%s sn=%s cal=%s/%d xrdp=%u laser=OFF)\n",
 		 soc->soc_name,
-		 pon_is_sfp(pon) ? "sfp+" : "gn28l97b",
+		 bcm6856_pon_bob_trx_type_str(pon),
+		 bcm6856_pon_bob_part_str(pon),
 		 pon->factory.board_id, pon->serial_number,
 		 pon->bob.cal.source, pon->bob.calibrated ? 1 : 0,
 		 pon->xrdp_registered ? 1U : 0U);

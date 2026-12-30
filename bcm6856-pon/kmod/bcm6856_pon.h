@@ -270,6 +270,48 @@
 #define BCM6856_POWER_MDBM_DARK		(-99999)
 
 /* -------------------------------------------------------------------------
+ * FiberHome `fiberhomebdbob` Binary BOSA Calibration Container (2048 bytes)
+ * Used on FiberHome HG5382A3 (UX3361/UX3363, GN28L95, GN25L96, GN28L96, GN28L98)
+ * ------------------------------------------------------------------------- */
+#define FH_BOB_MAGIC			"fiberhomebdbob\0"
+#define FH_BOB_MAGIC_LEN		16U
+#define FH_BOB_HDR_SIZE			0x80U
+#define FH_BOB_PAYLOAD_SIZE		0x780U
+#define FH_BOB_TOTAL_SIZE		(FH_BOB_HDR_SIZE + FH_BOB_PAYLOAD_SIZE)
+
+#define FH_BOB_OFF_VERSION		0x10U
+#define FH_BOB_VERSION_LEN		32U
+#define FH_BOB_OFF_CHIP_ID		0x30U
+#define FH_BOB_OFF_DATA_SIZE		0x70U
+#define FH_BOB_OFF_DATA_CRC		0x74U
+#define FH_BOB_OFF_HDR_SIZE		0x78U
+#define FH_BOB_OFF_HDR_CRC		0x7cU
+
+/* Payload-relative offsets (file offset minus 0x80) */
+#define FH_BOB_PAY_A0			0x000U	/* 256 B SFF-8472 A0h */
+#define FH_BOB_PAY_A2_LOWER		0x100U	/* 128 B A2h 0x00..0x7F */
+#define FH_BOB_PAY_A2_P00		0x180U	/* 128 B A2h Page 0x00 0x80..0xFF */
+#define FH_BOB_PAY_LUT0			0x200U	/* 128 B chip LUT page 0 */
+#define FH_BOB_PAY_LUT1			0x280U	/* 128 B chip LUT page 1 */
+#define FH_BOB_PAY_LUT2			0x300U	/* 128 B chip LUT page 2 */
+#define FH_BOB_PAY_LUT3			0x380U	/* 128 B chip LUT page 3 */
+#define FH_BOB_PAY_LUT4			0x400U	/* 128 B chip LUT page 4 */
+#define FH_BOB_PAY_LUT5			0x480U	/* 128 B chip LUT page 5 */
+#define FH_BOB_PAY_LUT6			0x500U	/* 128 B chip LUT page 6 */
+
+/* FiberHome BOSA chip IDs (header[0x30] and I2C getchipid) */
+#define FH_BOB_CHIP_UX3320		0x20U
+#define FH_BOB_CHIP_GN25L95		0x25U
+#define FH_BOB_CHIP_GN28L95		0x28U
+#define FH_BOB_CHIP_UX3320C		0x2cU
+#define FH_BOB_CHIP_UX3361		0x2eU	/* UX3361 / UX3363 */
+#define FH_BOB_CHIP_GN28L96		0x86U
+#define FH_BOB_CHIP_GN25L96		0x96U
+#define FH_BOB_CHIP_GN28L98		0x98U
+#define FH_BOB_CHIP_GN25L99		0x99U
+#define FH_BOB_CHIP_UNKNOWN		0xffU
+
+/* -------------------------------------------------------------------------
  * OMCI / OAM chardevs, PLOAM log, GEM / T-CONT / VLAN / LLID sizing
  * ------------------------------------------------------------------------- */
 #define BCM6856_OMCI_FRAME_MIN		14U
@@ -321,6 +363,13 @@ enum bcm6856_bob_optical_class {
 enum bcm6856_trx_type {
 	BCM6856_TRX_GN28L97B_BOB = 0,
 	BCM6856_TRX_SFP_SFF8472 = 1,
+	BCM6856_TRX_FIBERHOME_BOB = 2,
+};
+
+enum bcm6856_bob_cal_fmt {
+	BCM6856_CAL_FMT_NONE = 0,
+	BCM6856_CAL_FMT_GN28L97B_ASCII = 1,
+	BCM6856_CAL_FMT_FH_BINARY = 2,
 };
 
 enum bcm685xx_pon_soc_id {
@@ -366,6 +415,7 @@ struct bcm6856_bob_cal {
 	bool valid;
 	bool primary_valid;
 	bool backup_valid;
+	enum bcm6856_bob_cal_fmt fmt;
 	u32 primary_crc;
 	u32 backup_crc;
 	u32 active_crc;
@@ -375,6 +425,15 @@ struct bcm6856_bob_cal {
 	u8 table_81[GN28L97B_PAGE_SIZE];
 	u8 table_82[GN28L97B_PAGE_SIZE];
 	u8 table_83[GN28L97B_PAGE_SIZE];
+
+	/* FiberHome `fiberhomebdbob` binary calibration fields */
+	u8 fh_chip_id;
+	u16 fh_wavelength_nm;
+	u32 fh_hdr_crc;
+	char fh_version[FH_BOB_VERSION_LEN];
+	char fh_vendor[17];
+	char fh_part[17];
+	u8 fh_payload[FH_BOB_PAYLOAD_SIZE];
 };
 
 struct bcm6856_bob_state {
@@ -382,6 +441,8 @@ struct bcm6856_bob_state {
 	u16 addr;
 	u16 sfp_a0_addr;
 	enum bcm6856_trx_type trx_type;
+	u8 fh_hw_chip_id;
+	u8 fh_active_chip_id;
 	bool present;
 	bool sfp_mod_present;
 	bool sfp_a0_valid;
@@ -810,6 +871,11 @@ static inline bool pon_is_sfp(const struct bcm6856_pon_dev *pon)
 	return pon && pon->bob.trx_type == BCM6856_TRX_SFP_SFF8472;
 }
 
+static inline bool pon_is_fh_bob(const struct bcm6856_pon_dev *pon)
+{
+	return pon && pon->bob.trx_type == BCM6856_TRX_FIBERHOME_BOB;
+}
+
 /* Helpers in bcm6856_pon_main.c */
 const char *bcm6856_pon_mode_str(enum bcm6856_pon_mode mode);
 int bcm6856_pon_parse_mode(const char *s, enum bcm6856_pon_mode *out);
@@ -846,6 +912,9 @@ void bcm6856_pon_resolve_pending_gems_locked(struct bcm6856_pon_dev *pon,
 
 /* bcm6856_pon_bob.c */
 s32 bcm6856_pon_uw01_to_mdbm(u16 raw_0p1uw);
+const char *bcm6856_pon_fh_chip_name(u8 chip_id);
+const char *bcm6856_pon_bob_trx_type_str(const struct bcm6856_pon_dev *pon);
+const char *bcm6856_pon_bob_part_str(const struct bcm6856_pon_dev *pon);
 int bcm6856_pon_bob_validate_cal_blob(const u8 *raw, size_t raw_len);
 int bcm6856_pon_bob_load_nvmem_cal(struct bcm6856_pon_dev *pon);
 int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon);

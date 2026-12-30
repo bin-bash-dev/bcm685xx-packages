@@ -588,7 +588,7 @@ function detect_optical_caps(chip, kv) {
 			modes = [ 'auto', 'xgpon', 'epon-d10g' ];
 			if (wavelength == '') wavelength = '1577/1270nm';
 			if (tx_cap == '') tx_cap = '2.5g_asym_1577_1270nm';
-		} else if (c != '' && match(c, /25L|3320|7570|5177|GPON|EPON|2\.5G|2G5|1G/)) {
+		} else if (c != '' && match(c, /25L|3320|3361|3363|7570|5177|GPON|EPON|2\.5G|2G5|1G/)) {
 			opt_class = '2p5g_1490_1310';
 			modes = [ 'auto', 'gpon', 'epon' ];
 			if (wavelength == '') wavelength = '1490/1310nm';

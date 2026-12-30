@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * Semtech GN28L97B 10G PON BoB (I2C0 0x51), NVMEM Factory Calibration Loader,
+ * Optical Transceiver (BoB / SFP+) Driver, NVMEM Factory Calibration Loader,
  * SFF-8472 DDM Telemetry, and Hardware Eye-Safety Laser Interlock.
+ *
+ * Supported transceivers:
+ *   - Semtech GN28L97B BoB (Tianyi TEWA-1108V, ASCII `<crc=0xXXXXXXXX>` tables)
+ *   - FiberHome `fiberhomebdbob` 2048-byte binary BoB (HG5382A3: UX3361/UX3363,
+ *     GN28L95, GN25L96, GN28L96, GN28L98_A0)
+ *   - Standard SFF-8472 SFP+ cages (Sony NSD-G3000T)
  *
  * ZERO embedded calibration tables: factory LUTs are read exclusively at
  * runtime from UBI `factory` NVMEM cells (`bosa_calibration` / backup) and
- * verified via IEEE 802.3 CRC32 before programming GN28L97B.
+ * verified via CRC32 before programming the BOSA transceiver.
  */
 
 #include <linux/bcm6856_xrdp_offload.h>
@@ -20,6 +26,7 @@
 #include <linux/of.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/unaligned.h>
 
 #include "bcm6856_pon.h"
 
@@ -215,10 +222,190 @@ static int bob_write_runtime_password(struct bcm6856_pon_dev *pon)
 	return bob_i2c_write(pon, GN28L97B_REG_PASSWD, pwd, sizeof(pwd));
 }
 
+const char *bcm6856_pon_fh_chip_name(u8 chip_id)
+{
+	switch (chip_id) {
+	case 0x00:
+	case FH_BOB_CHIP_GN28L95:
+		return "GN28L95";
+	case FH_BOB_CHIP_UX3361:
+		return "UX3361";
+	case FH_BOB_CHIP_GN28L96:
+		return "GN28L96";
+	case FH_BOB_CHIP_GN25L96:
+		return "GN25L96";
+	case FH_BOB_CHIP_GN28L98:
+		return "GN28L98";
+	case FH_BOB_CHIP_GN25L99:
+		return "GN25L99";
+	case FH_BOB_CHIP_GN25L95:
+		return "GN25L95";
+	case FH_BOB_CHIP_UX3320:
+		return "UX3320";
+	case FH_BOB_CHIP_UX3320C:
+		return "UX3320C";
+	default:
+		return "FH_BOSA";
+	}
+}
+
+const char *bcm6856_pon_bob_trx_type_str(const struct bcm6856_pon_dev *pon)
+{
+	if (pon_is_sfp(pon))
+		return "sfp_sff8472";
+	if (pon_is_fh_bob(pon))
+		return "fiberhome_bob";
+	return "gn28l97b_bob";
+}
+
+const char *bcm6856_pon_bob_part_str(const struct bcm6856_pon_dev *pon)
+{
+	if (!pon)
+		return "GN28L97B";
+	if (pon_is_sfp(pon))
+		return pon->bob.sfp_part[0] ? pon->bob.sfp_part : "SFP+";
+	if (pon_is_fh_bob(pon)) {
+		u8 id = pon->bob.fh_active_chip_id ?
+			pon->bob.fh_active_chip_id : pon->bob.cal.fh_chip_id;
+
+		if (id && id != FH_BOB_CHIP_UNKNOWN)
+			return bcm6856_pon_fh_chip_name(id);
+		if (pon->bob.cal.fh_part[0])
+			return pon->bob.cal.fh_part;
+		return "FH_BOSA";
+	}
+	return "GN28L97B";
+}
+
 /* -------------------------------------------------------------------------
- * NVMEM Calibration Parser (GN2XL95_datas format: <crc=0xXXXXXXXX>\0\0\0\0
- * + 640 ASCII lines of "A2,PP,RR,VV\n", CRC = crc32_le(~0U, payload, len))
+ * NVMEM Calibration Parsers:
+ *   1. FiberHome `fiberhomebdbob` 2048-byte binary container
+ *      (128 B header + 1920 B payload, dual CRC32 checked)
+ *   2. Semtech GN28L97B ASCII `GN2XL95_datas` (`<crc=0xXXXXXXXX>` + 640 lines)
  * ------------------------------------------------------------------------- */
+
+static bool fh_bob_block_non_uniform(const u8 *blk, size_t len)
+{
+	bool non_00 = false, non_ff = false, non_30 = false;
+	size_t i;
+
+	for (i = 0; i < len; i++) {
+		if (blk[i] != 0x00)
+			non_00 = true;
+		if (blk[i] != 0xff)
+			non_ff = true;
+		if (blk[i] != 0x30)
+			non_30 = true;
+	}
+	return non_00 && non_ff && non_30;
+}
+
+static bool fh_bob_crc_matches(const u8 *buf, size_t len, u32 expected,
+			       u32 *std_crc_out)
+{
+	/*
+	 * FiberHome OEM `i2c_debug` verifies CRC32 via zlib-style CRC with
+	 * init=0 (standard IEEE 802.3: ~crc32_le(~0U, ...)) OR fallback
+	 * init=~0 (~crc32_le(0U, ...), used by stock table.ux3361/table.28L95).
+	 */
+	u32 crc_std = ~crc32_le(~0U, buf, len);
+	u32 crc_alt = ~crc32_le(0U, buf, len);
+
+	if (std_crc_out)
+		*std_crc_out = crc_std;
+	return (crc_std == expected || crc_alt == expected);
+}
+
+static int parse_fh_bob_cal_blob(const u8 *raw, size_t raw_len,
+				 struct bcm6856_bob_cal *cal,
+				 u32 *crc_out, bool populate_tables)
+{
+	static const u8 fh_magic[FH_BOB_MAGIC_LEN] = {
+		'f', 'i', 'b', 'e', 'r', 'h', 'o', 'm',
+		'e', 'b', 'd', 'b', 'o', 'b', 0, 0
+	};
+	const u8 *pay;
+	u32 data_size, expected_data_crc, hdr_size, expected_hdr_crc;
+	u32 calc_hdr = 0, calc_data = 0;
+	u8 chip_id;
+	u16 wl_nm;
+
+	if (!raw || raw_len < FH_BOB_TOTAL_SIZE)
+		return -EINVAL;
+	if (memcmp(raw, fh_magic, sizeof(fh_magic)) != 0)
+		return -EINVAL;
+
+	data_size = get_unaligned_le32(raw + FH_BOB_OFF_DATA_SIZE);
+	expected_data_crc = get_unaligned_le32(raw + FH_BOB_OFF_DATA_CRC);
+	hdr_size = get_unaligned_le32(raw + FH_BOB_OFF_HDR_SIZE);
+	expected_hdr_crc = get_unaligned_le32(raw + FH_BOB_OFF_HDR_CRC);
+
+	if (hdr_size != FH_BOB_HDR_SIZE || data_size != FH_BOB_PAYLOAD_SIZE)
+		return -EINVAL;
+
+	if (!fh_bob_crc_matches(raw, FH_BOB_OFF_HDR_CRC,
+				expected_hdr_crc, &calc_hdr)) {
+		if (crc_out)
+			*crc_out = calc_hdr;
+		return -EBADMSG;
+	}
+
+	pay = raw + FH_BOB_HDR_SIZE;
+	if (!fh_bob_crc_matches(pay, FH_BOB_PAYLOAD_SIZE,
+				expected_data_crc, &calc_data)) {
+		if (crc_out)
+			*crc_out = calc_data;
+		return -EBADMSG;
+	}
+
+	if (crc_out)
+		*crc_out = expected_data_crc;
+
+	/*
+	 * Anti-overdrive eye/diode safety guard:
+	 * Reject calibration images whose A2h lower alarm/control table or
+	 * primary bias/mod LUT pages (LUT0..LUT2) are erased/uniform.
+	 */
+	if (!fh_bob_block_non_uniform(pay + FH_BOB_PAY_A2_LOWER, 128U) ||
+	    !fh_bob_block_non_uniform(pay + FH_BOB_PAY_LUT0, 128U) ||
+	    !fh_bob_block_non_uniform(pay + FH_BOB_PAY_LUT1, 128U) ||
+	    !fh_bob_block_non_uniform(pay + FH_BOB_PAY_LUT2, 128U))
+		return -EINVAL;
+
+	/* OEM encodes GN28L95 as 0x00 in factory table header[0x30] */
+	chip_id = raw[FH_BOB_OFF_CHIP_ID];
+	if (chip_id == 0x00)
+		chip_id = FH_BOB_CHIP_GN28L95;
+
+	if (populate_tables && cal) {
+		cal->fmt = BCM6856_CAL_FMT_FH_BINARY;
+		cal->fh_chip_id = chip_id;
+		cal->fh_hdr_crc = expected_hdr_crc;
+		sfp_copy_ascii_field(cal->fh_version, sizeof(cal->fh_version),
+				     raw + FH_BOB_OFF_VERSION,
+				     FH_BOB_VERSION_LEN);
+		memcpy(cal->fh_payload, pay, FH_BOB_PAYLOAD_SIZE);
+
+		wl_nm = ((u16)pay[FH_BOB_PAY_A0 + 0x3c] << 8) |
+			pay[FH_BOB_PAY_A0 + 0x3d];
+		if ((pay[FH_BOB_PAY_A0] == 0x02 || pay[FH_BOB_PAY_A0] == 0x03) &&
+		    wl_nm >= 1200U && wl_nm <= 1650U) {
+			cal->fh_wavelength_nm = wl_nm;
+			sfp_copy_ascii_field(cal->fh_vendor,
+					     sizeof(cal->fh_vendor),
+					     pay + FH_BOB_PAY_A0 + 0x14, 16);
+			sfp_copy_ascii_field(cal->fh_part,
+					     sizeof(cal->fh_part),
+					     pay + FH_BOB_PAY_A0 + 0x28, 16);
+		} else {
+			cal->fh_wavelength_nm = 0;
+			cal->fh_vendor[0] = '\0';
+			cal->fh_part[0] = '\0';
+		}
+	}
+
+	return 0;
+}
 
 static int parse_hex_byte(const char *s, u8 *out)
 {
@@ -243,6 +430,11 @@ static int parse_bob_cal_blob(const u8 *raw, size_t raw_len,
 	bool has_non_00[5] = {}, has_non_ff[5] = {}, has_non_30[5] = {};
 	u32 entries = 0;
 	int ret;
+
+	if (raw && raw_len >= FH_BOB_MAGIC_LEN &&
+	    memcmp(raw, "fiberhomebdbob\0", FH_BOB_MAGIC_LEN) == 0)
+		return parse_fh_bob_cal_blob(raw, raw_len, cal,
+					     crc_out, populate_tables);
 
 	if (!raw || raw_len < GN28L97B_CAL_HDR_LEN + 12)
 		return -EINVAL;
@@ -377,6 +569,9 @@ static int parse_bob_cal_blob(const u8 *raw, size_t raw_len,
 			goto fail_clear;
 	}
 
+	if (populate_tables && cal)
+		cal->fmt = BCM6856_CAL_FMT_GN28L97B_ASCII;
+
 	return 0;
 
 fail_clear:
@@ -476,14 +671,22 @@ int bcm6856_pon_bob_load_nvmem_cal(struct bcm6856_pon_dev *pon)
 	kfree(pri_buf);
 	kfree(bak_buf);
 
-	if (!cal->valid)
+	if (!cal->valid) {
 		dev_err(pon->dev,
 			"NO valid bosa_calibration found in NVMEM; laser TX permanently blocked\n");
-	else
+	} else if (cal->fmt == BCM6856_CAL_FMT_FH_BINARY) {
+		dev_info(pon->dev,
+			 "verified FiberHome NVMEM calibration (%s, chip=%s(0x%02x), wl=%unm, ver='%s', crc=0x%08x, backup=%s)\n",
+			 cal->source, bcm6856_pon_fh_chip_name(cal->fh_chip_id),
+			 cal->fh_chip_id, cal->fh_wavelength_nm,
+			 cal->fh_version, cal->active_crc,
+			 cal->backup_valid ? "ok" : "invalid");
+	} else {
 		dev_info(pon->dev,
 			 "verified GN28L97B NVMEM calibration (%s, crc=0x%08x, backup=%s)\n",
 			 cal->source, cal->active_crc,
 			 cal->backup_valid ? "ok" : "invalid");
+	}
 
 	return 0;
 }
@@ -522,6 +725,25 @@ void bcm6856_pon_bob_force_laser_off(struct bcm6856_pon_dev *pon)
 	if (pon->bob.adap) {
 		if (pon_is_sfp(pon)) {
 			if (pon->bob.present && pon->bob.sfp_has_ddm &&
+			    !bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v)) {
+				if (!(v & GN28L97B_STATUS_SOFT_TX_DIS)) {
+					u8 nv = v | GN28L97B_STATUS_SOFT_TX_DIS;
+
+					if (!bob_i2c_write_u8(pon, GN28L97B_REG_STATUS, nv))
+						v = nv;
+				}
+				pon->bob.status_reg = v;
+				pon->bob.soft_tx_disable = !!(v & GN28L97B_STATUS_SOFT_TX_DIS);
+			} else {
+				pon->bob.soft_tx_disable = true;
+			}
+		} else if (pon_is_fh_bob(pon)) {
+			/*
+			 * FiberHome BoB (UX3361/GN28L95/GN25L96/GN28L96/GN28L98):
+			 * Use standard SFF-8472 Page 0x00 Soft TX Disable ONLY.
+			 * NEVER touch GN28L97B runtime password or Page 0x80:0x82!
+			 */
+			if (!bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00) &&
 			    !bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v)) {
 				if (!(v & GN28L97B_STATUS_SOFT_TX_DIS)) {
 					u8 nv = v | GN28L97B_STATUS_SOFT_TX_DIS;
@@ -709,7 +931,7 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 
 	/* Read GN28L97B vendor Page 0x80[0x80..0x8F] ONLY on GN28L97B BoB */
 	bob->p80_valid = false;
-	if (!pon_is_sfp(pon)) {
+	if (!pon_is_sfp(pon) && !pon_is_fh_bob(pon)) {
 		if (!bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80) &&
 		    !bob_i2c_read(pon, 0x80, p80, sizeof(p80))) {
 			memcpy(bob->p80_raw, p80, sizeof(p80));
@@ -719,7 +941,7 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 			bob->p80_valid = true;
 		}
 		(void)bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
-	} else {
+	} else if (pon_is_sfp(pon)) {
 		bob->calibrated = bob->present && bob->sfp_a0_valid;
 		bob->cal.valid = bob->calibrated;
 	}
@@ -964,6 +1186,19 @@ int bcm6856_pon_bob_set_tx_allow(struct bcm6856_pon_dev *pon, bool allow)
 		}
 		if (pon->tx_pwr_down_gpio)
 			gpiod_set_value_cansleep(pon->tx_pwr_down_gpio, 1);
+	} else if (pon_is_fh_bob(pon)) {
+		ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
+		if (ret)
+			goto fail_off;
+		ret = bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v);
+		if (ret)
+			goto fail_off;
+		if (v & GN28L97B_STATUS_SOFT_TX_DIS) {
+			ret = bob_i2c_write_u8(pon, GN28L97B_REG_STATUS,
+					       v & ~GN28L97B_STATUS_SOFT_TX_DIS);
+			if (ret)
+				goto fail_off;
+		}
 	} else {
 		ret = bob_write_runtime_password(pon);
 		if (ret)
@@ -1214,6 +1449,597 @@ static int bob_program_calibration_tables(struct bcm6856_pon_dev *pon)
 	return 0;
 }
 
+/* -------------------------------------------------------------------------
+ * FiberHome `fiberhomebdbob` Hardware I2C Chip Probe & Programming Sequences
+ * (UX3361/UX3363, GN28L95, GN25L96, GN28L96, GN28L98_A0)
+ *
+ * Eye-safety invariant: EVERY programming sequence keeps SFF-8472 Soft TX
+ * Disable (A2h[0x6E] BIT(6)) ASSERTED (1) throughout init and after commit!
+ * ------------------------------------------------------------------------- */
+
+static bool fh_bob_try_select_page(struct bcm6856_pon_dev *pon, u8 page)
+{
+	u8 rb = 0;
+
+	if (bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, page))
+		return false;
+	if (bob_i2c_read_u8(pon, GN28L97B_REG_PAGE_SEL, &rb))
+		return false;
+	return rb == page;
+}
+
+static u8 fh_bob_detect_chip_id(struct bcm6856_pon_dev *pon)
+{
+	u8 buf[10] = {};
+	u8 v = 0;
+	u8 found = FH_BOB_CHIP_UNKNOWN;
+
+	/* 1. Page 0xFF: Semtech GN28L95 (0xA1), GN28L96, GN28L98_A0 */
+	if (fh_bob_try_select_page(pon, 0xff) &&
+	    !bob_i2c_read(pon, 0x80, buf, 10)) {
+		if (buf[0] == 0xa1) {
+			found = FH_BOB_CHIP_GN28L95;
+			goto out_restore;
+		}
+		if (memcmp(buf, "GN28L96", 7) == 0) {
+			found = FH_BOB_CHIP_GN28L96;
+			goto out_restore;
+		}
+		if (memcmp(buf, "GN28L98_A0", 10) == 0) {
+			found = FH_BOB_CHIP_GN28L98;
+			goto out_restore;
+		}
+	}
+
+	/* 2. Page 0x87: Upcore UX3361 / UX3363 ("UX3363") */
+	if (fh_bob_try_select_page(pon, 0x87) &&
+	    !bob_i2c_read(pon, 0x80, buf, 6)) {
+		if (memcmp(buf, "UX3363", 6) == 0) {
+			found = FH_BOB_CHIP_UX3361;
+			goto out_restore;
+		}
+	}
+
+	/* 3. Page 0x02: Semtech GN25L96 (0x91 == 0xC1) */
+	if (fh_bob_try_select_page(pon, 0x02) &&
+	    !bob_i2c_read_u8(pon, 0x91, &v)) {
+		if (v == 0xc1) {
+			found = FH_BOB_CHIP_GN25L96;
+			goto out_restore;
+		}
+	}
+
+	/* 4. Page 0x03: Upcore UX3320C ("UX3320C" at 0xF3..0xF9) */
+	if (fh_bob_try_select_page(pon, 0x03) &&
+	    !bob_i2c_read(pon, 0xf3, buf, 7)) {
+		if (memcmp(buf, "UX3320C", 7) == 0) {
+			found = FH_BOB_CHIP_UX3320C;
+			goto out_restore;
+		}
+	}
+
+out_restore:
+	(void)bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
+	return found;
+}
+
+static int fh_bob_write_bytes(struct bcm6856_pon_dev *pon, u8 page,
+			      u8 start_reg, u8 end_reg_incl,
+			      const u8 *src, unsigned int delay_us)
+{
+	u32 reg;
+	int ret;
+
+	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, page);
+	if (ret)
+		return ret;
+
+	for (reg = start_reg; reg <= end_reg_incl; reg++) {
+		ret = bob_i2c_write_u8(pon, (u8)reg, src[reg - start_reg]);
+		if (ret)
+			return ret;
+		if (delay_us)
+			usleep_range(delay_us, delay_us + 200U);
+	}
+	return 0;
+}
+
+static int fh_bob_poll_ddmi_ready(struct bcm6856_pon_dev *pon, u8 page,
+				  u8 reg, u8 bit_mask)
+{
+	u8 val = 0;
+	int tries, ret;
+
+	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, page);
+	if (ret)
+		return ret;
+
+	for (tries = 0; tries < 200; tries++) {
+		ret = bob_i2c_read_u8(pon, reg, &val);
+		if (!ret && (val & bit_mask))
+			return 0;
+		msleep(10);
+	}
+
+	dev_warn(pon->dev,
+		 "FiberHome BoB DDMI-ready poll timeout (page 0x%02x reg 0x%02x val 0x%02x)\n",
+		 page, reg, val);
+	return -ETIMEDOUT;
+}
+
+static int fh_bob_write_eye_safe_soft_tx_dis(struct bcm6856_pon_dev *pon)
+{
+	u8 v = 0;
+	int ret;
+
+	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
+	if (ret)
+		return ret;
+	ret = bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v);
+	if (ret)
+		return ret;
+	return bob_i2c_write_u8(pon, GN28L97B_REG_STATUS,
+				v | GN28L97B_STATUS_SOFT_TX_DIS);
+}
+
+static bool fh_bob_is_already_calibrated(struct bcm6856_pon_dev *pon, u8 chip_id)
+{
+	const u8 *pay = pon->bob.cal.fh_payload;
+	u8 probe[16] = {};
+	bool ok = false;
+
+	if (!pon->bob.cal.valid || pon->bob.cal.fmt != BCM6856_CAL_FMT_FH_BINARY)
+		return false;
+
+	if (bcm6856_pon_bob_poll_ddm(pon))
+		return false;
+	if (!bob_ddm_sane(&pon->bob))
+		return false;
+
+	/* Verify A2h Lower Page 0x00 alarm threshold signature bytes */
+	if (bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00) ||
+	    bob_i2c_read(pon, 0x00, probe, sizeof(probe)))
+		goto out_restore;
+
+	if (probe[0x00] != pay[FH_BOB_PAY_A2_LOWER + 0x00] ||
+	    probe[0x04] != pay[FH_BOB_PAY_A2_LOWER + 0x04] ||
+	    probe[0x08] != pay[FH_BOB_PAY_A2_LOWER + 0x08])
+		goto out_restore;
+
+	switch (chip_id) {
+	case FH_BOB_CHIP_UX3361:
+		/* Note: Page 0x83 maps to payload+0x400 (swapped vs Page 0x84) */
+		ok = bob_verify_page_sig(pon, 0x81, 0x90,
+					 pay + FH_BOB_PAY_LUT1, 0x10) &&
+		     bob_verify_page_sig(pon, 0x82, 0x90,
+					 pay + FH_BOB_PAY_LUT2, 0x10) &&
+		     bob_verify_page_sig(pon, 0x83, 0x90,
+					 pay + FH_BOB_PAY_LUT4, 0x10);
+		break;
+	case FH_BOB_CHIP_GN28L95:
+	case FH_BOB_CHIP_GN25L96:
+		ok = bob_verify_page_sig(pon, 0x04, 0x90,
+					 pay + FH_BOB_PAY_LUT1, 0x10) &&
+		     bob_verify_page_sig(pon, 0x05, 0x90,
+					 pay + FH_BOB_PAY_LUT2, 0x10);
+		break;
+	case FH_BOB_CHIP_GN28L96:
+	case FH_BOB_CHIP_GN28L98:
+		ok = bob_verify_page_sig(pon, 0x82, 0x90,
+					 pay + FH_BOB_PAY_LUT2, 0x10) &&
+		     bob_verify_page_sig(pon, 0x83, 0x90,
+					 pay + FH_BOB_PAY_LUT3, 0x10);
+		break;
+	default:
+		ok = false;
+		break;
+	}
+
+out_restore:
+	(void)bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
+	return ok;
+}
+
+static int fh_bob_program_ux3361(struct bcm6856_pon_dev *pon)
+{
+	static const u8 ux_reset_seq[5] = { 0x4a, 0x36, 0x58, 0x6e, 0x7b };
+	const u8 *pay = pon->bob.cal.fh_payload;
+	u8 a2_lower[128];
+	u8 v = 0;
+	u32 reg;
+	int ret;
+
+	/* 1. UX3361 pre-init soft reset: A2h[0x7B..0x7F] byte-by-byte + 1s settle */
+	for (reg = 0; reg < ARRAY_SIZE(ux_reset_seq); reg++) {
+		ret = bob_i2c_write_u8(pon, (u8)(0x7b + reg), ux_reset_seq[reg]);
+		if (ret)
+			return ret;
+	}
+	msleep(1000);
+
+	/* Re-probe hardware chip ID if chip was unresponsive prior to soft reset */
+	if (pon->bob.fh_hw_chip_id == FH_BOB_CHIP_UNKNOWN)
+		pon->bob.fh_hw_chip_id = fh_bob_detect_chip_id(pon);
+
+	/* 2. Enter config mode: Page 0x80 reg 0xB7 |= BIT(0) */
+	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80);
+	if (ret)
+		return ret;
+	ret = bob_i2c_read_u8(pon, 0xb7, &v);
+	if (ret)
+		return ret;
+	if (!(v & BIT(0))) {
+		ret = bob_i2c_write_u8(pon, 0xb7, v | BIT(0));
+		if (ret)
+			return ret;
+		msleep(10);
+	}
+
+	/*
+	 * 3. Program UX3361 LUT pages (note Page 0x83 and Page 0x84 are swapped
+	 *    relative to the binary payload offsets: 0x83<-0x400, 0x84<-0x380).
+	 */
+	ret = fh_bob_write_bytes(pon, 0x81, 0x80, 0xe8,
+				 pay + FH_BOB_PAY_LUT1, 500U);
+	if (ret)
+		return ret;
+
+	ret = fh_bob_write_bytes(pon, 0x82, 0x80, 0xe8,
+				 pay + FH_BOB_PAY_LUT2, 500U);
+	if (ret)
+		return ret;
+
+	ret = fh_bob_write_bytes(pon, 0x83, 0x80, 0xe8,
+				 pay + FH_BOB_PAY_LUT4, 500U);
+	if (ret)
+		return ret;
+
+	/* Page 0x84 skips reserved gaps 0xD4..0xD5 and 0xDE..0xDF */
+	ret = fh_bob_write_bytes(pon, 0x84, 0x80, 0xd3,
+				 pay + FH_BOB_PAY_LUT3, 500U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x84, 0xd6, 0xdd,
+				 pay + FH_BOB_PAY_LUT3 + (0xd6 - 0x80), 500U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x84, 0xe0, 0xea,
+				 pay + FH_BOB_PAY_LUT3 + (0xe0 - 0x80), 500U);
+	if (ret)
+		return ret;
+
+	/*
+	 * 4. Program A2h Lower Page 0x00 (skip RO live ADC 0x60..0x6D and RO
+	 *    alarm/warn flags 0x70..0x71 / 0x74..0x75; force 0x6E |= 0x40!).
+	 */
+	memcpy(a2_lower, pay + FH_BOB_PAY_A2_LOWER, sizeof(a2_lower));
+	a2_lower[GN28L97B_REG_STATUS] |= GN28L97B_STATUS_SOFT_TX_DIS;
+
+	ret = fh_bob_write_bytes(pon, 0x00, 0x00, 0x5f, a2_lower, 500U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x00, 0x6e, 0x6f, &a2_lower[0x6e], 500U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x00, 0x72, 0x73, &a2_lower[0x72], 500U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x00, 0x76, 0x7a, &a2_lower[0x76], 500U);
+	if (ret)
+		return ret;
+
+	/* 5. Program Page 0x80 control regs 0x80..0xEE (keep 0xB7 |= BIT(0)) */
+	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80);
+	if (ret)
+		return ret;
+	for (reg = 0x80; reg <= 0xee; reg++) {
+		u8 byte = pay[FH_BOB_PAY_LUT0 + (reg - 0x80)];
+
+		if (reg == 0xb7)
+			byte |= BIT(0);
+		ret = bob_i2c_write_u8(pon, (u8)reg, byte);
+		if (ret)
+			return ret;
+		if (reg == 0xb7)
+			msleep(10);
+		else
+			usleep_range(500U, 700U);
+	}
+
+	/* 6. Post-init UX3361 errata (OEM rcS2): Page 0x80 reg 0xA4 toggle */
+	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80);
+	if (ret)
+		return ret;
+	(void)bob_i2c_read_u8(pon, 0xa4, &v);
+	ret = bob_i2c_write_u8(pon, 0xa4, 0x12);
+	if (ret)
+		return ret;
+	ret = bob_i2c_write_u8(pon, 0xa4, 0x02);
+	if (ret)
+		return ret;
+
+	/* 7. Restore Page 0x00 and guarantee Soft TX Disable remains ON */
+	return fh_bob_write_eye_safe_soft_tx_dis(pon);
+}
+
+static int fh_bob_program_gn28l95(struct bcm6856_pon_dev *pon)
+{
+	static const u8 extra_lower_regs[] = { 0x6f, 0x72, 0x73, 0x78, 0x79 };
+	const u8 *pay = pon->bob.cal.fh_payload;
+	size_t i;
+	int ret;
+
+	/* 1. Wait for Semtech GN28L95 DDMI ready (Page 0x02[0xC7] & BIT(1)) */
+	(void)fh_bob_poll_ddmi_ready(pon, 0x02, 0xc7, BIT(1));
+
+	/* 2. Program LUT Pages 0x04, 0x05, 0x06 (0x80..0xFF) */
+	ret = fh_bob_write_bytes(pon, 0x04, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT1, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x05, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT2, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x06, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT3, 200U);
+	if (ret)
+		return ret;
+
+	/* 3. Program Page 0x02 (0x80..0x87 and 0x89..0xFF, skipping commit 0x88) */
+	ret = fh_bob_write_bytes(pon, 0x02, 0x80, 0x87,
+				 pay + FH_BOB_PAY_LUT0, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x02, 0x89, 0xff,
+				 pay + FH_BOB_PAY_LUT0 + (0x89 - 0x80), 200U);
+	if (ret)
+		return ret;
+	usleep_range(1000U, 1500U);
+
+	/* 4. Program Lower A2h thresholds (0x00..0x5F) & writable control regs */
+	ret = fh_bob_write_bytes(pon, 0x00, 0x00, 0x5f,
+				 pay + FH_BOB_PAY_A2_LOWER, 200U);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(extra_lower_regs); i++) {
+		u8 reg = extra_lower_regs[i];
+
+		ret = bob_i2c_write_u8(pon, reg,
+				       pay[FH_BOB_PAY_A2_LOWER + reg]);
+		if (ret)
+			return ret;
+	}
+	usleep_range(1000U, 1500U);
+
+	/* Eye-safety: keep Soft TX Disable asserted before & after commit */
+	ret = fh_bob_write_eye_safe_soft_tx_dis(pon);
+	if (ret)
+		return ret;
+
+	/* 5. Commit LUTs via Page 0x02[0x88] = 0x6A */
+	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x02);
+	if (ret)
+		return ret;
+	ret = bob_i2c_write_u8(pon, 0x88, GN28L97B_P81_COMMIT_VAL);
+	if (ret)
+		return ret;
+	msleep(50);
+
+	return fh_bob_write_eye_safe_soft_tx_dis(pon);
+}
+
+static int fh_bob_program_gn25l96(struct bcm6856_pon_dev *pon)
+{
+	const u8 *pay = pon->bob.cal.fh_payload;
+	int ret;
+
+	/* 1. Program LUT Pages 0x04, 0x05, 0x06 */
+	ret = fh_bob_write_bytes(pon, 0x04, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT1, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x05, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT2, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x06, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT3, 200U);
+	if (ret)
+		return ret;
+
+	/* 2. Lower A2h (0x00..0x5F, 0x6F..0x7A) & Page 0x00 upper (0x80..0xFF) */
+	ret = fh_bob_write_bytes(pon, 0x00, 0x00, 0x5f,
+				 pay + FH_BOB_PAY_A2_LOWER, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x00, 0x6f, 0x7a,
+				 pay + FH_BOB_PAY_A2_LOWER + 0x6f, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x00, 0x80, 0xff,
+				 pay + FH_BOB_PAY_A2_P00, 200U);
+	if (ret)
+		return ret;
+
+	/* 3. Page 0x02 control regs (skipping commit regs 0x90 & 0xC2) */
+	ret = fh_bob_write_bytes(pon, 0x02, 0x80, 0x8f,
+				 pay + FH_BOB_PAY_LUT0, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x02, 0x91, 0xc1,
+				 pay + FH_BOB_PAY_LUT0 + (0x91 - 0x80), 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x02, 0xc3, 0xff,
+				 pay + FH_BOB_PAY_LUT0 + (0xc3 - 0x80), 200U);
+	if (ret)
+		return ret;
+
+	ret = fh_bob_write_eye_safe_soft_tx_dis(pon);
+	if (ret)
+		return ret;
+
+	/* 4. Commit via Page 0x02[0x90] = 0x6A and Page 0x02[0xC2] = 0x03 */
+	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x02);
+	if (ret)
+		return ret;
+	ret = bob_i2c_write_u8(pon, 0x90, GN28L97B_P81_COMMIT_VAL);
+	if (ret)
+		return ret;
+	ret = bob_i2c_write_u8(pon, 0xc2, 0x03);
+	if (ret)
+		return ret;
+	msleep(50);
+
+	return fh_bob_write_eye_safe_soft_tx_dis(pon);
+}
+
+static int fh_bob_program_gn28l96_98(struct bcm6856_pon_dev *pon, u8 chip_id)
+{
+	const u8 *pay = pon->bob.cal.fh_payload;
+	int ret;
+
+	/* 1. Wait for DDMI ready (Page 0x81[0x89] & BIT(1)) */
+	(void)fh_bob_poll_ddmi_ready(pon, 0x81, 0x89, BIT(1));
+
+	/* 2. Program Pages 0x82..0x85 (128 B each) and Page 0x86 (0x80..0xBF) */
+	ret = fh_bob_write_bytes(pon, 0x82, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT2, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x83, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT3, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x84, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT4, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x85, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT5, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x86, 0x80, 0xbf,
+				 pay + FH_BOB_PAY_LUT6, 200U);
+	if (ret)
+		return ret;
+
+	/* 3. Program Page 0x80 and Lower A2h (keep Soft TX Disable ON) */
+	ret = fh_bob_write_bytes(pon, 0x80, 0x80, 0xff,
+				 pay + FH_BOB_PAY_LUT0, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x00, 0x00, 0x5f,
+				 pay + FH_BOB_PAY_A2_LOWER, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x00, 0x6f, 0x7a,
+				 pay + FH_BOB_PAY_A2_LOWER + 0x6f, 200U);
+	if (ret)
+		return ret;
+
+	/* 4. Program Page 0x81 (skipping commit/status window 0x88..0x8D) */
+	ret = fh_bob_write_bytes(pon, 0x81, 0x80, 0x87,
+				 pay + FH_BOB_PAY_LUT1, 200U);
+	if (ret)
+		return ret;
+	ret = fh_bob_write_bytes(pon, 0x81, 0x8e, 0xff,
+				 pay + FH_BOB_PAY_LUT1 + (0x8e - 0x80), 200U);
+	if (ret)
+		return ret;
+
+	ret = fh_bob_write_eye_safe_soft_tx_dis(pon);
+	if (ret)
+		return ret;
+
+	/* 5. Commit via Page 0x81[0x88] = 0x6A */
+	if (chip_id == FH_BOB_CHIP_GN28L96) {
+		ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x81);
+		if (ret)
+			return ret;
+		ret = bob_i2c_write_u8(pon, GN28L97B_P81_REG_COMMIT,
+				       GN28L97B_P81_COMMIT_VAL);
+		if (ret)
+			return ret;
+		msleep(50);
+	}
+
+	return fh_bob_write_eye_safe_soft_tx_dis(pon);
+}
+
+static int fh_bob_program_calibration_tables(struct bcm6856_pon_dev *pon,
+					     u8 chip_id)
+{
+	int ret;
+
+	if (!pon->bob.cal.valid || pon->bob.cal.fmt != BCM6856_CAL_FMT_FH_BINARY)
+		return -EINVAL;
+
+	switch (chip_id) {
+	case FH_BOB_CHIP_UX3361:
+		ret = fh_bob_program_ux3361(pon);
+		break;
+	case FH_BOB_CHIP_GN28L95:
+		ret = fh_bob_program_gn28l95(pon);
+		break;
+	case FH_BOB_CHIP_GN25L96:
+		ret = fh_bob_program_gn25l96(pon);
+		break;
+	case FH_BOB_CHIP_GN28L96:
+	case FH_BOB_CHIP_GN28L98:
+		ret = fh_bob_program_gn28l96_98(pon, chip_id);
+		break;
+	default:
+		dev_err(pon->dev,
+			"unsupported FiberHome BoB chip_id 0x%02x (%s); refusing upload\n",
+			chip_id, bcm6856_pon_fh_chip_name(chip_id));
+		return -EOPNOTSUPP;
+	}
+
+	if (!ret)
+		pon->bob.init_loaded = true;
+	return ret;
+}
+
+static int bob_resolve_dt_gpio_pin(struct device_node *np, const char *prop,
+				   u32 *pin_out)
+{
+	struct of_phandle_args args;
+	u32 reg = 0, bank = 0;
+	int ret;
+
+	if (!np || !prop || !pin_out)
+		return -EINVAL;
+
+	ret = of_parse_phandle_with_args(np, prop, "#gpio-cells", 0, &args);
+	if (ret)
+		return ret;
+	if (args.args_count < 1) {
+		of_node_put(args.np);
+		return -EINVAL;
+	}
+
+	/* BCM6856 GPIO banks live at reg 0x500 (0..31), 0x504 (32..63), 0x508 (64..79) */
+	if (!of_property_read_u32(args.np, "reg", &reg) &&
+	    reg >= 0x500U && reg <= 0x50cU && ((reg - 0x500U) & 3U) == 0U)
+		bank = (reg - 0x500U) / 4U;
+
+	*pin_out = bank * 32U + args.args[0];
+	of_node_put(args.np);
+	return 0;
+}
+
+static bool bob_chiptype_looks_fiberhome(const char *chip)
+{
+	if (!chip || !chip[0])
+		return false;
+	return (strstr(chip, "UX33") || strstr(chip, "ux33") ||
+		strstr(chip, "28L95") || strstr(chip, "25L96") ||
+		strstr(chip, "28L96") || strstr(chip, "28L98") ||
+		strstr(chip, "FH_BOSA"));
+}
+
 static int bob_set_pinmux(struct bcm6856_pon_dev *pon, u32 pin, u32 func)
 {
 	int ret = bcm6856_xrdp_set_pinmux(pin, func);
@@ -1231,6 +2057,7 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 {
 	struct device_node *i2c_np;
 	u32 addr = GN28L97B_DEFAULT_I2C_ADDR;
+	u32 gpio_pin;
 	bool sfp_mode = (pon->soc && pon->soc->default_sfp_mode) ||
 			of_property_read_bool(pon->dev->of_node, "brcm,sfp-mode");
 	int ret;
@@ -1238,11 +2065,14 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 	pon->bob.trx_type = sfp_mode ? BCM6856_TRX_SFP_SFF8472 :
 				       BCM6856_TRX_GN28L97B_BOB;
 	pon->bob.sfp_a0_addr = SFF8472_A0_I2C_ADDR;
+	pon->bob.fh_hw_chip_id = FH_BOB_CHIP_UNKNOWN;
 
 	/*
 	 * Eye-safety init order (P0-PON-5):
 	 *   1. Force WAN_TOP laser_oe=0 & FORCE_LBE=INACTIVE BEFORE touching pinmux.
-	 *   2. On BCM68560: mux TEWA-1108V GPIO 8 (LOS) & GPIO 12 (TX power) to GPIO.
+	 *   2. On BCM68560: mux actual DT `los-gpios` & `tx-power-gpios` pins to GPIO
+	 *      (e.g. GPIO 8/12 on TEWA-1108V, GPIO 8/9 on FiberHome HG5382A3 — never
+	 *      clobber unrelated GPIOs on other boards!).
 	 *      On BCM68580: NEVER clobber G3000T LED GPIOs 8/12/10/22!
 	 *   3. Acquire tx-power GPIO as GPIOD_OUT_LOW BEFORE muxing LBE pin!
 	 *   4. Mux LBE/rogue pins only on BCM68560 or when explicitly specified in DT.
@@ -1250,15 +2080,20 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 	bcm6856_pon_serdes_set_laser_oe(pon, false);
 
 	if (!pon->soc || pon->soc->soc_id == BCM685XX_PON_SOC_6856) {
-		ret = bob_set_pinmux(pon, BCM6856_PIN_LOS_GPIO,
-				     BCM6856_PINMUX_FUNC_GPIO);
-		if (ret)
-			return ret;
-
-		ret = bob_set_pinmux(pon, BCM6856_PIN_TX_PWR_GPIO,
-				     BCM6856_PINMUX_FUNC_GPIO);
-		if (ret)
-			return ret;
+		if (!bob_resolve_dt_gpio_pin(pon->dev->of_node, "los-gpios",
+					     &gpio_pin)) {
+			ret = bob_set_pinmux(pon, gpio_pin,
+					     BCM6856_PINMUX_FUNC_GPIO);
+			if (ret)
+				return ret;
+		}
+		if (!bob_resolve_dt_gpio_pin(pon->dev->of_node,
+					     "tx-power-gpios", &gpio_pin)) {
+			ret = bob_set_pinmux(pon, gpio_pin,
+					     BCM6856_PINMUX_FUNC_GPIO);
+			if (ret)
+				return ret;
+		}
 	}
 
 	/* Acquire hardware GPIOs: tx-power ALWAYS starts GPIOD_OUT_LOW (TX disabled)! */
@@ -1323,6 +2158,26 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 		return dev_err_probe(pon->dev, -EPROBE_DEFER,
 				     "waiting for i2c0 adapter\n");
 
+	/*
+	 * For BoB platforms, load & CRC32-verify NVMEM calibration BEFORE the
+	 * first I2C access so FiberHome BOSA chips (UX3361/GN28L95/GN25L96/etc.)
+	 * select BCM6856_TRX_FIBERHOME_BOB before force_laser_off() runs (never
+	 * writing GN28L97B-only Page 0x80 rogue-latch registers to other chips).
+	 * Hardware TX emission is ALREADY blocked via tx-power GPIO LOW + laser_oe=0.
+	 */
+	if (!pon_is_sfp(pon)) {
+		ret = bcm6856_pon_bob_load_nvmem_cal(pon);
+		if (ret) {
+			i2c_put_adapter(pon->bob.adap);
+			pon->bob.adap = NULL;
+			return ret;
+		}
+		if (pon->bob.cal.fmt == BCM6856_CAL_FMT_FH_BINARY ||
+		    (!pon->bob.cal.valid &&
+		     bob_chiptype_looks_fiberhome(pon->factory.bob_chiptype)))
+			pon->bob.trx_type = BCM6856_TRX_FIBERHOME_BOB;
+	}
+
 	/* IMMEDIATELY force laser strictly OFF before any transceiver inspection */
 	bcm6856_pon_bob_force_laser_off(pon);
 
@@ -1349,15 +2204,73 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 				sizeof(pon->bob.cal.source));
 			dev_info(pon->dev, "SFP+ cage empty (MOD_DEF0 inactive); laser OFF\n");
 		}
-	} else {
-		/* Load & CRC32-verify factory calibration from UBI NVMEM */
-		ret = bcm6856_pon_bob_load_nvmem_cal(pon);
-		if (ret) {
-			i2c_put_adapter(pon->bob.adap);
-			pon->bob.adap = NULL;
-			return ret;
-		}
+	} else if (pon_is_fh_bob(pon)) {
+		u8 hw_id = fh_bob_detect_chip_id(pon);
+		u8 cal_id = pon->bob.cal.fh_chip_id;
+		u8 active_id;
 
+		pon->bob.fh_hw_chip_id = hw_id;
+		if (hw_id != FH_BOB_CHIP_UNKNOWN && cal_id && hw_id != cal_id) {
+			pon->bob.fh_active_chip_id = hw_id;
+			strscpy(pon->factory.bob_chiptype,
+				bcm6856_pon_fh_chip_name(hw_id),
+				sizeof(pon->factory.bob_chiptype));
+			dev_err(pon->dev,
+				"FiberHome BoB mismatch: hardware I2C=%s(0x%02x) vs NVMEM=%s(0x%02x); refusing upload, laser TX blocked\n",
+				bcm6856_pon_fh_chip_name(hw_id), hw_id,
+				bcm6856_pon_fh_chip_name(cal_id), cal_id);
+		} else {
+			active_id = (hw_id != FH_BOB_CHIP_UNKNOWN) ? hw_id : cal_id;
+			pon->bob.fh_active_chip_id = active_id;
+			if (active_id && active_id != FH_BOB_CHIP_UNKNOWN)
+				strscpy(pon->factory.bob_chiptype,
+					bcm6856_pon_fh_chip_name(active_id),
+					sizeof(pon->factory.bob_chiptype));
+
+			if (pon->bob.cal.valid &&
+			    active_id && active_id != FH_BOB_CHIP_UNKNOWN) {
+				if (fh_bob_is_already_calibrated(pon, active_id)) {
+					pon->bob.calibrated = true;
+					dev_info(pon->dev,
+						 "FiberHome %s (0x%02x) already calibrated (temp=%d mC vcc=%u uV); skipping reset\n",
+						 bcm6856_pon_fh_chip_name(active_id),
+						 active_id, pon->bob.temp_mc,
+						 pon->bob.vcc_uv);
+				} else {
+					dev_info(pon->dev,
+						 "initializing FiberHome %s (hw=0x%02x cal=0x%02x) from NVMEM '%s' (crc=0x%08x)\n",
+						 bcm6856_pon_fh_chip_name(active_id),
+						 hw_id, cal_id,
+						 pon->bob.cal.source,
+						 pon->bob.cal.active_crc);
+					ret = fh_bob_program_calibration_tables(pon, active_id);
+					if (ret) {
+						dev_err(pon->dev,
+							"FiberHome %s calibration upload failed: %d\n",
+							bcm6856_pon_fh_chip_name(active_id),
+							ret);
+					} else {
+						bcm6856_pon_bob_force_laser_off(pon);
+						if (!bcm6856_pon_bob_poll_ddm(pon) &&
+						    bob_ddm_sane(&pon->bob)) {
+							pon->bob.calibrated = true;
+							dev_info(pon->dev,
+								 "FiberHome %s calibrated & DDM verified (temp=%d mC vcc=%u uV, laser OFF)\n",
+								 bcm6856_pon_fh_chip_name(active_id),
+								 pon->bob.temp_mc,
+								 pon->bob.vcc_uv);
+						} else {
+							dev_warn(pon->dev,
+								 "FiberHome %s post-cal DDM check out of range (temp=%d mC vcc=%u uV)\n",
+								 bcm6856_pon_fh_chip_name(active_id),
+								 pon->bob.temp_mc,
+								 pon->bob.vcc_uv);
+						}
+					}
+				}
+			}
+		}
+	} else {
 		/* Program GN28L97B only if NVMEM cal is valid and chip is uncalibrated */
 		if (pon->bob.cal.valid) {
 			if (bob_is_already_calibrated(pon)) {
