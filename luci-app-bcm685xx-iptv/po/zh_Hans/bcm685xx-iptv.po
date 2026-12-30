@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-bcm685xx-iptv\n"
@@ -79,23 +78,23 @@ msgstr "等待首次读取"
 msgid "Awaiting read"
 msgstr "等待读取"
 
-msgid "BCM6856 Core 4 hardware FDB"
-msgstr "BCM6856 核心 4 硬件 FDB"
+msgid "BCM685xx Core 4 hardware FDB"
+msgstr "BCM685xx 核心 4 硬件 FDB"
 
-msgid "BCM6856 Core 6 offload & group keeper"
-msgstr "BCM6856 核心 6 硬件卸载与组播保持器"
+msgid "BCM685xx Core 6 offload & group keeper"
+msgstr "BCM685xx 核心 6 硬件卸载与组播保活"
 
-msgid "BCM6856 Runner Core 6 (m2u_tunnel)"
-msgstr "BCM6856 Runner 核心 6（m2u_tunnel）"
+msgid "BCM685xx Runner Core 6 (m2u_tunnel)"
+msgstr "BCM685xx Runner 核心 6（m2u_tunnel）"
 
-msgid "BCM6856 Runner Core 6 (m2u_tunnel) enabled."
-msgstr "BCM6856 Runner 核心 6（m2u_tunnel）已启用。"
+msgid "BCM685xx Runner Core 6 (m2u_tunnel) enabled."
+msgstr "已启用 BCM685xx Runner 核心 6（m2u_tunnel）硬件加速。"
 
-msgid "BCM6856 Runner Core 6 (m2u_tunnel) hardware multicast-to-unicast offload, IGMP group keeper, and XRDP dataplane health."
-msgstr "BCM6856 Runner 核心 6（m2u_tunnel）硬件组播转单播卸载、IGMP 组成员保持器与 XRDP 数据面健康状态。"
+msgid "BCM685xx Runner Core 6 (m2u_tunnel) hardware multicast-to-unicast offload, IGMP group keeper, and XRDP dataplane health."
+msgstr "BCM685xx Runner 核心 6（m2u_tunnel）硬件组播转单播卸载、IGMP 组播保活器与 XRDP 数据面健康状态。"
 
-msgid "BCM6856 Runner Core 6 halted and BPCM power-gated."
-msgstr "BCM6856 Runner 核心 6 已暂停并进入 BPCM 断电门控。"
+msgid "BCM685xx Runner Core 6 halted and BPCM power-gated."
+msgstr "已停止 BCM685xx Runner 核心 6 并完成 BPCM 断电休眠。"
 
 msgid "BPCM Off"
 msgstr "BPCM 已断电"
@@ -244,11 +243,11 @@ msgstr "下载 .txt"
 msgid "Drop slow clients"
 msgstr "丢弃慢速客户端"
 
-msgid "Egress UNIMAC Port"
-msgstr "出向 UNIMAC 端口"
+msgid "Egress Ethernet Port"
+msgstr "出向以太网端口"
 
-msgid "Enable BCM6856 Runner Core 6 (m2u_tunnel hardware offload)"
-msgstr "启用 BCM6856 Runner 核心 6（m2u_tunnel 硬件卸载）"
+msgid "Enable BCM685xx Runner Core 6 (m2u_tunnel hardware offload)"
+msgstr "启用 BCM685xx Runner 核心 6（m2u_tunnel 硬件组播转单播）"
 
 msgid "Enable HTTP proxy"
 msgstr "启用 HTTP 代理"
@@ -974,3 +973,30 @@ msgstr "接口"
 
 msgid "WAN Service"
 msgstr "业务"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "Bridge"
+msgstr "桥接"
+
+msgid "%s · %s"
+msgstr "%s · %s"
+
+msgid "Ethernet"
+msgstr "以太网"
+
+msgid "10G XFI (eth3)"
+msgstr "10G XFI（eth3）"
+
+msgid "On"
+msgstr "开启"
+
+msgid "Learning"
+msgstr "MAC 学习"
+
+msgid "Physical WAN/PON (pon0, 10G/2.5G Ethernet) and LAN ports (eth0..eth3 / lan1..lan4 / br-lan)."
+msgstr "物理 WAN/PON（pon0、10G/2.5G 以太网口）与 LAN 网口（eth0..eth3 / lan1..lan4 / br-lan）。"
+
+msgid "Uptime"
+msgstr "运行时间"

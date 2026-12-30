@@ -346,7 +346,7 @@ return view.extend({
 
 		var liveMount = E('div');
 		var npuBadgeMount = E('span', { style: 'display:inline-flex;align-items:center' });
-		var refreshNpuBadge = rnrHook.mountBadge(npuBadgeMount, ['dpi'], _('BCM6856 Runner DPI'));
+		var refreshNpuBadge = rnrHook.mountBadge(npuBadgeMount, ['dpi'], _('BCM685xx Runner DPI'));
 		var kpiMount = E('div');
 		var rnrDpiHeadRight = E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' });
 		var rnrDpiWakeMount = E('div');
@@ -504,7 +504,7 @@ return view.extend({
 		]);
 
 		var rnrDpiCardNode = qos.card(
-			_('BCM6856 Runner Core 2 Hardware L7 DPI & 16-Slot Domain Watchlist'),
+			_('BCM685xx Runner Core 2 Hardware L7 DPI & 16-Slot Domain Watchlist'),
 			rnrDpiHeadRight,
 			[
 				rnrDpiWakeMount,
@@ -1108,7 +1108,7 @@ return view.extend({
 
 			var noDpiBanner = !dpiAvail ? E('div', { class: 'bcm-qos-cat-result is-error', style: 'margin-bottom:14px' }, [
 				E('strong', {}, [_('Pure Hardware QoS Mode (No Kernel DPI): ')]),
-				_('BCM6856 Runner Core 2 L7 DPI is not installed or loaded. App/domain rate limiting, DPI blocking, and behavior auditing are disabled; Runner NATC/Runner QM/CNPL 8-VoQ queues, Port Shaper, and Netfilter DoS remain active.')
+				_('BCM685xx Runner Core 2 L7 DPI is not installed or loaded. App/domain rate limiting, DPI blocking, and behavior auditing are disabled; Runner NATC/Runner QM/CNPL 8-VoQ queues, Port Shaper, and Netfilter DoS remain active.')
 			]) : null;
 			dom.content(kpiMount, [
 				noDpiBanner,
@@ -1359,7 +1359,7 @@ return view.extend({
 
 			if (!nonZero.length || total <= 0) {
 				return qos.card(_('Group Traffic Breakdown'), qos.badge(_('Awaiting Traffic'), ''), [
-					E('p', { class: 'bcm-qos-note' }, [_('No group meter traffic recorded yet. Once connections are classified by BCM6856 Runner Core 2 L7 DPI, interactive category slices will appear here.')])
+					E('p', { class: 'bcm-qos-note' }, [_('No group meter traffic recorded yet. Once connections are classified by BCM685xx Runner Core 2 L7 DPI, interactive category slices will appear here.')])
 				]);
 			}
 
@@ -3419,7 +3419,7 @@ return view.extend({
 			var isCore2Only = dpiAvailCfg && dpiObj.backend === 'bcm6856_rnr_core2';
 			var toggleNodes = [
 				makeToggle('enabled', _('Enable Network Behavior Audit'),
-					_('Activates BCM6856 Runner Core 2 L7 DPI group traffic counting and kernel TLS/HTTP/QUIC behavior ring. Runs independently even when QoS shaping is disabled.'))
+					_('Activates BCM685xx Runner Core 2 L7 DPI group traffic counting and kernel TLS/HTTP/QUIC behavior ring. Runs independently even when QoS shaping is disabled.'))
 			];
 			if (!isCore2Only) {
 				toggleNodes.push(
@@ -3495,7 +3495,7 @@ return view.extend({
 
 		return qos.setupLivePage(
 			_('Network Behavior Audit'),
-			_('Broadcom BCM6856 nftables app-limit statistics and Runner Core 2 L7 DPI (/sys/kernel/bcm6856_rnr/dpi_audit) paired with TLS SNI, QUIC (HTTP/3), HTTP Host, and DNS behavior auditing.'),
+			_('Broadcom BCM685xx nftables app-limit statistics and Runner Core 2 L7 DPI (/sys/kernel/bcm6856_rnr/dpi_audit) paired with TLS SNI, QUIC (HTTP/3), HTTP Host, and DNS behavior auditing.'),
 			liveMount,
 			onStatusUpdate,
 			null,
@@ -3504,7 +3504,7 @@ return view.extend({
 				skipInitialFetch: !fromCache,
 				fetcher: callAuditStatus,
 				hideApply: true,
-				eyebrow: _('Broadcom BCM6856 DPI Audit · Runner Core 2 L7 DPI (/sys/kernel/bcm6856_rnr/dpi_audit) + nftables App Metering'),
+				eyebrow: _('Broadcom BCM685xx DPI Audit · Runner Core 2 L7 DPI (/sys/kernel/bcm6856_rnr/dpi_audit) + nftables App Metering'),
 				extraControls: [
 					function() { return npuBadgeMount; },
 					function(refreshFn) {

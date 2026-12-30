@@ -2,8 +2,15 @@
 # bcm685xx-packages — Broadcom BCM685xx Open SoC Enablement Feed
 
 100% pure-source (`GPL-2.0-or-later`), zero-binary-blob out-of-tree OpenWrt / ImmortalWrt
-package feed for **Broadcom BCM685xx** (`BCM68560_B1` / `BCM6856` family) optical
-gateways running mainline **Linux 6.18+**.
+package feed for **Broadcom BCM685xx** (`BCM68560_B1` TEWA-1108V and `BCM68580_B0`
+Sony NSD-G3000T) optical gateways running mainline **Linux 6.18+**.
+
+## Supported Platforms
+
+| Platform | SoC / CPU | XRDP / Runner | Ethernet | Optics / PON |
+| --- | --- | --- | --- | --- |
+| **TEWA-1108V** | `BCM68560_B1` · 2× Brahma-B53 (`500..1650 MHz`) | 8-Core (2-Quad) GEN4 v41 · 512×256b TCAM · 2,048 HASH · 160-Queue QM · 2 MiB PSRAM | `eth0` 2.5G YT8821C + `eth1..eth3` 1G EGPHY | Semtech `GN28L97B` BOSA (`XG-PON1` / `10G-EPON` / `GPON` / `EPON`) + `Si32192` FXS |
+| **Sony NSD-G3000T** | `BCM68580_B0` · 4× Brahma-B53 (`187..1500 MHz`) | 16-Core (4-Quad) GEN4 · 1,024×256b TCAM (banked) · 6,144 HASH · 288-Queue QM · 4 MiB PSRAM | `eth0..eth2` 1G QEGPHY + `eth3` 10G XFI (`BCM84891L`) | SFF-8472 SFP+ cage (`XGS-PON` 10G/10G + `XG-PON1` / `10G-EPON` / `GPON` / `EPON`) |
 
 ## Clean-Room & Zero-Blob Architecture
 
@@ -19,10 +26,10 @@ gateways running mainline **Linux 6.18+**.
 
 | Package | Contents |
 | --- | --- |
-| `bcm6856-sys/` | `kmod-bcm6856-sys`: PMC v3.1 / PVT die temperature & 7 voltage rails, `BIU_PLL (0x0026)` CPU frequency scaling & hardware overclocking (`500..1650 MHz`, hard-capped at `1650 MHz`) + Maestro PMC v3.1 DQM closed-loop `1.0D` AVS voltage tuning (hard-capped at `1035 mV`) + 3-stage thermal guard (`88 °C` OC exit / `95 °C` / `102 °C`), CCI-400 coherency, 19-domain BPCM power gating, HW LAN LED offload, Dying Gasp IRQ, and SLIC reset coordination |
-| `luci-app-bcm685xx-oc/` | Standalone bilingual LuCI CPU Overclocking & AVS cockpit (`系统 → CPU 超频与调压`): `500..1650 MHz` frequency tuning, `900..1035 mV` Maestro AVS tuning, `HW_WDT` anti-bootloop guard on boot persistence, 96 MiB dual-core bit-exact SHA-256 stability & throughput verification, and live `PMCCNTR_EL0` / `BIU_PLL` / `SWREG` telemetry |
-| `bcm6856-rnr-offload/` | `kmod-bcm6856-rnr-offload`, `bcm6856-rnr-offload`, `luci-app-bcm6856-rnr`: 8-core Runner GEN4 v41 clean-room ISA microcode + assembler (`rnr-asm.py`), dual-stack IPv4/IPv6 NATC flow offload, 512×256-bit Hardware TCAM classifier (`0x82e00000`, Op `0x44`), Fake-IP/QUIC transparent proxy guard, Core 1 CNPL trTCM QoS, Core 2 L7 DPI, Core 3/7 dual-CPU RSS RX DMA (`GIC_SPI 128/129`), Core 4 L2 HASH FDB, Core 5 DoS shield, and Core 6 M2U |
-| `bcm6856-pon/` | `kmod-bcm6856-pon`, `bcm6856-pon`: pure-source 10G PON (`GPON` / `XGPON` / `EPON` / `10G-EPON`) SerDes/MAC + BOSA I2C telemetry, NVMEM calibration, unified OMCI + CTC OAM daemon (`bcm6856-omcid`), and PON/LOS LED controller |
+| `bcm6856-sys/` | `kmod-bcm6856-sys`: Multi-SoC platform driver supporting `BCM68560_B1` (PMC v3.1 Maestro DQM, `BIU_PLL 0x0026` `500..1650 MHz` + AVS `900..1035 mV`, 19-domain BPCM, HW LAN LEDs) and `BCM68580_B0` (PMC v2 DQM + PROCMON SSBM, exact B0 PVT die temp & 7 rails, 27-domain BPCM + safe USB3/PCIe0/PCIe2 UBUS4 bring-up, Quad Brahma-B53 9-step N/32 `187..1500 MHz` cpufreq + `BIU_PLL 0x001e` telemetry, CCI-400 S3 snoop verification, Dying Gasp `GIC_SPI 29`, and Reset Status) |
+| `luci-app-bcm685xx-oc/` | Standalone bilingual LuCI CPU Frequency / Overclocking & AVS cockpit (`系统 → CPU 超频与调压`): dynamic sysfs frequency & voltage bounds (`500..1650 MHz` + AVS on `BCM68560`, `187..1500 MHz` N/32 duty-cycle scaling on `BCM68580`), `HW_WDT` anti-bootloop guard on boot persistence, dynamic `nproc` bit-exact SHA-256 stability verification, and live per-CPU `PMCCNTR_EL0` / `BIU_PLL` / `SWREG` telemetry |
+| `bcm6856-rnr-offload/` | `kmod-bcm6856-rnr-offload`, `bcm6856-rnr-offload`, `luci-app-bcm6856-rnr`: Multi-SoC clean-room Runner ISA assembler (`rnr-asm.py --arch bcm6856\|bcm6858`) & microcode installed to `/lib/firmware/{bcm6856,bcm6858}/`, 8-core (2-Quad) & 16-core (4 non-contiguous Quads) Runner dataplane, dual-stack IPv4/IPv6 NATC flow offload, 512/1,024×256-bit Hardware TCAM (`DEBUG_BUS_SELECT` banking on 68580), 2,048/6,144 HASH, 160/288-queue QM, Core 1 CNPL trTCM QoS, Core 2 L7 DPI, Core 3/7 RSS RX DMA, Core 4 L2 HASH FDB, Core 5 DoS shield, and Core 6 M2U |
+| `bcm6856-pon/` | `kmod-bcm6856-pon`, `bcm6856-pon`: pure-source 10G PON (`XGS-PON` 10G/10G on `BCM68580`, plus `XG-PON1` / `10G-EPON` / `GPON` / `EPON`) Eagle ONU10G SerDes/MAC + Semtech `GN28L97B` BOSA and standard SFF-8472 SFP+ A0h/A2h DDM telemetry, unified OMCI + CTC OAM daemon (`bcm6856-omcid`), and board-aware PON/LINE & LOS/ALARM LED controller |
 | `luci-app-bcm6856-pon/` | Bilingual LuCI ONU cockpit (optical status, hardware identity, line/LOID/SN authentication, MIB & diagnostics) |
 | `bcm6856-fxs/` | `kmod-bcm6856-fxs`, `bcm6856-fxs-tools`: zero-blob BCM6856 PCM/NCO/ISI/IUDMA (`GIC_SPI 114`, HSSPI CS7) + Silicon Labs Si32192-FM1 ROM DSP driver, `/dev/fxs0`, `/sys/class/fxs/fxs0/*`, Bell 202 Type-I CID, `fxs0` LED trigger, and `bcm6856-fxs-ctl` diagnostic CLI |
 | `bcm6856-fxs-sip/` | Pure-C11 SIP/UDP user agent (`fxs-sipd`) with Digest MD5, 100rel/PRACK, RFC 4733 & Goertzel DTMF, 256-tap Q15 NLMS echo canceller, sequence-aware jitter buffer + PLC, and G.711 PCMA/PCMU RTP |
@@ -35,7 +42,7 @@ gateways running mainline **Linux 6.18+**.
 | `luci-app-bcm685xx-qos/` | Hardware Smart QoS, Network Security & Network Behavior Audit suite (11 views across 3 dedicated Network menus: Core 0 TCAM `#32–#63`, Core 1 CNPL trTCM + 8-Queue TX QoS, Core 2 L7 DPI + 378-app catalog, Core 4 HASH FDB anti-spoof lock, Core 5 14-item DoS shield, CAKE/ETS/FQ-CoDel + autorate, NAS/Syslog behavior audit) |
 | `luci-app-bcm685xx-multiwan/` | Multi-WAN load balancer & service orchestrator (7 pool algorithms, zero-rehash sticky sessions, same-VLAN macvlan multi-dial, 5-ISP CIDR + 378-app split routing, 1D-TCN forecasting, Auto-Pilot, Core 0 TCAM `#24–#31` `proxy_bypass`, and dual-stack NATC failover flow correlation & flush) |
 | `luci-app-bcm685xx-client-stats/` | Per-client IPv4/IPv6 live RX/TX rate, session total, active flow, and NATC hardware-offload telemetry (Status Overview widget + dedicated Client Traffic dashboard) |
-| `luci-app-bcm685xx-status-temp/` | Compact inline LuCI Status Overview temperature row reading BCM6856 SoC PVT die temp and GN28L97B optical transceiver BOSA temp |
+| `luci-app-bcm685xx-status-temp/` | Compact inline LuCI Status Overview temperature row reading BCM685xx SoC PVT die temp and BOSA / SFP+ optical transceiver temp |
 
 ## Usage as OpenWrt / ImmortalWrt Feed
 

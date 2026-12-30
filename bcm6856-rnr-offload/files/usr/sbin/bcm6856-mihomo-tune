@@ -11,14 +11,14 @@ set -eu
 apply_tune() {
 	# 1. Pin XRDP Host RX Q0 (GIC_SPI 128) -> CPU 0 and RX RSS Q1 (GIC_SPI 129) -> CPU 1
 	for irq_dir in /proc/irq/*; do
-		if [ -d "$irq_dir/bcm6856_xrdp" ]; then
+		if [ -d "$irq_dir/bcm6856_xrdp" ] || [ -d "$irq_dir/bcm6858_xrdp" ]; then
 			irq=$(basename "$irq_dir")
 			echo 0 > "/proc/irq/$irq/smp_affinity_list" 2>/dev/null || true
-			echo "[ok] Pinned bcm6856_xrdp Host RX Q0 IRQ $irq -> CPU 0"
-		elif [ -d "$irq_dir/bcm6856_xrdp-rss1" ]; then
+			echo "[ok] Pinned XRDP Host RX Q0 IRQ $irq -> CPU 0"
+		elif [ -d "$irq_dir/bcm6856_xrdp-rss1" ] || [ -d "$irq_dir/bcm6858_xrdp-rss1" ]; then
 			irq=$(basename "$irq_dir")
 			echo 1 > "/proc/irq/$irq/smp_affinity_list" 2>/dev/null || true
-			echo "[ok] Pinned bcm6856_xrdp-rss1 Host RX RSS Q1 IRQ $irq -> CPU 1"
+			echo "[ok] Pinned XRDP Host RX RSS Q1 IRQ $irq -> CPU 1"
 		fi
 	done
 

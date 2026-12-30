@@ -17,10 +17,10 @@ var callMirrorCmd = rpc.declare({
 });
 
 var UNIMAC_PORTS = [
-	['eth0', 'eth0 (2.5G WAN / YT8821C)', 2500],
-	['eth1', 'eth1 (LAN3 / EGPHY 1G)', 1000],
-	['eth2', 'eth2 (LAN2 / EGPHY 1G)', 1000],
-	['eth3', 'eth3 (LAN1 / EGPHY 1G)', 1000]
+	['eth0', 'eth0', 1000],
+	['eth1', 'eth1', 1000],
+	['eth2', 'eth2', 1000],
+	['eth3', 'eth3', 10000]
 ];
 
 var UNIMAC_META = {};
@@ -57,8 +57,8 @@ return view.extend({
 
 	render: function() {
 		var dynamicMount = E('div');
-		var guideEl = q.guideCard(_('How BCM6856 UNIMAC Port Mirroring Works'), [
-			_('1. Mirrors traffic from selected BCM6856 UNIMAC ports (eth0–eth3) to a dedicated monitor port using Linux tc clsact + matchall mirred rules.'),
+		var guideEl = q.guideCard(_('How BCM685xx Ethernet Port Mirroring Works'), [
+			_('1. Mirrors traffic from selected BCM685xx Ethernet ports (eth0–eth3) to a dedicated monitor port using Linux tc clsact + matchall mirred rules.'),
 			_('2. The target monitor port is automatically excluded from source ports to prevent loopback storms.'),
 			_('3. Disable mirroring or click "Clear Mirror Rules" after packet capture to avoid consuming monitor port bandwidth.')
 		]);
@@ -141,7 +141,7 @@ return view.extend({
 							q.badge(_('NATC Active · %s flows').format(fmtNum(rnr.active_flows || 0)), 'info')
 						]),
 						E('span', {}, [
-							_('Runner Core 0 NATC hardware-offloaded flows bypass Linux tc clsact/mirred, so only CPU-path packets are mirrored while NATC is active. To capture a single host in full without disabling global 2.5G hardware offload, add a TCAM Proxy Bypass rule for that host IP/MAC.')
+							_('Runner Core 0 NATC hardware-offloaded flows bypass Linux tc clsact/mirred, so only CPU-path packets are mirrored while NATC is active. To capture a single host in full without disabling global wire-speed hardware offload, add a TCAM Proxy Bypass rule for that host IP/MAC.')
 						])
 					]),
 					E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' }, [
@@ -168,7 +168,7 @@ return view.extend({
 							luciUi.addNotification(null, E('p', {}, [_('Clear failed: %s').format(res.error || _('Unknown error'))]), 'warning');
 							return;
 						}
-						luciUi.addNotification(null, E('p', {}, [_('Cleared BCM6856 port mirror rules.')]), 'info');
+						luciUi.addNotification(null, E('p', {}, [_('Cleared BCM685xx port mirror rules.')]), 'info');
 						if (lastRefresh) lastRefresh();
 					}).catch(function(err) {
 						clearBtn.disabled = false;
@@ -220,7 +220,7 @@ return view.extend({
 					: (p.carrier ? q.badge(_('Link Up'), 'good') : q.badge(_('Link Down'), isMon ? 'warn' : ''));
 				return E('tr', {}, [
 					E('td', { class: 'bcm-qos-mono' }, [E('strong', {}, [dev])]),
-					E('td', {}, [meta[1]]),
+					E('td', {}, [(p && p.label) ? p.label : meta[1]]),
 					E('td', {}, [linkBadge]),
 					E('td', { class: 'bcm-qos-mono' }, [fmtPortSpeed(p)]),
 					E('td', { class: 'bcm-qos-mono' }, [p ? (q.formatBytes(p.rx_bytes) + ' / ' + q.formatBytes(p.tx_bytes)) : '—']),
@@ -268,7 +268,7 @@ return view.extend({
 					)
 				]),
 				q.card(
-					_('Live UNIMAC Port Status (eth0–eth3)'),
+					_('Live Ethernet Port Status (eth0–eth3)'),
 					q.badge(_('%d / %d up').format(
 						UNIMAC_PORTS.filter(function(m) { return portByDev[m[0]] && portByDev[m[0]].carrier; }).length,
 						UNIMAC_PORTS.length
@@ -310,18 +310,18 @@ return view.extend({
 		}
 
 		var m = new form.Map('bcm685xx_qos', null, null);
-		var sg = m.section(form.NamedSection, 'global', 'global', _('BCM6856 Port Mirroring Settings'));
+		var sg = m.section(form.NamedSection, 'global', 'global', _('BCM685xx Port Mirroring Settings'));
 		sg.anonymous = true;
 		sg.addremove = false;
 
 		var o;
 		o = sg.option(form.Flag, 'mirror_enabled', _('Enable Port Mirroring'),
-			_('Installs tc clsact + matchall mirred rules to copy selected UNIMAC port frames to the target monitor port.'));
+			_('Installs tc clsact + matchall mirred rules to copy selected Ethernet port frames to the target monitor port.'));
 		o.default = '0';
 		o.rmempty = false;
 
 		o = sg.option(form.MultiValue, 'mirror_src', _('Source Ports to Mirror'),
-			_('Select one or more UNIMAC ports to mirror. The target monitor port is automatically excluded from sources.'));
+			_('Select one or more Ethernet ports to mirror. The target monitor port is automatically excluded from sources.'));
 		o.depends('mirror_enabled', '1');
 		o.rmempty = true;
 		UNIMAC_PORTS.forEach(function(p) { o.value(p[0], p[1]); });
@@ -341,14 +341,14 @@ return view.extend({
 
 		return m.render().then(function(formNode) {
 			return q.setupLivePage(
-				_('BCM6856 UNIMAC Port Mirroring'),
-				_('Mirror selected Broadcom BCM6856 UNIMAC ports (eth0–eth3) to a dedicated capture port via tc matchall mirred.'),
+				_('BCM685xx Ethernet Port Mirroring'),
+				_('Mirror selected Broadcom BCM685xx Ethernet ports (eth0–eth3) to a dedicated capture port via tc matchall mirred.'),
 				liveMount,
 				function(next) { renderLiveMirror(next); },
 				formNode,
 				{
 					statusScope: 'mirror',
-					eyebrow: _('Broadcom BCM68560_B1 Network Security · UNIMAC tc clsact/mirred & NATC Capture Guidance'),
+					eyebrow: _('Broadcom BCM685xx Network Security · Ethernet tc clsact/mirred & NATC Capture Guidance'),
 					extraControls: [
 						function(refreshFn) { lastRefresh = refreshFn; return null; }
 					]

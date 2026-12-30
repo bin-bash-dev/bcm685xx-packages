@@ -14,14 +14,14 @@ return view.extend({
 
 	render: function() {
 		var dynamicMount = E('div');
-		var adviceCard = qos.card(_('BCM6856 SQM & Hardware CNPL Usage Advice'), qos.badge(_('Best Practice'), 'info'), [
+		var adviceCard = qos.card(_('BCM685xx SQM & Hardware CNPL Usage Advice'), qos.badge(_('Best Practice'), 'info'), [
 			E('ul', { class: 'bcm-qos-note', style: 'margin:0;padding-left:18px;line-height:1.8' }, [
 				E('li', {}, [
-					E('strong', {}, [_('CAKE DiffServ8 on WAN (eth0 / pppoe-wan):')]), ' ',
+					E('strong', {}, [_('CAKE DiffServ8 on WAN (pppoe-wan / WAN port):')]), ' ',
 					_('Pairs directly with bcm685xx_qos_mangle DiffServ8 DSCP marking (Q7=CS6, Q6=EF, Q5=AF41, Q4=AF31, Q3=AF21, Q2=CS0, Q1=AF11, Q0=CS1) and per-host fairness (dual-srchost / dual-dsthost).')
 				]),
 				E('li', {}, [
-					E('strong', {}, [_('BCM6856 Runner Core 1 CNPL trTCM Hardware Policers:')]), ' ',
+					E('strong', {}, [_('BCM685xx Runner Core 1 CNPL trTCM Hardware Policers:')]), ' ',
 					_('Enable CNPL per-port CIR/PIR hardware policing for 0% CPU wire-speed port capping while keeping Runner Core 0 NATC fastpath active.')
 				]),
 				E('li', {}, [
@@ -87,7 +87,7 @@ return view.extend({
 								qos.formatKbpsLimit(ar.up_min_kbps),
 								qos.formatKbpsLimit(ar.up_max_kbps),
 								ar.wan_dev || 'eth0')
-							: _('Monitors reflector RTT EWMA and dynamically adjusts Linux CAKE bandwidth, BCM6856 CNPL hardware policer, or tc TBF to eliminate ISP bufferbloat.')
+							: _('Monitors reflector RTT EWMA and dynamically adjusts Linux CAKE bandwidth, BCM685xx CNPL hardware policer, or tc TBF to eliminate ISP bufferbloat.')
 					])
 				]
 			);
@@ -110,7 +110,7 @@ return view.extend({
 			});
 
 			var portCard = qos.card(
-				_('Live BCM6856 UNIMAC Port Queueing, CAKE & CNPL Policers'),
+				_('Live BCM685xx Ethernet Port Queueing, CAKE & CNPL Policers'),
 				qos.badge(_('%d ports · %d CNPL active').format(ports.length, cnpl.active_count != null ? cnpl.active_count : (cnpl.active || 0)), 'info'),
 				[
 					E('div', { class: 'bcm-qos-table-wrap' }, [
@@ -144,15 +144,15 @@ return view.extend({
 
 		o = sAr.option(form.ListValue, 'target_mode', _('Shaping Backend'));
 		o.value('auto', _('Auto (Prefer CAKE if active, else CNPL Hardware Policer, else tc TBF)'));
-		o.value('cnpl_policer', _('BCM6856 Runner Core 1 CNPL Hardware Policer'));
+		o.value('cnpl_policer', _('BCM685xx Runner Core 1 CNPL Hardware Policer'));
 		o.value('tc_cake', _('Linux CAKE Root Bandwidth Only'));
 		o.value('tc_tbf', _('Linux tc TBF Shaper Only'));
 		o.default = 'auto'; o.rmempty = false;
 
-		o = sAr.option(form.Value, 'wan_dev', _('WAN Device (auto / eth0 / pppoe-wan)'));
+		o = sAr.option(form.Value, 'wan_dev', _('WAN Device (auto / eth3 / eth0 / pppoe-wan)'));
 		o.default = 'auto';
 
-		o = sAr.option(form.Value, 'cnpl_port', _('CNPL Hardware Port Index (0..6, default 5 = eth0 WAN, 6 = pon0)'));
+		o = sAr.option(form.Value, 'cnpl_port', _('CNPL Hardware Port Index (0..6, auto-mapped per board, 6 = pon0)'));
 		o.datatype = 'range(0,6)'; o.default = '5';
 
 		o = sAr.option(form.Value, 'reflectors', _('Ping Reflectors (space-separated)'));
@@ -178,7 +178,7 @@ return view.extend({
 
 		/* Section 2: Per-Port CNPL Hardware trTCM Policing & Linux tc Shaping */
 		var sPort = m.section(form.GridSection, 'port', _('CNPL Hardware trTCM Port Policing & Linux tc (CAKE / ETS / TBF) Shaping'),
-			_('Configure BCM6856 Runner Core 1 CNPL hardware trTCM port rate limiting (0% CPU) and/or Linux tc shaping (CAKE DiffServ8, ETS, Strict Priority, FQ-CoDel, TBF, IFB ingress) per interface.'));
+			_('Configure BCM685xx Runner Core 1 CNPL hardware trTCM port rate limiting (0% CPU) and/or Linux tc shaping (CAKE DiffServ8, ETS, Strict Priority, FQ-CoDel, TBF, IFB ingress) per interface.'));
 		sPort.addremove = true;
 		sPort.anonymous = true;
 
@@ -272,7 +272,7 @@ return view.extend({
 		return m.render().then(function(formNode) {
 			return qos.setupLivePage(
 				_('Port Shaping (CNPL trTCM / Linux tc) & RTT Autorate'),
-				_('Configure BCM6856 CNPL hardware trTCM port rate limiting, Linux tc shaping (CAKE / ETS / TBF / IFB ingress), and RTT autorate.'),
+				_('Configure BCM685xx CNPL hardware trTCM port rate limiting, Linux tc shaping (CAKE / ETS / TBF / IFB ingress), and RTT autorate.'),
 				liveMount,
 				function(data) { renderLive(data); refreshRnrBadge(); },
 				formNode,

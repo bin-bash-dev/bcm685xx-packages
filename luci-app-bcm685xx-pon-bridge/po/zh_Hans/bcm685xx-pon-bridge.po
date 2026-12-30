@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-bcm685xx-pon-bridge\n"
@@ -45,8 +44,8 @@ msgstr "操作"
 msgid "Active interface \"%s\" still uses %s. Enable auto-disable or disable it manually to avoid DHCP/PPPoE interference."
 msgstr "原生接口 \"%s\" 仍在使用 %s。建议开启自动停用或手动禁用它，以避免与桥接拨号/DHCP 互相干扰。"
 
-msgid "Active offloaded flows in BCM6856 NATC DDR/Cache (auto-refreshes every 5s)."
-msgstr "BCM6856 NATC DDR/缓存中的活跃卸载硬件流（每 5 秒自动刷新）。"
+msgid "Active offloaded flows in BCM685xx NATC DDR/Cache (auto-refreshes every 5s)."
+msgstr "BCM685xx NATC DDR/缓存中的活跃硬件卸载流（每 5 秒自动刷新）。"
 
 msgid "Add Bridge Rule"
 msgstr "添加桥接规则"
@@ -330,8 +329,8 @@ msgstr "已暂停"
 msgid "Hardware Bridge Offload Incomplete"
 msgstr "硬件桥接卸载尚未就绪"
 
-msgid "Hardware MAC learning table on BCM6856 Runner Core 4 (hash_l2_fdb)."
-msgstr "BCM6856 Runner 核心 4（hash_l2_fdb）硬件 MAC 学习表。"
+msgid "Hardware MAC learning table on BCM685xx Runner Core 4 (hash_l2_fdb)."
+msgstr "BCM685xx Runner 核心 4（hash_l2_fdb）硬件 MAC 学习转发表。"
 
 msgid "Hardware Offload & Safety Options"
 msgstr "硬件卸载与防失联安全选项"
@@ -552,8 +551,8 @@ msgstr "待应用"
 msgid "Physical LAN Ports"
 msgstr "物理 LAN 口实时拓扑"
 
-msgid "Pick a one-click topology wizard or click a detected VLAN below, then inspect live BCM6856 physical port & flowtable bindings."
-msgstr "可直接套用常见桥接向导，或点击下方已发现的 VLAN 快速建桥，并实时核对 BCM6856 各物理口的硬件流表绑定状态。"
+msgid "Pick a one-click topology wizard or click a detected VLAN below, then inspect live BCM685xx physical port & flowtable bindings."
+msgstr "选择一键拓扑向导或点击下方自动发现的 VLAN，即可查看 BCM685xx 物理网口与硬件流表绑定状态。"
 
 msgid "Please enter a valid %s VLAN ID (1-4094)."
 msgstr "请输入有效的 %s VLAN ID（1-4094）。"
@@ -776,3 +775,33 @@ msgstr "出向端口"
 
 msgid "Notice & Warnings"
 msgstr "提示与警告"
+
+msgid "LAN port %s cannot be assigned as both untagged and tagged (%s) on the same or transparent bridge."
+msgstr "LAN 端口 %s 不能在同一桥接或透传桥中同时配置为 Untagged 和 Tagged（%s）。"
+
+msgid "Invalid bridge ID. Use 1-9 lowercase letters, digits, or underscore starting with a letter."
+msgstr "桥接 ID 无效，请使用以字母开头的 1–9 位小写字母、数字或下划线。"
+
+msgid "Detached from br-lan to connect to your main router WAN port (highest-speed Ethernet port auto-selected)."
+msgstr "从 br-lan 剥离并直连主路由 WAN 口（自动优先选择最高速率以太网口）。"
+
+msgid "Remove"
+msgstr "移除"
+
+msgid "1-9 lowercase letters, digits or underscore (creates br-pb_<id>)."
+msgstr "1–9 位小写字母、数字或下划线（将创建 br-pb_<id>）。"
+
+msgid "Detected default uplink: %s (pon0 when PON netdev is present, otherwise board WAN Ethernet port)."
+msgstr "检测到默认上联口：%s（存在 PON 网卡时使用 pon0，否则使用板载 WAN 以太网口）。"
+
+msgid "Unsaved Changes"
+msgstr "有未保存更改"
+
+msgid "Active"
+msgstr "运行中"
+
+msgid "Disable"
+msgstr "停用"
+
+msgid "Packets"
+msgstr "报文数"

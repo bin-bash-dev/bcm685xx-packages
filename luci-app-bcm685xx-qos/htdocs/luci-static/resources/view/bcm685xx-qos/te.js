@@ -59,10 +59,10 @@ return view.extend({
 
 	render: function() {
 		var dynamicMount = E('div');
-		var guideEl = q.guideCard(_('BCM6856 QoS Hardware Pipeline'), [
+		var guideEl = q.guideCard(_('BCM685xx QoS Hardware Pipeline'), [
 			_('1. Core 0 TCAM (managed slots #32–#63, qos_*) executes wire-speed hw_drop, proxy_bypass, and qos_classify (Q0..Q7 + HW IPv4 DSCP remarking) before NATC fastpath.'),
 			_('2. Core 1 (tx_qos_engine) drives native 8-queue hardware Hybrid SP/WRR (Q7 highest → Q0 lowest) and 96 CNPL trTCM port policers across UNIMAC/PON ports 0–6 at 0% CPU. Presets & inline edits persist directly to UCI.'),
-			_('3. QM 160-Queue structured counters monitor LVL1 throughput, WRED drops, FPM congestion drops, and DQM full events in real time.')
+			_('3. QM Queue Manager structured counters monitor LVL1 throughput, WRED drops, FPM congestion drops, and DQM full events in real time.')
 		]);
 		var navCard = q.card(_('Related Hardware & QoS Views'), null, [
 			E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px' }, [
@@ -164,7 +164,7 @@ return view.extend({
 			);
 
 			var kpiQm = q.card(
-				_('QM 160-Queue Health'),
+				_('QM Queue Manager Health'),
 				q.badge(qmHasData ? (qmAlert ? _('Backpressure') : _('Healthy')) : _('Unavailable'),
 					qmHasData ? (qmAlert ? 'warn' : 'good') : ''),
 				[
@@ -287,7 +287,7 @@ return view.extend({
 			}
 
 			var cardQm = q.card(
-				_('QM 160-Queue Structured Telemetry'),
+				_('QM Queue Manager Structured Telemetry'),
 				q.badge(qmHasData ? _('XRDP Live') : _('Unavailable'), qmHasData ? 'info' : ''),
 				[
 					E('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px' }, qmMetrics.map(function(m) {
@@ -483,8 +483,8 @@ return view.extend({
 		}
 
 		return q.setupLivePage(
-			_('BCM6856 QoS Hardware Pipeline'),
-			_('Live Broadcom BCM6856 Core 1 8-Queue Hybrid SP/WRR, 96-policer CNPL trTCM (UCI persisted), QM 160-Queue structured KPIs, and Core 0 TCAM managed QoS rules (#32–#63).'),
+			_('BCM685xx QoS Hardware Pipeline'),
+			_('Live Broadcom BCM685xx Core 1 8-Queue Hybrid SP/WRR, 96-policer CNPL trTCM (UCI persisted), QM Queue Manager structured KPIs, and Core 0 TCAM managed QoS rules (#32–#63).'),
 			liveMount,
 			function(next) { renderLive(next); refreshRnrBadge(); },
 			null,

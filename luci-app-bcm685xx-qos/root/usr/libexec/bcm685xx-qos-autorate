@@ -163,7 +163,9 @@ function load_autorate_cfg() {
 	let rtt_high = qos.parse_uint(a.rtt_high_ms ?? '25', 2, 5000) ?? 25;
 	if (rtt_high <= rtt_low) rtt_high = rtt_low + 1;
 	let interval_ms = qos.parse_uint(a.interval_ms ?? '500', 250, 60000) ?? 500;
-	let cnpl_port = qos.parse_uint(a.cnpl_port ?? g.cnpl_wan_port ?? '5', 0, 6) ?? 5;
+	let is_6858 = index(readfile('/proc/device-tree/compatible') || '', 'bcm6858') >= 0;
+	let def_cnpl_port = is_6858 ? 6 : 5;
+	let cnpl_port = qos.parse_uint(a.cnpl_port ?? g.cnpl_wan_port ?? ('' + def_cnpl_port), 0, 6) ?? def_cnpl_port;
 
 	return {
 		wan_dev,

@@ -4,7 +4,7 @@
 'require ui as luciUi';
 'require bcm685xx-multiwan.common as mw';
 
-var MW_SERVICES_CACHE_KEY = 'bcm685xx_mwan_services_v1';
+var MW_SERVICES_CACHE_KEY = 'bcm685xx_mwan_services_v2';
 
 return view.extend({
 	handleSaveApply: null,
@@ -23,10 +23,11 @@ return view.extend({
 		});
 	},
 
-	openServiceModal: function(existing, presentPorts, defaultUplink, existingWans, onSaved, hasPon) {
+	openServiceModal: function(existing, presentPorts, defaultUplink, existingWans, onSaved, hasPon, portSpecs) {
 		var isEdit = !!existing;
 		var defUp = defaultUplink || 'eth0';
 		var ewList = existingWans || [];
+		var pSpecs = portSpecs || {};
 		var s = existing || {
 			id: '',
 			enabled: true,
@@ -111,13 +112,15 @@ return view.extend({
 		knownUps[''] = true;
 		if ((hasPon || curUp === 'pon0') && defUp !== 'pon0') {
 			knownUps['pon0'] = true;
-			upOpts.push(E('option', { 'value': 'pon0', 'selected': curUp === 'pon0' ? 'selected' : null }, 'pon0 — ' + _('Optical PON (2.5G GPON / EPON)')));
+			var ponSpec = (pSpecs.pon0 && pSpecs.pon0.speed) ? pSpecs.pon0.speed : 'GPON / 10G PON';
+			upOpts.push(E('option', { 'value': 'pon0', 'selected': curUp === 'pon0' ? 'selected' : null }, 'pon0 — ' + _('Optical PON (%s)').format(ponSpec)));
 		}
 		(presentPorts || ['eth0', 'eth1', 'eth2', 'eth3']).forEach(function(p) {
 			if (p === defUp)
 				return;
 			knownUps[p] = true;
-			var speedHint = (p === 'eth0') ? '2.5G HSGMII' : '1G';
+			var pSpec = pSpecs[p];
+			var speedHint = (pSpec && pSpec.speed) ? pSpec.speed : '1G';
 			upOpts.push(E('option', { 'value': p, 'selected': curUp === p ? 'selected' : null },
 				p.toUpperCase() + ' (' + speedHint + ') — ' + _('Ethernet Port (WAN Uplink)')));
 		});
@@ -512,6 +515,7 @@ return view.extend({
 		var existingWans = (st && st.existing_wans) || [];
 		var portBinds = cfg.port_binds || [];
 		var presentPorts = (st && st.present_ports) || ['eth0', 'eth1', 'eth2', 'eth3'];
+		var portSpecs = (st && st.port_specs) || {};
 		var wanOwnersMap = (st && st.wan_uplink_port_owners) || {};
 		var val = (st && st.validation) || {};
 
@@ -700,7 +704,7 @@ return view.extend({
 				E('td', {}, E('div', { 'class': 'mw-actions' }, [
 					E('button', {
 						'class': 'btn cbi-button',
-						'click': function() { self.openServiceModal(s, presentPorts, defaultUplink, existingWans, reload, hasPon); }
+						'click': function() { self.openServiceModal(s, presentPorts, defaultUplink, existingWans, reload, hasPon, portSpecs); }
 					}, _('Edit')),
 					E('button', {
 						'class': 'btn cbi-button cbi-button-negative',
@@ -725,7 +729,7 @@ return view.extend({
 				E('h3', { 'class': 'mw-card-title' }, _('1. Uplink Services (Broadband / IPTV / VOIP)')),
 				E('button', {
 					'class': 'btn cbi-button cbi-button-positive',
-					'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon); }
+					'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon, portSpecs); }
 				}, _('Add Service'))
 			]),
 			svcRows.length ? E('div', { 'class': 'mw-table-wrap' }, [
@@ -826,7 +830,7 @@ return view.extend({
 				}, _('Save Port Bindings'))
 			]),
 			E('p', { 'class': 'mw-subtitle', 'style': 'margin-bottom:12px' },
-				_('Each physical port carries 1 untagged role plus optional tagged VLANs (e.g. 43:iptv1) on per-service non-VLAN-filtering bridges for full BCM6856 NATC L2B & Runner M2U hardware acceleration.')),
+				_('Each physical port carries 1 untagged role plus optional tagged VLANs (e.g. 43:iptv1) on per-service non-VLAN-filtering bridges for full BCM685xx NATC L2B & Runner M2U hardware acceleration.')),
 			E('div', { 'class': 'mw-port-grid' }, portCards)
 		]);
 
@@ -922,7 +926,7 @@ return view.extend({
 					E('div', { 'class': 'mw-actions' }, [
 						E('button', {
 							'class': 'btn cbi-button cbi-button-positive',
-							'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon); }
+							'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon, portSpecs); }
 						}, _('+ Add Broadband Line'))
 					])
 				]);
@@ -980,7 +984,7 @@ return view.extend({
 					var isExisting = (s.mode === 'existing');
 					var effUp = (isExisting ? (ss.uplink_dev || '') : (s.uplink_dev || defaultUplink)) || defaultUplink;
 					var effVid = isExisting ? ss.vid : s.vid;
-					var upLabel = effUp === 'pon0' ? _('Optical Fiber (pon0)') : (effUp === 'eth0' ? _('2.5G Ethernet Port (eth0)') : (_('Ethernet Port') + ' (' + effUp + ')'));
+					var upLabel = effUp === 'pon0' ? _('Optical Fiber (pon0)') : (_('Ethernet Port') + ' (' + effUp + ')');
 					var speedTxt = (s.down_mbps || s.up_mbps)
 						? ((s.down_mbps || 0) + 'M ↓ / ' + (s.up_mbps || 0) + 'M ↑')
 						: (isExisting ? (ss.ipv4 || _('Native Interface')) : String(s.mode || '-').toUpperCase());
@@ -999,7 +1003,7 @@ return view.extend({
 						E('div', { 'class': 'mw-actions', 'style': 'margin-top:auto' }, [
 							E('button', {
 								'class': 'btn cbi-button',
-								'click': function() { self.openServiceModal(s, presentPorts, defaultUplink, existingWans, reload, hasPon); }
+								'click': function() { self.openServiceModal(s, presentPorts, defaultUplink, existingWans, reload, hasPon, portSpecs); }
 							}, _('Edit')),
 							E('button', {
 								'class': 'btn cbi-button cbi-button-negative',
@@ -1024,7 +1028,7 @@ return view.extend({
 						E('h3', { 'class': 'mw-card-title' }, existingWans.length ? _('2. Connected Broadband & IPTV Lines') : _('1. Connected Broadband & IPTV Lines')),
 						E('button', {
 							'class': 'btn cbi-button cbi-button-positive',
-							'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon); }
+							'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon, portSpecs); }
 						}, _('+ Add Broadband Line'))
 					]),
 					sceneSvcCards.length
@@ -1117,7 +1121,7 @@ return view.extend({
 						E('div', { 'class': 'mw-actions' }, [
 							E('button', {
 								'class': 'btn cbi-button',
-								'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon); }
+								'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon, portSpecs); }
 							}, _('+ Add Broadband Line'))
 						]),
 						E('div', { 'class': 'mw-actions' }, [
@@ -1209,7 +1213,7 @@ return view.extend({
 					E('div', { 'class': 'mw-actions' }, [
 						E('button', {
 							'class': 'btn cbi-button',
-							'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon); }
+							'click': function() { self.openServiceModal(null, presentPorts, defaultUplink, existingWans, reload, hasPon, portSpecs); }
 						}, _('Add Service')),
 						E('button', { 'class': 'btn cbi-button', 'click': function() { mw.showPreviewModal(); } }, _('Preview Topology'))
 					]),

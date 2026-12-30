@@ -34,6 +34,7 @@
 #include <linux/mutex.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/of.h>
+#include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/poll.h>
 #include <linux/reboot.h>
@@ -46,6 +47,48 @@
 #include <linux/workqueue.h>
 
 #include "bcm6856_pon.h"
+
+static const struct bcm685xx_pon_soc_data bcm6856_pon_soc_data = {
+	.soc_id = BCM685XX_PON_SOC_6856,
+	.soc_name = "BCM68560_B1",
+	.wan_top_window_size = WAN_TOP_WINDOW_SIZE,
+	.ngpon_gbox_off = WAN_TOP_NGPON_GBOX_RX_CTL_0,
+	.teng_gbox_off = WAN_TOP_TEN_G_GEARBOX,
+	.top_osr_off = WAN_TOP_SERDES_OVERSAMPLE_CTRL,
+	.ngpon_tx_off = BCM6856_NGPON_TX_OFF,
+	.epon_rst_xpcstx = BIT(6),
+	.epon_rst_xpcsrx = BIT(7),
+	.has_aux_reset_cfg = true,
+	.bpcm_dev_wan = BCM6856_BPCM_DEV_WAN,
+	.bpcm_wan_has_sgmii = true,
+	.pinmux_func_gpio = BCM6856_PINMUX_FUNC_GPIO,
+	.los_gpio_is_sd = false,
+	.default_sfp_mode = false,
+	.supports_xgspon = false,
+	.default_vendor_id = "TYGC",
+	.default_equip_id = "TEWA-1108V",
+};
+
+static const struct bcm685xx_pon_soc_data bcm6858_pon_soc_data = {
+	.soc_id = BCM685XX_PON_SOC_6858,
+	.soc_name = "BCM68580_B0",
+	.wan_top_window_size = BCM6858_WAN_TOP_WINDOW_SIZE,
+	.ngpon_gbox_off = BCM6858_WAN_TOP_NGPON_GBOX_OFF,
+	.teng_gbox_off = BCM6858_WAN_TOP_TEN_G_GBOX_OFF,
+	.top_osr_off = BCM6858_WAN_TOP_OSR_OFF,
+	.ngpon_tx_off = BCM6858_NGPON_TX_OFF,
+	.epon_rst_xpcstx = 0U,
+	.epon_rst_xpcsrx = BIT(6),
+	.has_aux_reset_cfg = false,
+	.bpcm_dev_wan = BCM6858_BPCM_DEV_WAN,
+	.bpcm_wan_has_sgmii = false,
+	.pinmux_func_gpio = BCM6858_PINMUX_FUNC_GPIO,
+	.los_gpio_is_sd = true,
+	.default_sfp_mode = true,
+	.supports_xgspon = true,
+	.default_vendor_id = "SONY",
+	.default_equip_id = "NSD-G3000T",
+};
 
 static struct bcm6856_pon_dev *g_pon_dev;
 
@@ -218,6 +261,43 @@ bcm6856_pon_bob_optical_class(const struct bcm6856_pon_dev *pon)
 	if (!pon)
 		return BCM6856_BOB_OPT_10G_ASYM_1577_1270;
 
+	if (pon_is_sfp(pon)) {
+		if (pon->bob.sfp_a0_valid) {
+			const char *pn = pon->bob.sfp_part;
+			const char *vn = pon->bob.sfp_vendor;
+
+			if (pon_contains_ci(pn, "COMBO") ||
+			    pon_contains_ci(pn, "DUAL") ||
+			    pon_contains_ci(pn, "WDM"))
+				return BCM6856_BOB_OPT_COMBO_DUAL_WDM;
+
+			/*
+			 * Sony NSD-G3000T Sercomm 10G_EPON V1.0 (opticaldet.ko
+			 * trx_usr[1] wan_bm = 0x0400) & XGS-PON SFP+ optics.
+			 */
+			if ((pon_contains_ci(vn, "Sercomm") &&
+			     pon_contains_ci(pn, "10G_EPON")) ||
+			    pon_contains_ci(pn, "XGS") ||
+			    pon_contains_ci(pn, "LTF7225") ||
+			    pon_contains_ci(pn, "SPPS27") ||
+			    ((pon->soc && pon->soc->supports_xgspon) &&
+			     (pon_contains_ci(pn, "10G") ||
+			      pon->bob.sfp_wavelength_nm == 1270U)))
+				return BCM6856_BOB_OPT_10G_SYM_XGSPON;
+
+			if (pon_contains_ci(pn, "GPON") ||
+			    pon_contains_ci(pn, "1G") ||
+			    pon_contains_ci(pn, "2.5G") ||
+			    pon->bob.sfp_wavelength_nm == 1310U)
+				return BCM6856_BOB_OPT_2P5G_1490_1310;
+
+			return BCM6856_BOB_OPT_COMBO_DUAL_WDM;
+		}
+		return (pon->soc && pon->soc->supports_xgspon) ?
+		       BCM6856_BOB_OPT_10G_SYM_XGSPON :
+		       BCM6856_BOB_OPT_COMBO_DUAL_WDM;
+	}
+
 	chip = pon->factory.bob_chiptype;
 	if (!chip || !chip[0])
 		return pon->bob.present ? BCM6856_BOB_OPT_10G_ASYM_1577_1270 :
@@ -246,20 +326,23 @@ bcm6856_pon_bob_optical_class(const struct bcm6856_pon_dev *pon)
 bool bcm6856_pon_mode_supported_by_bob(const struct bcm6856_pon_dev *pon,
 				       enum bcm6856_pon_mode mode)
 {
+	enum bcm6856_bob_optical_class cls = bcm6856_pon_bob_optical_class(pon);
+
 	switch (mode) {
 	case BCM6856_PON_MODE_AUTO:
 	case BCM6856_PON_MODE_OFF:
 		return true;
 	case BCM6856_PON_MODE_XGSPON:
-		return false;
+		return (pon && pon->soc && pon->soc->supports_xgspon) &&
+		       (cls == BCM6856_BOB_OPT_10G_SYM_XGSPON ||
+			cls == BCM6856_BOB_OPT_COMBO_DUAL_WDM);
 	case BCM6856_PON_MODE_XGPON:
 	case BCM6856_PON_MODE_EPON_D10G:
-		return bcm6856_pon_bob_optical_class(pon) !=
-		       BCM6856_BOB_OPT_2P5G_1490_1310;
+		return cls != BCM6856_BOB_OPT_2P5G_1490_1310;
 	case BCM6856_PON_MODE_GPON:
 	case BCM6856_PON_MODE_EPON:
-		return bcm6856_pon_bob_optical_class(pon) !=
-		       BCM6856_BOB_OPT_10G_ASYM_1577_1270;
+		return cls != BCM6856_BOB_OPT_10G_ASYM_1577_1270 &&
+		       cls != BCM6856_BOB_OPT_10G_SYM_XGSPON;
 	default:
 		return false;
 	}
@@ -268,27 +351,37 @@ bool bcm6856_pon_mode_supported_by_bob(const struct bcm6856_pon_dev *pon,
 enum bcm6856_pon_mode
 bcm6856_pon_bob_default_mode(const struct bcm6856_pon_dev *pon)
 {
-	if (bcm6856_pon_bob_optical_class(pon) == BCM6856_BOB_OPT_2P5G_1490_1310)
+	switch (bcm6856_pon_bob_optical_class(pon)) {
+	case BCM6856_BOB_OPT_10G_SYM_XGSPON:
+		return BCM6856_PON_MODE_XGSPON;
+	case BCM6856_BOB_OPT_2P5G_1490_1310:
 		return BCM6856_PON_MODE_GPON;
-	return BCM6856_PON_MODE_XGPON;
+	default:
+		return BCM6856_PON_MODE_XGPON;
+	}
 }
 
 const char *bcm6856_pon_bob_supported_modes_str(const struct bcm6856_pon_dev *pon)
 {
 	switch (bcm6856_pon_bob_optical_class(pon)) {
+	case BCM6856_BOB_OPT_10G_SYM_XGSPON:
+		return "auto,xgspon,xgpon,epon-d10g";
 	case BCM6856_BOB_OPT_10G_ASYM_1577_1270:
 		return "auto,xgpon,epon-d10g";
 	case BCM6856_BOB_OPT_2P5G_1490_1310:
 		return "auto,gpon,epon";
 	case BCM6856_BOB_OPT_COMBO_DUAL_WDM:
 	default:
-		return "auto,xgpon,epon-d10g,gpon,epon";
+		return (pon && pon->soc && pon->soc->supports_xgspon) ?
+		       "auto,xgspon,xgpon,epon-d10g,gpon,epon" :
+		       "auto,xgpon,epon-d10g,gpon,epon";
 	}
 }
 
 const char *bcm6856_pon_bob_wavelength_str(const struct bcm6856_pon_dev *pon)
 {
 	switch (bcm6856_pon_bob_optical_class(pon)) {
+	case BCM6856_BOB_OPT_10G_SYM_XGSPON:
 	case BCM6856_BOB_OPT_10G_ASYM_1577_1270:
 		return "1577/1270nm";
 	case BCM6856_BOB_OPT_2P5G_1490_1310:
@@ -302,13 +395,16 @@ const char *bcm6856_pon_bob_wavelength_str(const struct bcm6856_pon_dev *pon)
 const char *bcm6856_pon_bob_tx_cap_str(const struct bcm6856_pon_dev *pon)
 {
 	switch (bcm6856_pon_bob_optical_class(pon)) {
+	case BCM6856_BOB_OPT_10G_SYM_XGSPON:
+		return "10g_sym_1577_1270nm";
 	case BCM6856_BOB_OPT_10G_ASYM_1577_1270:
 		return "2.5g_asym_1577_1270nm";
 	case BCM6856_BOB_OPT_2P5G_1490_1310:
 		return "1.25g_1490_1310nm";
 	case BCM6856_BOB_OPT_COMBO_DUAL_WDM:
 	default:
-		return "2.5g_asym_combo";
+		return (pon && pon->soc && pon->soc->supports_xgspon) ?
+		       "10g_sym_sfp_combo" : "2.5g_asym_combo";
 	}
 }
 
@@ -397,6 +493,7 @@ void bcm6856_pon_apply_carrier_locked(struct bcm6856_pon_dev *pon,
 
 	if (effective_up && !speed_mbps) {
 		switch (pon->active_mode) {
+		case BCM6856_PON_MODE_XGSPON:
 		case BCM6856_PON_MODE_XGPON:
 		case BCM6856_PON_MODE_EPON_D10G:
 			speed_mbps = 10000U;
@@ -431,8 +528,9 @@ void bcm6856_pon_sync_laser_gate_locked(struct bcm6856_pon_dev *pon)
 		mask |= PON_LASER_INH_BAD_CAL;
 	if (pon->o7_emergency_stop || pon->state == PON_STATE_O7)
 		mask |= PON_LASER_INH_O7_STOP;
-	if (pon->mode == BCM6856_PON_MODE_XGSPON ||
-	    pon->active_mode == BCM6856_PON_MODE_XGSPON ||
+	if (((pon->mode == BCM6856_PON_MODE_XGSPON ||
+	      pon->active_mode == BCM6856_PON_MODE_XGSPON) &&
+	     (!pon->soc || !pon->soc->supports_xgspon)) ||
 	    pon->mode == BCM6856_PON_MODE_OFF ||
 	    !bcm6856_pon_mode_supported_by_bob(pon, pon->mode) ||
 	    (pon->active_mode != BCM6856_PON_MODE_OFF &&
@@ -1825,7 +1923,8 @@ static int pon_activate_hw_mac_locked(struct bcm6856_pon_dev *pon,
 
 	if (!pon)
 		return -ENODEV;
-	if (target_mode == BCM6856_PON_MODE_XGSPON)
+	if (target_mode == BCM6856_PON_MODE_XGSPON &&
+	    (!pon->soc || !pon->soc->supports_xgspon))
 		return -EOPNOTSUPP;
 
 	pon_stop_hw_mac_locked(pon);
@@ -2197,9 +2296,14 @@ static int bcm6856_pon_load_factory_nvmem(struct bcm6856_pon_dev *pon)
 	cell = nvmem_cell_get(pon->dev, "epon_mac");
 	if (IS_ERR(cell)) {
 		ret = PTR_ERR(cell);
-		if (ret == -EPROBE_DEFER)
-			return dev_err_probe(pon->dev, ret,
-					     "waiting for ubi_factory nvmem\n");
+		if (ret == -EPROBE_DEFER) {
+			if (driver_deferred_probe_check_state(pon->dev) == -EPROBE_DEFER)
+				return dev_err_probe(pon->dev, ret,
+						     "waiting for ubi_factory nvmem\n");
+			dev_warn(pon->dev,
+				 "ubi_factory nvmem unavailable; continuing with default PON identity\n");
+			return 0;
+		}
 	} else {
 		mac_buf = nvmem_cell_read(cell, &mac_len);
 		nvmem_cell_put(cell);
@@ -2356,7 +2460,8 @@ static ssize_t mode_store(struct kobject *kobj, struct kobj_attribute *attr,
 	if (ret)
 		return ret;
 
-	if (new_mode == BCM6856_PON_MODE_XGSPON) {
+	if (new_mode == BCM6856_PON_MODE_XGSPON &&
+	    (!pon->soc || !pon->soc->supports_xgspon)) {
 		dev_warn(pon->dev,
 			 "mode 'xgspon' rejected (-EOPNOTSUPP): optical TX burst driver is physically limited to 2.5G upstream\n");
 		return -EOPNOTSUPP;
@@ -3013,12 +3118,16 @@ static ssize_t equipment_id_store(struct kobject *kobj,
 	}
 
 	mutex_lock(&pon->lock);
-	if (!len)
+	if (!len) {
+		const char *def_eq = (pon->soc && pon->soc->default_equip_id) ?
+				     pon->soc->default_equip_id : "TEWA-1108V";
+
 		strscpy(pon->equipment_id,
-			pon->factory.board_id[0] ? pon->factory.board_id : "TEWA-1108V",
+			pon->factory.board_id[0] ? pon->factory.board_id : def_eq,
 			sizeof(pon->equipment_id));
-	else
+	} else {
 		strscpy(pon->equipment_id, s, sizeof(pon->equipment_id));
+	}
 	mutex_unlock(&pon->lock);
 	return count;
 }
@@ -3064,7 +3173,10 @@ static ssize_t oam_model_store(struct kobject *kobj,
 	}
 
 	mutex_lock(&pon->lock);
-	strscpy(pon->oam_model, len ? s : "TEWA-1108V", sizeof(pon->oam_model));
+	strscpy(pon->oam_model,
+		len ? s : ((pon->soc && pon->soc->default_equip_id) ?
+			   pon->soc->default_equip_id : "TEWA-1108V"),
+		sizeof(pon->oam_model));
 	mutex_unlock(&pon->lock);
 	return count;
 }
@@ -3629,6 +3741,8 @@ static ssize_t status_show(struct kobject *kobj,
 			vlan_cnt++;
 
 	n = sysfs_emit(buf,
+		       "soc_name=%s\n"
+		       "trx_type=%s\n"
 		       "enabled=%u\n"
 		       "mode=%s\n"
 		       "active_mode=%s\n"
@@ -3673,6 +3787,8 @@ static ssize_t status_show(struct kobject *kobj,
 		       "bob_cal_crc=0x%08x\n"
 		       "watchdog_ticks=%llu\n"
 		       "safety_trips=%llu\n",
+		       pon->soc ? pon->soc->soc_name : "BCM68560_B1",
+		       pon_is_sfp(pon) ? "sfp_sff8472" : "gn28l97b_bob",
 		       pon->enabled ? 1U : 0U,
 		       bcm6856_pon_mode_str(pon->mode),
 		       pon->active_mode == BCM6856_PON_MODE_OFF ? "none" :
@@ -3746,7 +3862,11 @@ static ssize_t optical_show(struct kobject *kobj,
 	 */
 	n = sysfs_emit(buf,
 		       "present=%u\n"
-		       "part=GN28L97B\n"
+		       "part=%s\n"
+		       "trx_type=%s\n"
+		       "trx_vendor=%s\n"
+		       "trx_rev=%s\n"
+		       "trx_sn=%s\n"
 		       "i2c_addr=0x%02x\n"
 		       "calibrated=%u\n"
 		       "temperature_mc=%d\n"
@@ -3775,6 +3895,11 @@ static ssize_t optical_show(struct kobject *kobj,
 		       "p80_status_reg=0x%02x\n"
 		       "critical_alarm=%u\n",
 		       b->present ? 1U : 0U,
+		       pon_is_sfp(pon) ? (b->sfp_part[0] ? b->sfp_part : "SFP+") : "GN28L97B",
+		       pon_is_sfp(pon) ? "sfp_sff8472" : "gn28l97b_bob",
+		       pon_is_sfp(pon) ? (b->sfp_vendor[0] ? b->sfp_vendor : "-") : "Semtech",
+		       pon_is_sfp(pon) ? (b->sfp_rev[0] ? b->sfp_rev : "-") : "-",
+		       pon_is_sfp(pon) ? (b->sfp_sn[0] ? b->sfp_sn : "-") : (pon->factory.bob_fcsn[0] ? pon->factory.bob_fcsn : "-"),
 		       b->addr,
 		       b->calibrated ? 1U : 0U,
 		       b->temp_mc,
@@ -4449,7 +4574,9 @@ static ssize_t hw_selftest_store(struct kobject *kobj,
 		   !strcmp(s, "epon10g")) {
 		test_mode = BCM6856_PON_MODE_EPON_D10G;
 	} else if (!strcmp(s, "xgspon")) {
-		return -EOPNOTSUPP;
+		if (!pon->soc || !pon->soc->supports_xgspon)
+			return -EOPNOTSUPP;
+		test_mode = BCM6856_PON_MODE_XGSPON;
 	} else {
 		return -EINVAL;
 	}
@@ -4462,11 +4589,13 @@ static ssize_t hw_selftest_store(struct kobject *kobj,
 	if (test_mode == BCM6856_PON_MODE_AUTO) {
 		if (orig_active != BCM6856_PON_MODE_OFF &&
 		    orig_active != BCM6856_PON_MODE_AUTO &&
-		    orig_active != BCM6856_PON_MODE_XGSPON)
+		    (orig_active != BCM6856_PON_MODE_XGSPON ||
+		     (pon->soc && pon->soc->supports_xgspon)))
 			test_mode = orig_active;
 		else if (orig_mode != BCM6856_PON_MODE_OFF &&
 			 orig_mode != BCM6856_PON_MODE_AUTO &&
-			 orig_mode != BCM6856_PON_MODE_XGSPON)
+			 (orig_mode != BCM6856_PON_MODE_XGSPON ||
+			  (pon->soc && pon->soc->supports_xgspon)))
 			test_mode = orig_mode;
 		else
 			test_mode = bcm6856_pon_bob_default_mode(pon);
@@ -4669,7 +4798,8 @@ static int dbg_regs_show(struct seq_file *s, void *unused)
 	mutex_lock(&pon->lock);
 	bcm6856_pon_serdes_refresh(pon);
 
-	seq_puts(s, "=== WAN_TOP (0x82db2000..0x82db20fc; +0x200+ QEGPHY/SGMII untouched) ===\n");
+	seq_printf(s, "=== WAN_TOP (%s; +0x000..+0x0fc) ===\n",
+		   pon->soc ? pon->soc->soc_name : "BCM68560_B1");
 	if (pon->wan_top) {
 		for (off = 0x00; off < 0x100; off += 0x10) {
 			seq_printf(s, "  +0x%03x: %08x %08x %08x %08x\n",
@@ -4686,23 +4816,27 @@ static int dbg_regs_show(struct seq_file *s, void *unused)
 	    pon->mac.hw_active && pon->mac.mac_regs_safe) {
 		if (pon->mac.hw_mode == BCM6856_PON_MODE_GPON &&
 		    pon->gpon_tx && pon->gpon_rx) {
-			seq_printf(s, "  GPON_TX  (0x82db0000): %08x %08x %08x %08x\n",
+			seq_printf(s, "  GPON_TX:  %08x %08x %08x %08x\n",
 				   readl(pon->gpon_tx + 0x0), readl(pon->gpon_tx + 0x4),
 				   readl(pon->gpon_tx + 0x8), readl(pon->gpon_tx + 0xc));
-			seq_printf(s, "  GPON_RX  (0x82db1000): %08x %08x %08x %08x\n",
+			seq_printf(s, "  GPON_RX:  %08x %08x %08x %08x\n",
 				   readl(pon->gpon_rx + 0x0), readl(pon->gpon_rx + 0x4),
 				   readl(pon->gpon_rx + 0x8), readl(pon->gpon_rx + 0xc));
-		} else if (pon->mac.hw_mode == BCM6856_PON_MODE_XGPON && pon->ngpon) {
-			seq_printf(s, "  NGPON    (0x82db4000): %08x %08x %08x %08x\n",
+		} else if (pon_mode_is_ngpon(pon->mac.hw_mode) && pon->ngpon) {
+			seq_printf(s, "  NGPON_RX: %08x %08x %08x %08x\n",
 				   readl(pon->ngpon + 0x0), readl(pon->ngpon + 0x4),
 				   readl(pon->ngpon + 0x8), readl(pon->ngpon + 0xc));
+			if (pon->ngpon_tx)
+				seq_printf(s, "  NGPON_TX: %08x %08x %08x %08x\n",
+					   readl(pon->ngpon_tx + 0x0), readl(pon->ngpon_tx + 0x4),
+					   readl(pon->ngpon_tx + 0x8), readl(pon->ngpon_tx + 0xc));
 		} else if (pon_mode_is_epon(pon->mac.hw_mode) && pon->epon_top) {
-			seq_printf(s, "  EPON_TOP (0x82dac000): %08x %08x %08x %08x\n",
+			seq_printf(s, "  EPON_TOP: %08x %08x %08x %08x\n",
 				   readl(pon->epon_top + 0x0), readl(pon->epon_top + 0x4),
 				   readl(pon->epon_top + 0x8), readl(pon->epon_top + 0xc));
 		}
 	} else {
-		seq_printf(s, "  GATED (hw_active=%u mac_regs_safe=%u mac_clocked=%u serdes_pll_lock=%u; skipping 0x82db0000/1000/4000/0x82dac000)\n",
+		seq_printf(s, "  GATED (hw_active=%u mac_regs_safe=%u mac_clocked=%u serdes_pll_lock=%u)\n",
 			   pon->mac.hw_active ? 1U : 0U,
 			   pon->mac.mac_regs_safe ? 1U : 0U,
 			   pon->serdes.mac_clocked ? 1U : 0U,
@@ -4747,10 +4881,12 @@ static int dbg_serdes_show(struct seq_file *s, void *unused)
 		   !!(pon->serdes.serdes_status_0 & WAN_SERDES_STS_SIG_DET));
 	seq_printf(s, "GPON_GEARBOX_0  (+0x004): 0x%08x  STATUS (+0x098): 0x%08x\n",
 		   pon->serdes.gpon_gearbox_0, pon->serdes.gpon_gearbox_status);
-	seq_printf(s, "NGPON_RX_CTL_0  (+0x0bc): 0x%08x  TX_CTL (+0x0cc): 0x%08x  STS (+0x0d0): 0x%08x\n",
-		   pon->serdes.ngpon_rx_ctl_0, pon->serdes.ngpon_tx_ctl,
-		   pon->serdes.ngpon_status);
-	seq_printf(s, "TEN_G_GEARBOX   (+0x0d4): 0x%08x\n", pon->serdes.ten_g_gearbox);
+	seq_printf(s, "NGPON_RX_CTL_0  (+0x%03x): 0x%08x  TX_CTL (+0x%03x): 0x%08x  STS (+0x%03x): 0x%08x\n",
+		   wan_top_ngpon_rx_ctl_0(pon), pon->serdes.ngpon_rx_ctl_0,
+		   wan_top_ngpon_tx_ctl(pon), pon->serdes.ngpon_tx_ctl,
+		   wan_top_ngpon_status(pon), pon->serdes.ngpon_status);
+	seq_printf(s, "TEN_G_GEARBOX   (+0x%03x): 0x%08x\n",
+		   wan_top_ten_g_gbox(pon), pon->serdes.ten_g_gearbox);
 
 	seq_puts(s, "\nPMI Bus Reads (WAN_TOP +0x5c..+0x68):\n");
 	for (i = 0; i < ARRAY_SIZE(pmi_addrs); i++) {
@@ -4777,7 +4913,8 @@ static int dbg_ddm_raw_show(struct seq_file *s, void *unused)
 	mutex_lock(&pon->lock);
 	(void)bcm6856_pon_bob_poll_ddm(pon);
 
-	seq_printf(s, "GN28L97B I2C0 addr=0x%02x present=%u calibrated=%u cal_src=%s crc=0x%08x\n",
+	seq_printf(s, "%s I2C0 addr=0x%02x present=%u calibrated=%u cal_src=%s crc=0x%08x\n",
+		   pon_is_sfp(pon) ? (pon->bob.sfp_part[0] ? pon->bob.sfp_part : "SFP+") : "GN28L97B",
 		   pon->bob.addr, pon->bob.present ? 1U : 0U,
 		   pon->bob.calibrated ? 1U : 0U,
 		   pon->bob.cal.source, pon->bob.cal.active_crc);
@@ -4893,9 +5030,10 @@ static int dbg_xrdp_wan_show(struct seq_file *s, void *unused)
 	u32 off, bpcm_caps = 0, bpcm_cfg = 0;
 
 	mutex_lock(&pon->lock);
-	seq_puts(s, "=== BPCM PMB_ADDR_WAN (0x1013, read-only) ===\n");
-	if (!bcm6856_xrdp_bpcm_read(BCM6856_BPCM_DEV_WAN, 1, &bpcm_caps) &&
-	    !bcm6856_xrdp_bpcm_read(BCM6856_BPCM_DEV_WAN,
+	seq_printf(s, "=== BPCM PMB_ADDR_WAN (0x%04x, read-only) ===\n",
+		   pon_bpcm_dev_wan(pon));
+	if (!bcm6856_xrdp_bpcm_read(pon_bpcm_dev_wan(pon), 1, &bpcm_caps) &&
+	    !bcm6856_xrdp_bpcm_read(pon_bpcm_dev_wan(pon),
 				    BCM6856_BPCM_WAN_CFG_REG, &bpcm_cfg)) {
 		seq_printf(s, "  caps=0x%08x reg0x10=0x%08x (sgmiiplus2_bit5=%u)\n",
 			   bpcm_caps, bpcm_cfg,
@@ -4904,7 +5042,7 @@ static int dbg_xrdp_wan_show(struct seq_file *s, void *unused)
 		seq_puts(s, "  BPCM unavailable\n");
 	}
 
-	seq_puts(s, "\n=== BBH_TX_WAN (0x82d92000, first 0x80 bytes) ===\n");
+	seq_puts(s, "\n=== BBH_TX_WAN (first 0x80 bytes) ===\n");
 	if (pon->bbh_tx_wan) {
 		for (off = 0; off < 0x80; off += 0x10)
 			seq_printf(s, "  +0x%03x: %08x %08x %08x %08x\n", off,
@@ -4914,7 +5052,7 @@ static int dbg_xrdp_wan_show(struct seq_file *s, void *unused)
 				   readl(pon->bbh_tx_wan + off + 0xc));
 	}
 
-	seq_puts(s, "\n=== BBH_RX_WAN (0x82d95800, first 0x80 bytes) ===\n");
+	seq_puts(s, "\n=== BBH_RX_WAN (first 0x80 bytes) ===\n");
 	if (pon->bbh_rx_wan) {
 		for (off = 0; off < 0x80; off += 0x10)
 			seq_printf(s, "  +0x%03x: %08x %08x %08x %08x\n", off,
@@ -4976,6 +5114,7 @@ static void pon_request_optional_irq(struct platform_device *pdev,
 static int bcm6856_pon_probe(struct platform_device *pdev)
 {
 	struct bcm6856_pon_dev *pon;
+	const struct bcm685xx_pon_soc_data *soc;
 	struct device_node *np = pdev->dev.of_node;
 	int ret;
 
@@ -4983,9 +5122,14 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	if (!pon)
 		return -ENOMEM;
 
+	soc = of_device_get_match_data(&pdev->dev);
+	if (!soc)
+		soc = &bcm6856_pon_soc_data;
+
 	kref_init(&pon->refcount);
 	pon->dev = &pdev->dev;
 	pon->pdev = pdev;
+	pon->soc = soc;
 	mutex_init(&pon->lock);
 	mutex_init(&pon->serdes_lock);
 	spin_lock_init(&pon->omci_lock);
@@ -5022,9 +5166,9 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	pon->mac.laser_inhibit_mask = PON_LASER_INH_USER_DIS;
 	strscpy(pon->mac.last_hw_lpbk_detail, "not_run",
 		sizeof(pon->mac.last_hw_lpbk_detail));
-	strscpy(pon->vendor_id, "TYGC", sizeof(pon->vendor_id));
-	strscpy(pon->equipment_id, "TEWA-1108V", sizeof(pon->equipment_id));
-	strscpy(pon->oam_model, "TEWA-1108V", sizeof(pon->oam_model));
+	strscpy(pon->vendor_id, soc->default_vendor_id, sizeof(pon->vendor_id));
+	strscpy(pon->equipment_id, soc->default_equip_id, sizeof(pon->equipment_id));
+	strscpy(pon->oam_model, soc->default_equip_id, sizeof(pon->oam_model));
 	strscpy(pon->laser_interlock_reason, "boot_safe_off",
 		sizeof(pon->laser_interlock_reason));
 
@@ -5032,10 +5176,16 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	pon->lbe_func = BCM6856_PIN_LBE_FUNC_DEF;
 	pon->rogue_pin = BCM6856_PIN_ROGUE_DEFAULT;
 	pon->rogue_func = BCM6856_PIN_ROGUE_FUNC_DEF;
-	of_property_read_u32(np, "brcm,lbe-pin", &pon->lbe_pin);
+	if (soc->soc_id == BCM685XX_PON_SOC_6856) {
+		pon->has_lbe_pin = true;
+		pon->has_rogue_pin = true;
+	}
+	if (!of_property_read_u32(np, "brcm,lbe-pin", &pon->lbe_pin))
+		pon->has_lbe_pin = true;
 	of_property_read_u32(np, "brcm,lbe-func", &pon->lbe_func);
 	pon->lbe_active_low = of_property_read_bool(np, "brcm,lbe-active-low");
-	of_property_read_u32(np, "brcm,rogue-pin", &pon->rogue_pin);
+	if (!of_property_read_u32(np, "brcm,rogue-pin", &pon->rogue_pin))
+		pon->has_rogue_pin = true;
 	of_property_read_u32(np, "brcm,rogue-func", &pon->rogue_func);
 
 	/* 1. Load factory NVMEM identity FIRST (cleanly defers if ubi_factory pending) */
@@ -5043,10 +5193,10 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_put;
 
-	/* 2. Map MMIO sub-windows via devm_ioremap(); cap WAN_TOP strictly to 0x200! */
-	pon->wan_top = pon_map_named(pdev, "wan_top", WAN_TOP_WINDOW_SIZE);
+	/* 2. Map MMIO sub-windows via devm_ioremap(); cap WAN_TOP per-SoC window! */
+	pon->wan_top = pon_map_named(pdev, "wan_top", soc->wan_top_window_size);
 	if (!pon->wan_top) {
-		dev_err(&pdev->dev, "failed to map required wan_top (0x82db2000)\n");
+		dev_err(&pdev->dev, "failed to map required wan_top\n");
 		ret = -ENOMEM;
 		goto err_put;
 	}
@@ -5055,7 +5205,27 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	pon->gpon_tx = pon_map_named(pdev, "gpon_tx", 0);
 	pon->gpon_rx = pon_map_named(pdev, "gpon_rx", 0);
 	pon->ngpon = pon_map_named(pdev, "ngpon", 0);
+	pon->ngpon_tx = pon_map_named(pdev, "ngpon_tx", 0);
+	if (!pon->ngpon_tx && pon->ngpon)
+		pon->ngpon_tx = pon->ngpon + soc->ngpon_tx_off;
 	pon->epon_top = pon_map_named(pdev, "epon_top", 0);
+
+	/*
+	 * On BCM68580, verify BPCM WAN block (0x010b) Zone 0 is powered BEFORE
+	 * bob_init/serdes_init touch 0x80144000, preventing any UBUS4 bus hang.
+	 */
+	if (soc->soc_id == BCM685XX_PON_SOC_6858) {
+		u32 wan_z0 = 0;
+
+		if (bcm6856_xrdp_bpcm_read(0x010bU, 0x10U, &wan_z0) ||
+		    !(wan_z0 & BIT(26))) {
+			dev_warn(&pdev->dev,
+				 "BCM68580 WAN block (0x010b) is not powered (z0=0x%08x); aborting PON probe\n",
+				 wan_z0);
+			ret = -ENODEV;
+			goto err_put;
+		}
+	}
 
 	/* 3. Initialize GN28L97B optical BoB (defers cleanly if i2c0 pending; forces laser OFF!) */
 	ret = bcm6856_pon_bob_init(pon);
@@ -5165,7 +5335,9 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	schedule_delayed_work(&pon->watchdog_work, HZ);
 
 	dev_info(&pdev->dev,
-		 "BCM6856 pure-source PON MAC driver ready (board=%s sn=%s cal=%s/%d xrdp=%u laser=OFF)\n",
+		 "%s pure-source PON MAC driver ready (trx=%s board=%s sn=%s cal=%s/%d xrdp=%u laser=OFF)\n",
+		 soc->soc_name,
+		 pon_is_sfp(pon) ? "sfp+" : "gn28l97b",
 		 pon->factory.board_id, pon->serial_number,
 		 pon->bob.cal.source, pon->bob.calibrated ? 1 : 0,
 		 pon->xrdp_registered ? 1U : 0U);
@@ -5304,7 +5476,8 @@ static void bcm6856_pon_shutdown(struct platform_device *pdev)
 }
 
 static const struct of_device_id bcm6856_pon_of_match[] = {
-	{ .compatible = "brcm,bcm6856-pon" },
+	{ .compatible = "brcm,bcm6856-pon", .data = &bcm6856_pon_soc_data },
+	{ .compatible = "brcm,bcm6858-pon", .data = &bcm6858_pon_soc_data },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, bcm6856_pon_of_match);

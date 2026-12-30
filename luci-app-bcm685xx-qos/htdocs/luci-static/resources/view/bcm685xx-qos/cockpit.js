@@ -19,7 +19,7 @@ return view.extend({
 		var qNoteEl = E('p', { class: 'bcm-qos-note', style: 'margin:4px 0 8px' });
 		var pillMount = E('div');
 		var npuBadgeMount = E('span', { style: 'display:inline-flex;align-items:center' });
-		var refreshNpuBadge = rnrHook.mountBadge(npuBadgeMount, ['qos', 'dpi'], _('BCM6856 Runner SQM'));
+		var refreshNpuBadge = rnrHook.mountBadge(npuBadgeMount, ['qos', 'dpi'], _('BCM685xx Runner SQM'));
 		var canWrite = L.hasViewPermission();
 		var lastRefresh = null;
 		var strictDefaultOpt = E('option', { value: '-1', selected: 'selected' }, [_('Preset Default SP')]);
@@ -87,7 +87,7 @@ return view.extend({
 		]));
 
 		var qCard = qos.card(
-			_('BCM6856 Core 1 8-Queue Hardware Telemetry'),
+			_('BCM685xx Core 1 8-Queue Hardware Telemetry'),
 			qBadgeMount,
 			[qRowsMount, qNoteEl, qControlsBar]
 		);
@@ -454,7 +454,7 @@ return view.extend({
 
 		return qos.setupLivePage(
 			_('Live Smart Hardware SQM Cockpit'),
-			_('Real-time BCM6856 Core 1 8-Queue + CNPL trTCM + Core 0 TCAM telemetry, Runner Core 2 L7 DPI, Elephant & PPS Guard protection, and RTT Autorate status with zero steady-state CPU overhead.'),
+			_('Real-time BCM685xx Core 1 8-Queue + CNPL trTCM + Core 0 TCAM telemetry, Runner Core 2 L7 DPI, Elephant & PPS Guard protection, and RTT Autorate status with zero steady-state CPU overhead.'),
 			liveMount,
 			function(data) { renderLive(data); refreshNpuBadge(); },
 			null,

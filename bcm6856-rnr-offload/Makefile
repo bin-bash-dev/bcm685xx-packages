@@ -11,7 +11,7 @@ include $(INCLUDE_DIR)/package.mk
 
 define KernelPackage/bcm6856-rnr-offload
   SUBMENU:=Network Devices
-  TITLE:=BCM6856 XRDP Runner & NATC transparent flow offload driver
+  TITLE:=BCM685xx (BCM68560/BCM68580) XRDP Runner & NATC transparent flow offload driver
   DEPENDS:=@TARGET_bcmbca
   FILES:=$(PKG_BUILD_DIR)/kmod/bcm6856_natc.ko
   AUTOLOAD:=$(call AutoLoad,55,bcm6856_natc)
@@ -19,25 +19,25 @@ define KernelPackage/bcm6856-rnr-offload
 endef
 
 define KernelPackage/bcm6856-rnr-offload/description
-  Pure-source GPL-2.0 Linux 6.18 driver exposing BCM6856 NATC (0x82e50000)
-  hardware flow engines, QM (0x82100000), FPM (0x82a00000), CNPL (0x82e48000),
-  TCAM (0x82e00000), SBPM (0x82d99000), and Runner Core 0..7 profiling
-  (0x82d00000..0x82d07000) via sysfs/debugfs, plus TC_SETUP_FT offload API for
-  binding with bcm6856_xrdp. Zero proprietary binary blobs.
+  Pure-source GPL-2.0 Linux 6.18 driver exposing Broadcom BCM68560_B1 (8-core
+  2-Quad) and BCM68580_B0 (16-core 4-Quad) NATC (0x82e50000) hardware flow
+  engines, QM (0x82100000), FPM (0x82a00000), CNPL (0x82e48000), TCAM
+  (0x82e00000), HASH (0x82e20000), SBPM, and Runner Core profiling via
+  sysfs/debugfs, plus TC_SETUP_FT offload API. Zero proprietary binary blobs.
 endef
 
 define Package/bcm6856-rnr-offload
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=BCM6856 Runner transparent offload manager and CLI telemetry
+  TITLE:=BCM685xx Runner transparent offload manager and CLI telemetry
   CONFLICTS:=autocore
   DEPENDS:=+kmod-bcm6856-rnr-offload +kmod-bcm6856-sys +i2c-tools +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +rpcd +rpcd-mod-ucode
 endef
 
 define Package/bcm6856-rnr-offload/description
   Clean-room UCI orchestrator, ucode CLI (bcm6856-rnr-ctl), and rpcd/ubus
-  telemetry backend for BCM6856 XRDP/Runner/NATC/SBPM/UNIMAC/YT8821C/GN28L97B
-  status and transparent hardware flow offload control.
+  telemetry backend for BCM685xx (BCM68560_B1 & BCM68580_B0) XRDP/Runner/NATC/
+  SBPM/TCAM/HASH/CNPL status and transparent hardware flow offload control.
 endef
 
 define Package/bcm6856-rnr-offload/conffiles
@@ -51,11 +51,16 @@ define Build/Prepare
 endef
 
 define Build/Compile
-	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py asm $(PKG_BUILD_DIR)/runner/rnr_worker.S -o $(PKG_BUILD_DIR)/kmod/rnr_worker_fw.h -f c --symbol bcm6856_rnr_worker_fw
+	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py --arch bcm6856 asm $(PKG_BUILD_DIR)/runner/rnr_worker.S -o $(PKG_BUILD_DIR)/kmod/rnr_worker_fw.h -f c --symbol bcm6856_rnr_worker_fw
 	sed -i 's|#include <stdint.h>|#include <linux/types.h>|; s|uint32_t|u32|g' $(PKG_BUILD_DIR)/kmod/rnr_worker_fw.h
+	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py --arch bcm6858 asm $(PKG_BUILD_DIR)/runner/bcm6858/rnr_worker.S -o $(PKG_BUILD_DIR)/kmod/rnr_worker_fw_6858.h -f c --symbol bcm6858_rnr_worker_fw
+	sed -i 's|#include <stdint.h>|#include <linux/types.h>|; s|uint32_t|u32|g' $(PKG_BUILD_DIR)/kmod/rnr_worker_fw_6858.h
 	+$(KERNEL_MAKE) M="$(PKG_BUILD_DIR)/kmod" modules
-	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py asm $(PKG_BUILD_DIR)/runner/rnr_host_bridge.S -o $(PKG_BUILD_DIR)/runner/rnr_host_bridge.bin -f bin
-	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py asm $(PKG_BUILD_DIR)/runner/rnr_natc_fastpath.S -o $(PKG_BUILD_DIR)/runner/rnr_natc_fastpath.bin -f bin
+	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py --arch bcm6856 asm $(PKG_BUILD_DIR)/runner/rnr_host_bridge.S -o $(PKG_BUILD_DIR)/runner/rnr_host_bridge.bin -f bin
+	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py --arch bcm6856 asm $(PKG_BUILD_DIR)/runner/rnr_natc_fastpath.S -o $(PKG_BUILD_DIR)/runner/rnr_natc_fastpath.bin -f bin
+	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py --arch bcm6858 asm $(PKG_BUILD_DIR)/runner/bcm6858/rnr_host_bridge.S -o $(PKG_BUILD_DIR)/runner/bcm6858/rnr_host_bridge.bin -f bin
+	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py --arch bcm6858 asm $(PKG_BUILD_DIR)/runner/bcm6858/rnr_natc_fastpath.S -o $(PKG_BUILD_DIR)/runner/bcm6858/rnr_natc_fastpath.bin -f bin
+	python3 $(PKG_BUILD_DIR)/runner/rnr-asm.py --arch bcm6858 asm $(PKG_BUILD_DIR)/runner/bcm6858/rnr_worker.S -o $(PKG_BUILD_DIR)/runner/bcm6858/rnr_worker.bin -f bin
 endef
 
 define Package/bcm6856-rnr-offload/install
@@ -88,6 +93,11 @@ define Package/bcm6856-rnr-offload/install
 	$(INSTALL_DIR) $(1)/lib/firmware/bcm6856
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/runner/rnr_host_bridge.bin $(1)/lib/firmware/bcm6856/rnr_host_bridge.bin
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/runner/rnr_natc_fastpath.bin $(1)/lib/firmware/bcm6856/rnr_natc_fastpath.bin
+
+	$(INSTALL_DIR) $(1)/lib/firmware/bcm6858
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/runner/bcm6858/rnr_host_bridge.bin $(1)/lib/firmware/bcm6858/rnr_host_bridge.bin
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/runner/bcm6858/rnr_natc_fastpath.bin $(1)/lib/firmware/bcm6858/rnr_natc_fastpath.bin
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/runner/bcm6858/rnr_worker.bin $(1)/lib/firmware/bcm6858/rnr_worker.bin
 endef
 
 $(eval $(call KernelPackage,bcm6856-rnr-offload))

@@ -293,10 +293,17 @@ function read_port_info(dev, ft_devs, rnr_ft_devs) {
 	}
 	let in_ft = (index(ft_devs || [], dev) >= 0) || (index(rnr_ft_devs || [], dev) >= 0);
 	let phy_hint = '';
-	if (dev == 'eth0')
-		phy_hint = '2.5G HSGMII';
-	else if (dev == 'eth1' || dev == 'eth2' || dev == 'eth3')
-		phy_hint = '1G EGPHY';
+	if (pb.IS_BCM6858) {
+		if (dev == 'eth3' || speed >= 10000)
+			phy_hint = '10G XFI';
+		else if (dev == 'eth0' || dev == 'eth1' || dev == 'eth2')
+			phy_hint = '1G QEGPHY';
+	} else {
+		if (dev == 'eth0' || speed >= 2500)
+			phy_hint = '2.5G HSGMII';
+		else if (dev == 'eth1' || dev == 'eth2' || dev == 'eth3')
+			phy_hint = '1G EGPHY';
+	}
 	return {
 		name: dev,
 		carrier: carrier,
@@ -1092,7 +1099,7 @@ function rpc_set_fdb_core(req) {
 	let ctrl = pb.SYS_RNR + '/core_ctrl';
 	let bpcm = pb.SYS_PLAT + '/bpcm_gate';
 	if (!access(ctrl, 'w'))
-		return { ok: false, error: 'BCM6856 Runner core_ctrl unavailable' };
+		return { ok: false, error: 'BCM685xx Runner core_ctrl unavailable' };
 
 	let bpcm_on = false;
 	if (en && access(bpcm, 'w')) {

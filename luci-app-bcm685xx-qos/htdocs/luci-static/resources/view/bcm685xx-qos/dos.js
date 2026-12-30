@@ -35,9 +35,10 @@ var DOS_ALERT_CODE_LABELS = {
 var TCAM_PORT_LABELS = {
 	'6': 'pon0 (PON)',
 	'5': 'eth0 (2.5G)',
-	'2': 'eth1 (1G)',
-	'1': 'eth2 (1G)',
-	'0': 'eth3 (1G)'
+	'4': 'eth3 (10G)',
+	'2': 'Port 2 (1G)',
+	'1': 'Port 1 (1G)',
+	'0': 'Port 0 (1G)'
 };
 
 var TCAM_PROTO_LABELS = {
@@ -293,7 +294,7 @@ return view.extend({
 				])
 			]),
 			E('p', { class: 'bcm-qos-note', style: 'margin:8px 0 0' }, [
-				_('Programs a 256-bit ternary HW_DROP entry in BCM68560_B1 Core 0 TCAM (slots #0–#63) for single-cycle 0% CPU wire-speed drop. Blank fields act as hardware wildcards.')
+				_('Programs a 256-bit ternary HW_DROP entry in BCM685xx Core 0 TCAM (slots #0–#63) for single-cycle 0% CPU wire-speed drop. Blank fields act as hardware wildcards.')
 			])
 		]);
 
@@ -814,10 +815,10 @@ return view.extend({
 			var rnrAvailable = !!(data && (data.rnr_available || (data.rnr_cores && data.rnr_cores.available)));
 
 			dom.content(topLiveMount, [
-				q.guideCard(_('BCM68560_B1 3-Layer Hardware Security Shield + Netfilter Flood Policing'), [
+				q.guideCard(_('BCM685xx 3-Layer Hardware Security Shield + Netfilter Flood Policing'), [
 					_('1. Layer 1 — Runner Core 5 (dos_shield) executes 14 silicon-level anomaly checks (LAND/Blat, Xmas/NULL, SYN+FIN/RST, Bad Frag/IHL, ICMP PoD, Bogon, Scan, Smurf/Fraggle, IPv6 Hop0/RH0).'),
-					_('2. Layer 2 — Runner Core 4 (hash_l2_fdb) operates the 2,048 RAM + 64 CAM HASH engine for hardware L2 FDB learning, port-move detection, and MAC Spoof Lock.'),
-					_('3. Layer 3 — Runner Core 0 512×256-bit TCAM HW_DROP enforces single-cycle 0% CPU wire-speed drop for malicious source IPs, CIDRs, MACs, and L4 ports.'),
+					_('2. Layer 2 — Runner Core 4 (hash_l2_fdb) operates the XRDP HASH RAM + CAM engine for hardware L2 FDB learning, port-move detection, and MAC Spoof Lock.'),
+					_('3. Layer 3 — Runner Core 0 256-bit TCAM HW_DROP enforces single-cycle 0% CPU wire-speed drop for malicious source IPs, CIDRs, MACs, and L4 ports.'),
 					_('4. Layer 4 — Netfilter chain "inet fw4 bcm685xx_qos_dos" adds 8 configurable prerouting flood rate-limiters (SYN / FIN / ICMP pkt/s) before connection tracking.')
 				]),
 				renderLayer1Dos(data, rnrAvailable),
@@ -872,13 +873,13 @@ return view.extend({
 		return m.render().then(function(formNode) {
 			return q.setupLivePage(
 				_('Hardware Security Shield (Core 5 DoS · Core 4 FDB · Core 0 TCAM)'),
-				_('BCM68560_B1 3-layer hardware defense — Runner Core 5 14-check DoS Shield, Core 4 HASH L2 FDB & MAC Spoof Lock, Core 0 TCAM HW_DROP ACL — paired with Netfilter rate-limited flood policing.'),
+				_('BCM685xx 3-layer hardware defense — Runner Core 5 14-check DoS Shield, Core 4 HASH L2 FDB & MAC Spoof Lock, Core 0 TCAM HW_DROP ACL — paired with Netfilter rate-limited flood policing.'),
 				pageContent,
 				function(next) { renderLiveDos(next); refreshRnrBadge(); },
 				formNode,
 				{
 					statusScope: 'dos',
-					eyebrow: _('Broadcom BCM68560_B1 Network Security · Core 5 DoS + Core 4 HASH FDB + Core 0 TCAM + Netfilter'),
+					eyebrow: _('Broadcom BCM685xx Network Security · Core 5 DoS + Core 4 HASH FDB + Core 0 TCAM + Netfilter'),
 					extraControls: [
 						function(refreshFn) { lastRefresh = refreshFn; return rnrBadgeMount; }
 					]

@@ -23,9 +23,13 @@ function toneColor(c) {
 
 function sensorLabel(name, source) {
 	var s = String(name || '');
-	if (/soc|die|cpu|pvt|bcm6856-soc|tz/i.test(s))
+	if (/soc|die|cpu|pvt|bcm685[68]-soc|tz/i.test(s))
 		return _('SoC');
-	if (/bosa|gn28|sfp|opt|pon/i.test(s))
+	if (/10g\s*phy|bcm848/i.test(s))
+		return _('10G PHY');
+	if (/optical\s*pon|sfp/i.test(s))
+		return _('Optical PON');
+	if (/bosa|gn28|opt|pon/i.test(s))
 		return _('Optical BOSA');
 	if (/phy|yt88|eth|switch/i.test(s))
 		return _('PHY');
@@ -50,7 +54,7 @@ function collectSensors(hw) {
 			if (!isFinite(mc) || mc <= -50000 || mc >= 150000)
 				return;
 			var tag = String(z.name || '') + ' ' + String(z.chip || '');
-			if (/soc|die|pvt|bcm6856-soc/i.test(tag))
+			if (/soc|die|pvt|bcm685[68]-soc/i.test(tag))
 				seenSoc = true;
 			if (/bosa|gn28|sfp|opt/i.test(tag))
 				seenBosa = true;
@@ -65,21 +69,21 @@ function collectSensors(hw) {
 	if (!seenSoc && hw.die_temp_mC != null && isFinite(Number(hw.die_temp_mC))) {
 		sensors.unshift({
 			label: _('SoC'),
-			detail: 'bcm6856_pvt',
+			detail: hw.soc_name || 'pvt',
 			tempC: Number(hw.die_temp_mC) / 1000
 		});
 	} else if (!sensors.length && hw.temperature_mC != null && isFinite(Number(hw.temperature_mC))) {
 		sensors.push({
 			label: _('SoC'),
-			detail: 'bcm6856_pvt',
+			detail: hw.soc_name || 'pvt',
 			tempC: Number(hw.temperature_mC) / 1000
 		});
 	}
 
 	if (!seenBosa && hw.bosa_temp_mC != null && isFinite(Number(hw.bosa_temp_mC))) {
 		sensors.push({
-			label: _('Optical BOSA'),
-			detail: 'GN28L97B',
+			label: _('Optical'),
+			detail: 'SFF-8472',
 			tempC: Number(hw.bosa_temp_mC) / 1000
 		});
 	}

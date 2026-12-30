@@ -1,28 +1,33 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * Broadcom BCM685xx (BCM68560_B1) Platform Infrastructure Driver
+ * Broadcom BCM685xx (BCM68560_B1 & BCM68580_B0) Platform Infrastructure Driver
  *
  * Pure open-source Linux 6.18 driver providing:
- *   1. PMC v3.1 / PROCMON / PVT Sensor (0xffb20100, lock-free keyhole kh=2):
- *      - SoC Die Temperature + 7 hardware voltage rails via standard hwmon
- *      - Optional thermal_zone with 130 C critical trip when CONFIG_THERMAL=y
- *   2. 19-Domain BPCM Power Gating & Telemetry (via bcm6856_xrdp_bpcm_*):
- *      - Strict safety allowlist (pcie0..2, usb30, idle xrdp_rc1..7 ONLY)
- *      - Hard-refuses core domains & wan(0x1013) which feeds eth0..eth3
- *   3. ARM CoreLink CCI-400 S3 Hardware Cache Coherency (0x81090000):
- *      - Enables S3 Snoop Requests (0x81094000 |= BIT(0)) + status poll
- *   4. Boot State / Reset Reason (0xff85a03c [31:28] & 0xff80263c [16:0])
- *   5. Dying Gasp Power-Loss Interrupt (GIC_SPI 29, enable 0xff85a024 BIT(3)):
- *      - Emergency optical laser cut (GPIO 12 + WAN_TOP_MISC_3 +0x4c BIT(7))
- *      - UART0 "D%G" marker + atomic notifier chain for PON / storage hooks
- *   6. Optional Si32192 FXS SLIC Reset Power-Down (GPIO 24 = LOW)
+ *   1. PMC / PROCMON PVT Sensor:
+ *      - BCM68560_B1: PMC v3.1 lock-free keyhole kh=2 (0xffb20100)
+ *      - BCM68580_B0: PMC v2 DQM cmd 0x15 GetPVT (0x80200000)
+ *      - SoC Die Temperature + 7 hardware voltage rails via hwmon & thermal
+ *   2. BPCM Domain Power Gating & Telemetry:
+ *      - BCM68560_B1: 19 domains via bcm6856_xrdp_bpcm_* (PMB keyhole)
+ *      - BCM68580_B0: 24 domains via PMC v2 DQM (0x0b/0x0d/0x16/0x17) +
+ *        safe USB30 (0x010a, UBUS4 ports 0x0e/0x0f, master 4) &
+ *        PCIe0/2 (0x0112/0x0115, UBUS4 masters 8/9) power-up
+ *   3. CPU Frequency Scaling & Telemetry:
+ *      - BCM68560_B1: BIU_PLL (0x0026) Ch0 mdiv0 + NDIV OC + Maestro CloseAVS
+ *      - BCM68580_B0: Quad Brahma-B53 BIU (0x001f) 9-step N/32 duty-cycle
+ *        scaling (187.5..1500 MHz) + BIU_PLL (0x001e) VCO/MHz telemetry
+ *   4. ARM CoreLink CCI-400 S3 Hardware Cache Coherency (0x81090000)
+ *   5. Boot State / Reset Reason & Dying Gasp (GIC_SPI 29)
+ *   6. TEWA-1108V (BCM68560_B1) optional Si32192 SLIC reset & HW LAN LEDs
  *
  * Zero proprietary binary blobs.
  */
 
 #include <linux/atomic.h>
 #include <linux/bcm6856_xrdp_offload.h>
+#include <linux/bitops.h>
 #include <linux/cpufreq.h>
+#include <linux/cpumask.h>
 #include <linux/delay.h>
 #include <linux/hwmon.h>
 #include <linux/interrupt.h>
@@ -31,11 +36,14 @@
 #include <linux/kobject.h>
 #include <linux/ktime.h>
 #include <linux/lockdep.h>
+#include <linux/log2.h>
 #include <linux/math64.h>
+#include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/notifier.h>
 #include <linux/of.h>
+#include <linux/of_device.h>
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
 #include <linux/pm_qos.h>
@@ -51,7 +59,7 @@
 #include "bcm6856_sys.h"
 
 #define DRV_NAME			"bcm6856_sys"
-#define DRV_VERSION			"1.0"
+#define DRV_VERSION			"2.0"
 
 /* PROCMON / PMC v3.1 PMB Keyhole Master (0xffb20100) */
 #define PHYS_PROCMON_PMB		0xffb20100UL
@@ -224,20 +232,76 @@
 #define PMC_DQM_RPL_OFF			0x10U	/* dqmQData[1] */
 #define PMC_DQM_RPL_STS			BIT(1)
 #define PMC_CMD_PING			0x05U
+#define PMC_CMD_READ_BPCM_REG		0x0bU
+#define PMC_CMD_WRITE_BPCM_REG		0x0dU
+#define PMC_CMD_GET_AVS_DISABLE		0x14U
+#define PMC_CMD_GET_PVT			0x15U
+#define PMC_CMD_POWER_DEVICE		0x16U
+#define PMC_CMD_POWER_ZONE		0x17U
 #define PMC_CMD_REVISION		0x1cU
 #define PMC_CMD_CLOSE_AVS		0x22U
 #define PMC_CMD_GET_TRACKTEMP		0x24U
 #define PMC_CMD_SET_TRACKTEMP		0x25U
 
+/* BCM68580 B0 PMC v2 (0x80200000), PROCMON SSBM (0x80280060), PERF & UBUS4 */
+#define BCM6858_PHYS_PMC_V2		0x80200000UL
+#define BCM6858_SIZE_PMC_V2		0x5000UL
+#define BCM6858_PMC_HOST_MBOX_IN	0x1028U
+#define BCM6858_PMC_GP_TMR0_CTL		0x10b4U
+#define BCM6858_PMC_GP_TMR0_TIMEOUT	0xa0061a80U	/* BIT(31) | 400000 ticks */
+#define BCM6858_PMC_DQM_NOT_EMPTY_STS	0x1820U
+#define BCM6858_PMC_DQM_REQ_OFF		0x1c00U
+#define BCM6858_PMC_DQM_RPL_OFF		0x1c10U
+
+#define BCM6858_PHYS_PROCMON_SSBM	0x80280060UL
+#define BCM6858_PHYS_RNR_REGS_BASE	0x82280000UL
+#define BCM6858_RNR_QUAD_STRIDE		0x00100000UL
+#define BCM6858_SIZE_RNR_QUAD_REGS	0x4000UL
+#define BCM6858_PHYS_WAN_TOP		0x80144000UL
+#define BCM6858_PHYS_PERF_MISC		0xff802600UL
+#define BCM6858_SIZE_PERF_MISC		0x200UL
+#define BCM6858_PERF_STRAP_BUS		0x0000U	/* BIT(3) = PCIe2 vs SATA, BIT(20) = PMC_BOOT_AVS */
+#define BCM6858_PERF_STRAP_PMC_AVS	BIT(20)
+#define BCM6858_PERF_DG_CTRL		0x00d8U	/* 0xff8026d8 BIT(3) */
+#define BCM6858_PERF_RST_STATUS		0x0148U	/* 0xff802748 [31:28] */
+#define BCM6858_PERF_RST_REASON		0x014cU	/* 0xff80274c [31:0] */
+#define BCM6858_PIN_PON_TX_EN		52U	/* GPIO 52 active-low (bank 1 bit 20) */
+#define BCM6858_GPIO1_DATA		0x24U
+
+#define BCM6858_PMB_ADDR_BIU_PLL	0x001eU
+#define BCM6858_PMB_ADDR_BIU		0x001fU
+#define BCM6858_BIU_CLK_PAT_CTRL	0x1cU
+#define BCM6858_BIU_CLK_PATTERN		0x1eU
+#define BCM6858_PMB_ADDR_USB30		0x010aU
+#define BCM6858_PMB_ADDR_PCIE0		0x0112U
+#define BCM6858_PMB_ADDR_PCIE1		0x0113U
+#define BCM6858_PMB_ADDR_PCIE2		0x0115U
+
+#define BCM6858_PHYS_UBUS4_SYS		0x83000000UL
+#define BCM6858_SIZE_UBUS4_SYS		0x1000UL
+#define BCM6858_UBUS_SYS_PBUS_DATA	0x0040U
+#define BCM6858_UBUS_SYS_PBUS_CTRL	0x0044U
+#define BCM6858_UBUS_SYS_PBUS_RD0	0x0050U
+#define BCM6858_UBUS_SYS_PBUS_RD1	0x0054U
+#define BCM6858_UBUS_SYS_PBUS_STS	0x0058U
+
+#define BCM6858_PHYS_UBUS_MST_USB	0x83038000UL	/* master 4 */
+#define BCM6858_PHYS_UBUS_MST_PCIE0	0x8300c000UL	/* master 8 */
+#define BCM6858_PHYS_UBUS_MST_PCIE2	0x83014000UL	/* master 9 */
+#define BCM6858_SIZE_UBUS_MST		0x1000UL
+#define BCM6858_UBUS_MST_CONG_THRESH	0x000cU
+#define BCM6858_UBUS_MST_TOKEN_BASE	0x0400U		/* + dst_port * 4 */
+#define BCM6858_UBUS_MST_WND_BASE	0x0610U		/* 3*4B per window */
+
 static bool auto_gate_unwired = true;
 module_param(auto_gate_unwired, bool, 0444);
 MODULE_PARM_DESC(auto_gate_unwired,
-		 "Auto BPCM power-gate PCB-unpopulated pcie0..2 & usb30 on load (default: true)");
+		 "Auto BPCM power-gate PCB-unpopulated pcie0..2 & usb30 on BCM68560 (default: true; ignored on BCM68580)");
 
 static bool auto_gate_idle_rnr;
 module_param(auto_gate_idle_rnr, bool, 0444);
 MODULE_PARM_DESC(auto_gate_idle_rnr,
-		 "Auto BPCM power-gate halted xrdp_rc1..7 cores on load (default: false; managed by bcm6856-rnr-ctl apply)");
+		 "Auto BPCM power-gate halted Runner cores on load (default: false; managed by bcm6856-rnr-ctl apply)");
 
 static bool enable_cci = true;
 module_param(enable_cci, bool, 0444);
@@ -247,40 +311,182 @@ MODULE_PARM_DESC(enable_cci,
 static bool slic_power_down = true;
 module_param(slic_power_down, bool, 0444);
 MODULE_PARM_DESC(slic_power_down,
-		 "Hold unused Si32192 FXS SLIC in HW reset (GPIO 24 LOW) to disable -100V DC-DC (default: true)");
+		 "Hold unused Si32192 FXS SLIC in HW reset (GPIO 24 LOW) on BCM68560 (default: true; ignored on BCM68580)");
 
 static bool hw_lan_leds = true;
 module_param(hw_lan_leds, bool, 0444);
 MODULE_PARM_DESC(hw_lan_leds,
-		 "Enable 3-port zero-CPU hardware LAN LED offload on eth1..3 (GPIOs 48/51/53 -> func 2, default: true)");
+		 "Enable 3-port zero-CPU hardware LAN LED offload on BCM68560 eth1..3 (default: true; ignored on BCM68580)");
+
+static bool power_up_usb_pcie;
+module_param(power_up_usb_pcie, bool, 0444);
+MODULE_PARM_DESC(power_up_usb_pcie,
+		 "On BCM68580_B0, re-run usb30 + pcie0/2 BPCM power-up on load (default: false; handled early by bcm6858_pmc)");
+
+enum bcm685xx_sys_soc_id {
+	BCM685XX_SOC_6856 = 0,
+	BCM685XX_SOC_6858 = 1,
+};
 
 struct bcm6856_bpcm_domain {
 	const char *name;
 	u32 dev;
 	bool gateable;
-	int rnr_core;		/* >= 0 if Runner core (must verify EN==0) */
+	int rnr_core;		/* >= 0: single core (6856) or first core of quad (6858) */
+	u8 rnr_core_cnt;	/* 0 = non-RNR, 1 = single core, 4 = full quad */
 };
 
 static const struct bcm6856_bpcm_domain bcm6856_domains[] = {
-	{ "periph",      0x0000, false, -1 },
-	{ "memc",        0x0001, false, -1 },
-	{ "chip_clkrst", 0x0003, false, -1 },
-	{ "usb30",       0x0004, true,  -1 },
-	{ "syspll",      0x0005, false, -1 },
-	{ "rdppll",      0x0006, false, -1 },
-	{ "pcie0",       0x1007, true,  -1 },
-	{ "pcie1",       0x1008, true,  -1 },
-	{ "pcie2",       0x1009, true,  -1 },
-	{ "xrdp",        0x100a, false, -1 },
-	{ "xrdp_rc0",    0x100b, false,  0 },	/* Core 0 protected */
-	{ "xrdp_rc1",    0x100c, true,   1 },
-	{ "xrdp_rc2",    0x100d, true,   2 },
-	{ "xrdp_rc3",    0x100e, true,   3 },
-	{ "xrdp_rc4",    0x100f, true,   4 },
-	{ "xrdp_rc5",    0x1010, true,   5 },
-	{ "xrdp_rc6",    0x1011, true,   6 },
-	{ "xrdp_rc7",    0x1012, true,   7 },
-	{ "wan",         0x1013, false, -1 },	/* NEVER gate: feeds eth0..eth3 */
+	{ "periph",      0x0000, false, -1, 0 },
+	{ "memc",        0x0001, false, -1, 0 },
+	{ "chip_clkrst", 0x0003, false, -1, 0 },
+	{ "usb30",       0x0004, true,  -1, 0 },
+	{ "syspll",      0x0005, false, -1, 0 },
+	{ "rdppll",      0x0006, false, -1, 0 },
+	{ "pcie0",       0x1007, true,  -1, 0 },
+	{ "pcie1",       0x1008, true,  -1, 0 },
+	{ "pcie2",       0x1009, true,  -1, 0 },
+	{ "xrdp",        0x100a, false, -1, 0 },
+	{ "xrdp_rc0",    0x100b, false,  0, 1 },	/* Core 0 protected */
+	{ "xrdp_rc1",    0x100c, true,   1, 1 },
+	{ "xrdp_rc2",    0x100d, true,   2, 1 },
+	{ "xrdp_rc3",    0x100e, true,   3, 1 },
+	{ "xrdp_rc4",    0x100f, true,   4, 1 },
+	{ "xrdp_rc5",    0x1010, true,   5, 1 },
+	{ "xrdp_rc6",    0x1011, true,   6, 1 },
+	{ "xrdp_rc7",    0x1012, true,   7, 1 },
+	{ "wan",         0x1013, false, -1, 0 },	/* NEVER gate: feeds eth0..eth3 */
+};
+
+static const struct bcm6856_bpcm_domain bcm6858_domains[] = {
+	{ "periph",        0x0000, false, -1, 0 },
+	{ "chip_clkrst",   0x0001, false, -1, 0 },
+	{ "syspll",        0x0002, false, -1, 0 },
+	{ "rdppll",        0x0003, false, -1, 0 },
+	{ "unipll",        0x0005, false, -1, 0 },
+	{ "orion_cpu0",    0x0018, false, -1, 0 },
+	{ "orion_cpu1",    0x0019, false, -1, 0 },
+	{ "orion_cpu2",    0x001a, false, -1, 0 },
+	{ "orion_cpu3",    0x001b, false, -1, 0 },
+	{ "orion_noncpu",  0x001c, false, -1, 0 },
+	{ "orion_ars",     0x001d, false, -1, 0 },
+	{ "biupll",        0x001e, false, -1, 0 },
+	{ "biu",           0x001f, false, -1, 0 },
+	{ "spu",           0x0106, true,  -1, 0 },
+	{ "lport",         0x0109, false, -1, 0 },	/* NEVER gate: feeds eth0..eth3 */
+	{ "usb30",         0x010a, true,  -1, 0 },
+	{ "wan",           0x010b, false, -1, 0 },
+	{ "xrdp",          0x010c, false, -1, 0 },
+	{ "xrdp_qm",       0x010d, false, -1, 0 },
+	{ "xrdp_rc_quad0", 0x010e, false,  0, 4 },	/* Quad 0 (Cores 0..3) protected */
+	{ "xrdp_rc_quad1", 0x010f, true,   4, 4 },	/* Quad 1 (Cores 4..7) */
+	{ "xrdp_rc_quad2", 0x0110, true,   8, 4 },	/* Quad 2 (Cores 8..11) */
+	{ "xrdp_rc_quad3", 0x0111, true,  12, 4 },	/* Quad 3 (Cores 12..15) */
+	{ "pcie0",         0x0112, true,  -1, 0 },
+	{ "pcie1",         0x0113, true,  -1, 0 },
+	{ "sata",          0x0114, true,  -1, 0 },
+	{ "pcie2",         0x0115, true,  -1, 0 },
+};
+
+/* BCM68580 B0 Quad Brahma-B53 9-step N/32 BIU clock duty-cycle table */
+struct bcm6858_biu_step {
+	u32 freq_khz;
+	u32 mhz_nom;
+	u32 ratio_num;
+	u32 pattern;
+};
+
+static const struct bcm6858_biu_step bcm6858_biu_steps[] = {
+	{  187500U,  187U,  4U, 0x01010101U },
+	{  375000U,  375U,  8U, 0x11111111U },
+	{  515625U,  515U, 11U, 0x49249249U },
+	{  562500U,  562U, 12U, 0x49494949U },
+	{  750000U,  750U, 16U, 0x55555555U },
+	{  937500U,  937U, 20U, 0x57575757U },
+	{ 1125000U, 1125U, 24U, 0x5f5f5f5fU },
+	{ 1312500U, 1312U, 28U, 0x7f7f7f7fU },
+	{ 1500000U, 1500U, 32U, 0xffffffffU },
+};
+
+struct bcm685xx_sys_soc_data {
+	enum bcm685xx_sys_soc_id soc_id;
+	const char *soc_name;
+	const char *hwmon_name;
+	const char *thermal_name;
+	u32 num_rnr_cores;
+	bool allow_auto_gate_unwired;
+	bool allow_slic_power_down;
+	bool allow_hw_lan_leds;
+	bool use_pmc_v2_dqm;
+	long pvt_temp_const;
+	long pvt_temp_slope;
+	u32 bpcm_zone_base;
+	u32 bpcm_zone_stride;
+	u32 pmb_biu_pll;
+	u32 pmb_biu_bpcm;
+	u32 cpu_base_max_mhz;
+	u32 cpu_oc_max_mhz;
+	u32 vcore_min_mv;
+	u32 vcore_max_mv;
+	u8 pvt_rail_mask;
+	const char *avail_mhz_str;
+	const u32 therm_stage_cap_mhz[6];
+	const struct bcm6856_bpcm_domain *domains;
+	size_t num_domains;
+};
+
+static const struct bcm685xx_sys_soc_data bcm6856_sys_soc_data = {
+	.soc_id = BCM685XX_SOC_6856,
+	.soc_name = "BCM68560_B1",
+	.hwmon_name = "bcm6856_pvt",
+	.thermal_name = "bcm6856-soc",
+	.num_rnr_cores = 8U,
+	.allow_auto_gate_unwired = true,
+	.allow_slic_power_down = true,
+	.allow_hw_lan_leds = true,
+	.use_pmc_v2_dqm = false,
+	.pvt_temp_const = 41335000L,
+	.pvt_temp_slope = 49055L,
+	.bpcm_zone_base = 32U,
+	.bpcm_zone_stride = 8U,
+	.pmb_biu_pll = PMB_ADDR_BIU_PLL,
+	.pmb_biu_bpcm = PMB_ADDR_BIU_BPCM,
+	.cpu_base_max_mhz = CPU_BASE_MAX_MHZ,
+	.cpu_oc_max_mhz = CPU_OC_MAX_MHZ,
+	.vcore_min_mv = CPU_VCORE_MANUAL_MIN_MV,
+	.vcore_max_mv = CPU_VCORE_MAX_MV - 1U,
+	.pvt_rail_mask = 0x3fU,
+	.avail_mhz_str = "1700,1675,1650,1625,1600,1575,1550,1525,1500,1000,750,500",
+	.therm_stage_cap_mhz = { CPU_OC_MAX_MHZ, 1650U, 1600U, CPU_BASE_MAX_MHZ, 750U, 500U },
+	.domains = bcm6856_domains,
+	.num_domains = ARRAY_SIZE(bcm6856_domains),
+};
+
+static const struct bcm685xx_sys_soc_data bcm6858_sys_soc_data = {
+	.soc_id = BCM685XX_SOC_6858,
+	.soc_name = "BCM68580_B0",
+	.hwmon_name = "bcm6858_pvt",
+	.thermal_name = "bcm6858-soc",
+	.num_rnr_cores = 16U,
+	.allow_auto_gate_unwired = false,
+	.allow_slic_power_down = false,
+	.allow_hw_lan_leds = false,
+	.use_pmc_v2_dqm = true,
+	.pvt_temp_const = 41004000L,
+	.pvt_temp_slope = 48705L,
+	.bpcm_zone_base = 16U,
+	.bpcm_zone_stride = 4U,
+	.pmb_biu_pll = BCM6858_PMB_ADDR_BIU_PLL,
+	.pmb_biu_bpcm = BCM6858_PMB_ADDR_BIU,
+	.cpu_base_max_mhz = CPU_BASE_MAX_MHZ,
+	.cpu_oc_max_mhz = CPU_OC_MAX_MHZ,
+	.vcore_min_mv = 0U,
+	.vcore_max_mv = 0U,
+	.pvt_rail_mask = 0x3cU, /* VIN, V1.0, V1.8, V3.3 (no 0.85V rails on 28nm BCM68580) */
+	.avail_mhz_str = "1700,1675,1650,1625,1600,1575,1550,1525,1500,1312,1125,937,750,562,515,375,187",
+	.therm_stage_cap_mhz = { CPU_OC_MAX_MHZ, 1650U, 1600U, CPU_BASE_MAX_MHZ, 750U, 375U },
+	.domains = bcm6858_domains,
+	.num_domains = ARRAY_SIZE(bcm6858_domains),
 };
 
 static const char *const pvt_in_labels[7] = {
@@ -295,22 +501,30 @@ static const char *const pvt_in_labels[7] = {
 
 struct bcm6856_sys_priv {
 	struct device *dev;
-	void __iomem *pmb;		/* 0xffb20100 (kh=2 PVT) */
-	void __iomem *rnr_regs;		/* 0x82d00000 (idle check) */
+	const struct bcm685xx_sys_soc_data *soc;
+	void __iomem *pmb;		/* 6856: 0xffb20100 (kh=2 PVT) */
+	void __iomem *pmc_v2;		/* 6858: 0x80200000 (PMC v2 DQM) */
+	void __iomem *rnr_regs;		/* 6856: 0x82d00000 (8 cores) */
+	void __iomem *rnr_quad_regs[4];	/* 6858: 0x82280000 + q*0x100000 */
 	void __iomem *cci;		/* 0x81090000 */
-	void __iomem *top_misc;		/* 0xff85a000 */
-	void __iomem *rst_reason;	/* 0xff80263c */
-	void __iomem *wdt_aux;		/* 0xff80044c */
-	void __iomem *gpio0;		/* 0xff800500 */
-	void __iomem *wan_top;		/* 0x82db2000 */
+	void __iomem *top_misc;		/* 6856: 0xff85a000 */
+	void __iomem *perf_misc;	/* 6858: 0xff802600 (DG/RST/STRAP) */
+	void __iomem *rst_reason;	/* 6856: 0xff80263c */
+	void __iomem *wdt_aux;		/* 6856: 0xff80044c */
+	void __iomem *gpio0;		/* 0xff800500 (0x40 covers bank 0 & 1) */
+	void __iomem *wan_top;		/* 6856: 0x82db2000, 6858: 0x80144000 */
 	void __iomem *uart0;		/* 0xff800640 */
-	void __iomem *led_ctrl;		/* 0xff800800 */
-	void __iomem *biucfg_aux;	/* 0x81060700 */
-	void __iomem *ssbm;		/* 0xffb20060 */
-	void __iomem *pmc_maestro;	/* 0xffb20400 */
-	void __iomem *pmc_ctrl;		/* 0xffb01000 */
-	void __iomem *pmc_dqm;		/* 0xffb01c00 */
-	void __iomem *pmc_dqm_data;	/* 0xffb05000 */
+	void __iomem *led_ctrl;		/* 6856: 0xff800800 */
+	void __iomem *biucfg_aux;	/* 6856: 0x81060700 */
+	void __iomem *ssbm;		/* 6856: 0xffb20060, 6858: 0x80280060 */
+	void __iomem *pmc_maestro;	/* 6856: 0xffb20400 */
+	void __iomem *pmc_ctrl;		/* 6856: 0xffb01000 */
+	void __iomem *pmc_dqm;		/* 6856: 0xffb01c00 */
+	void __iomem *pmc_dqm_data;	/* 6856: 0xffb05000 */
+	void __iomem *ubus4_sys;	/* 6858: 0x83000000 */
+	void __iomem *ubus_mst_usb;	/* 6858: 0x83038000 (master 4) */
+	void __iomem *ubus_mst_pcie0;	/* 6858: 0x8300c000 (master 8) */
+	void __iomem *ubus_mst_pcie2;	/* 6858: 0x83014000 (master 9) */
 
 	struct mutex pvt_lock;
 	struct mutex bpcm_lock;
@@ -339,13 +553,19 @@ struct bcm6856_sys_priv {
 	u32 pmc_rev_change;
 	u32 pmc_rev_version;
 	bool pmc_tracktemp;
+	bool pmc_avs_disabled;
+	bool strap_pmc_avs;
+	u32 vcore_fixed_mv;
+	bool cpu_scaling_ready;
 	u32 cpu_vco_khz;
 	u32 cpu_measured_khz;
 	u32 cpu_user_mhz;
 	u32 cpu_active_mhz;
+	u32 cpu_active_khz;
 	u32 cpu_user_mdiv0;
 	u32 cpu_active_mdiv0;
 	u32 cpu_active_ndiv;
+	u32 cpu_biu_pattern;
 	u32 cpu_vcore_user_mv;		/* 0 = auto curve, else 900..1034 mV */
 	u32 cpu_vcore_req_mv;		/* last requested CloseAVS/SSBM target */
 	u32 cpu_vcore_active_min_mv;
@@ -353,7 +573,7 @@ struct bcm6856_sys_priv {
 	u32 swreg0_boot_mv;
 	bool cpu_therm_throttled;
 	u32 therm_stage;		/* 0..5 Precision Boost thermal ladder */
-	u32 therm_cap_mhz;		/* 1700/1650/1600/1500/750/500 */
+	u32 therm_cap_mhz;		/* SoC thermal cap MHz */
 	long last_die_temp_mc;
 	bool shutting_down;
 #ifdef CONFIG_CPU_FREQ
@@ -401,8 +621,82 @@ int bcm6856_dying_gasp_unregister_notifier(struct notifier_block *nb)
 EXPORT_SYMBOL_GPL(bcm6856_dying_gasp_unregister_notifier);
 
 /* ------------------------------------------------------------------
- * 1. PMC v3.1 / PROCMON PVT Sensor (dedicated lock-free keyhole kh=2)
+ * 1. PMC v2 DQM (BCM68580 B0) & Unified BPCM / PVT Accessors
  * ------------------------------------------------------------------ */
+
+static int bcm6858_pmc_v2_dqm_xfer(struct bcm6856_sys_priv *priv, u8 cmd_id,
+				   u32 word1, u32 w2, u32 w3,
+				   u32 *rsp_w2, u32 *rsp_w3)
+{
+	u32 reply[4] = {};
+	int ret;
+
+	(void)priv;
+	/*
+	 * Forward all BCM68580 PMC v2 DQM transactions through the built-in
+	 * bcm6858_pmc.c spinlock-serialized mailbox so bcm6856_sys (cpufreq/PVT),
+	 * bcm6856_natc, and bcm6856_pon NEVER race on 0x80201c00!
+	 */
+	ret = bcm6858_pmc_dqm_cmd((u32)cmd_id, word1, w2, w3, reply);
+	if (ret)
+		return ret;
+
+	if (rsp_w2)
+		*rsp_w2 = reply[2];
+	if (rsp_w3)
+		*rsp_w3 = reply[3];
+	return 0;
+}
+
+static int bcm685xx_bpcm_read(struct bcm6856_sys_priv *priv, u32 dev,
+			      u32 word, u32 *out)
+{
+	if (priv->soc->use_pmc_v2_dqm) {
+		u32 w1 = (dev & 0x3ffU) << 10;
+
+		return bcm6858_pmc_v2_dqm_xfer(priv, PMC_CMD_READ_BPCM_REG,
+					       w1, word, 0, out, NULL);
+	}
+	return bcm6856_xrdp_bpcm_read(dev, word, out);
+}
+
+static int bcm685xx_bpcm_write(struct bcm6856_sys_priv *priv, u32 dev,
+			       u32 word, u32 val)
+{
+	if (priv->soc->use_pmc_v2_dqm) {
+		u32 w1 = (dev & 0x3ffU) << 10;
+
+		return bcm6858_pmc_v2_dqm_xfer(priv, PMC_CMD_WRITE_BPCM_REG,
+					       w1, word, val, NULL, NULL);
+	}
+	return bcm6856_xrdp_bpcm_write(dev, word, val);
+}
+
+static int bcm6858_pmc_v2_power_device(struct bcm6856_sys_priv *priv, u32 dev,
+				       bool power_on)
+{
+	u32 w1 = (dev & 0x3ffU) << 10;
+	u32 w2 = power_on ? BIT(24) : 0U;
+
+	return bcm6858_pmc_v2_dqm_xfer(priv, PMC_CMD_POWER_DEVICE,
+				       w1, w2, 0, NULL, NULL);
+}
+
+static int bcm6858_pmc_v2_power_zone(struct bcm6856_sys_priv *priv, u32 dev,
+				     u32 zone, bool power_on)
+{
+	u32 w1 = ((dev & 0x3ffU) << 10) | (zone & 0x3ffU);
+	u32 w2 = power_on ? BIT(24) : 0U;
+
+	return bcm6858_pmc_v2_dqm_xfer(priv, PMC_CMD_POWER_ZONE,
+				       w1, w2, 0, NULL, NULL);
+}
+
+static inline u32 bcm685xx_zone_ctrl_word(const struct bcm685xx_sys_soc_data *soc,
+					  u32 z)
+{
+	return soc->bpcm_zone_base + z * soc->bpcm_zone_stride;
+}
 
 static int bcm6856_pvt_read_adc(struct bcm6856_sys_priv *priv, u32 sel,
 				u32 *adc_out)
@@ -410,7 +704,24 @@ static int bcm6856_pvt_read_adc(struct bcm6856_sys_priv *priv, u32 sel,
 	u32 mult, req, ctrl, raw;
 	int tries, wait;
 
-	if (!priv->pmb || sel > 7U)
+	if (sel > 7U)
+		return -EINVAL;
+
+	if (priv->soc->use_pmc_v2_dqm) {
+		u32 val = 0;
+		int ret;
+
+		mutex_lock(&priv->pvt_lock);
+		ret = bcm6858_pmc_v2_dqm_xfer(priv, PMC_CMD_GET_PVT,
+					      0U, sel, 0U, &val, NULL);
+		mutex_unlock(&priv->pvt_lock);
+		if (ret)
+			return ret;
+		*adc_out = val & PVTMON_ADC_MASK;
+		return 0;
+	}
+
+	if (!priv->pmb)
 		return -EINVAL;
 
 	mutex_lock(&priv->pvt_lock);
@@ -448,14 +759,15 @@ static int bcm6856_pvt_read_adc(struct bcm6856_sys_priv *priv, u32 sel,
 	return -EAGAIN;
 }
 
-/* Exact conversion formulas verified from BCM68560_B1 pmc_convert_pvtmon */
-static long bcm6856_pvt_convert(u32 sel, u32 adc)
+/* Exact conversion formulas verified from pmc_convert_pvtmon (68560 B1 & 68580 B0) */
+static long bcm6856_pvt_convert(const struct bcm685xx_sys_soc_data *soc,
+				u32 sel, u32 adc)
 {
 	long a = (long)adc;
 
 	switch (sel) {
 	case 0: /* DieTemp in millidegrees Celsius */
-		return (41335000L - 49055L * a) / 100L;
+		return (soc->pvt_temp_const - soc->pvt_temp_slope * a) / 100L;
 	case 1: /* V0.85_1 in mV */
 	case 2: /* V0.85_2 in mV */
 		return (8800L * a) / 10240L;
@@ -506,7 +818,7 @@ static int bcm6856_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 			ret = bcm6856_pvt_read_adc(priv, 0, &adc);
 			if (ret)
 				return ret;
-			*val = bcm6856_pvt_convert(0, adc);
+			*val = bcm6856_pvt_convert(priv->soc, 0, adc);
 			return 0;
 		}
 	} else if (type == hwmon_in && attr == hwmon_in_input &&
@@ -514,7 +826,7 @@ static int bcm6856_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 		ret = bcm6856_pvt_read_adc(priv, (u32)(channel + 1), &adc);
 		if (ret)
 			return ret;
-		*val = bcm6856_pvt_convert((u32)(channel + 1), adc);
+		*val = bcm6856_pvt_convert(priv->soc, (u32)(channel + 1), adc);
 		return 0;
 	}
 
@@ -562,10 +874,6 @@ static const struct hwmon_chip_info bcm6856_hwmon_chip = {
 };
 
 #ifdef CONFIG_THERMAL
-static const u32 bcm6856_therm_stage_cap_mhz[6] = {
-	CPU_OC_MAX_MHZ, 1650U, 1600U, CPU_BASE_MAX_MHZ, 750U, 500U
-};
-
 static u32 bcm6856_calc_therm_stage(u32 cur_stage, long mc)
 {
 	u32 s = cur_stage;
@@ -600,7 +908,7 @@ static u32 bcm6856_calc_therm_stage(u32 cur_stage, long mc)
 static int bcm6856_thermal_get_temp(struct thermal_zone_device *tzd, int *temp)
 {
 	struct bcm6856_sys_priv *priv = thermal_zone_device_priv(tzd);
-	u32 adc = 0, old_stage = 0, new_stage = 0, new_cap = CPU_OC_MAX_MHZ;
+	u32 adc = 0, old_stage = 0, new_stage = 0, new_cap = priv->soc->cpu_oc_max_mhz;
 	unsigned long flags;
 	bool stage_changed = false;
 	long mc;
@@ -609,28 +917,20 @@ static int bcm6856_thermal_get_temp(struct thermal_zone_device *tzd, int *temp)
 	ret = bcm6856_pvt_read_adc(priv, 0, &adc);
 	if (ret)
 		return ret;
-	mc = bcm6856_pvt_convert(0, adc);
+	mc = bcm6856_pvt_convert(priv->soc, 0, adc);
 	*temp = (int)mc;
 	WRITE_ONCE(priv->last_die_temp_mc, mc);
 
-	/*
-	 * 5-stage Precision Boost thermal ladder (with per-stage hysteresis):
-	 *   Stage 0: normal         -> up to 1700 MHz (release <= 78 C)
-	 *   Stage 1: >= 82 C        -> cap 1650 MHz (~1000 mV)
-	 *   Stage 2: >= 86 C        -> cap 1600 MHz (~975 mV)
-	 *   Stage 3: >= 90 C        -> cap 1500 MHz (stock AVS ~919 mV)
-	 *   Stage 4: >= 96 C        -> cap 750 MHz
-	 *   Stage 5: >= 102 C       -> cap 500 MHz
-	 */
-	if (priv->cpu_vco_khz >= 2900000U && priv->cpu_vco_khz <= 3500000U) {
+	if (priv->cpu_scaling_ready) {
 		spin_lock_irqsave(&priv->therm_lock, flags);
 		old_stage = priv->therm_stage;
 		new_stage = bcm6856_calc_therm_stage(old_stage, mc);
-		new_cap = bcm6856_therm_stage_cap_mhz[new_stage];
+		new_cap = priv->soc->therm_stage_cap_mhz[new_stage];
 		if (new_stage != old_stage) {
 			WRITE_ONCE(priv->therm_stage, new_stage);
 			WRITE_ONCE(priv->therm_cap_mhz, new_cap);
-			WRITE_ONCE(priv->cpu_therm_throttled, new_stage > 0U);
+			WRITE_ONCE(priv->cpu_therm_throttled,
+				   new_cap < priv->soc->cpu_oc_max_mhz);
 			stage_changed = true;
 		}
 		spin_unlock_irqrestore(&priv->therm_lock, flags);
@@ -638,7 +938,7 @@ static int bcm6856_thermal_get_temp(struct thermal_zone_device *tzd, int *temp)
 		if (stage_changed) {
 			if (new_stage > old_stage)
 				dev_warn(priv->dev,
-					 "SoC DieTemp %ld.%01ld C: thermal ladder stage %u -> cap CPU %u MHz (Runner 1400 MHz unaffected)\n",
+					 "SoC DieTemp %ld.%01ld C: thermal ladder stage %u -> cap CPU %u MHz\n",
 					 mc / 1000, abs(mc % 1000) / 100,
 					 new_stage, new_cap);
 			else
@@ -676,16 +976,17 @@ static const struct thermal_trip bcm6856_thermal_trips[] = {
 #endif
 
 /* ------------------------------------------------------------------
- * 2. Safe 19-Domain BPCM Power Gating
+ * 2. Safe Multi-Domain BPCM Power Gating & BCM68580 UBUS4 Power-Up
  * ------------------------------------------------------------------ */
 
-static const struct bcm6856_bpcm_domain *bcm6856_find_domain(const char *name)
+static const struct bcm6856_bpcm_domain *
+bcm6856_find_domain(const struct bcm685xx_sys_soc_data *soc, const char *name)
 {
 	size_t i;
 
-	for (i = 0; i < ARRAY_SIZE(bcm6856_domains); i++) {
-		if (!strcmp(bcm6856_domains[i].name, name))
-			return &bcm6856_domains[i];
+	for (i = 0; i < soc->num_domains; i++) {
+		if (!strcmp(soc->domains[i].name, name))
+			return &soc->domains[i];
 	}
 	return NULL;
 }
@@ -694,8 +995,26 @@ static bool bcm6856_rnr_core_running(struct bcm6856_sys_priv *priv, int core)
 {
 	u32 ctrl;
 
-	if (core < 0 || core >= 8)
+	if (core < 0 || (u32)core >= priv->soc->num_rnr_cores)
 		return true;
+
+	if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+		int q = core >> 2;
+		int s = core & 3;
+		u32 z0 = 0;
+
+		if (bcm685xx_bpcm_read(priv, 0x010eU + (u32)q,
+				       bcm685xx_zone_ctrl_word(priv->soc, 0),
+				       &z0) ||
+		    !(z0 & BPCM_ZONE_PWR_ON_STATE))
+			return false;
+		if (!priv->rnr_quad_regs[q])
+			return true;
+		ctrl = readl_relaxed(priv->rnr_quad_regs[q] +
+				     (u32)s * RNR_STRIDE + RNR_GLOBAL_CTRL);
+		return !!(ctrl & BIT(0));
+	}
+
 	if (!bcm6856_xrdp_rnr_is_powered(core))
 		return false;
 	if (!priv->rnr_regs)
@@ -703,6 +1022,179 @@ static bool bcm6856_rnr_core_running(struct bcm6856_sys_priv *priv, int core)
 	ctrl = readl_relaxed(priv->rnr_regs + (u32)core * RNR_STRIDE +
 			     RNR_GLOBAL_CTRL);
 	return !!(ctrl & BIT(0));
+}
+
+static bool bcm6856_domain_rnr_running(struct bcm6856_sys_priv *priv,
+				       const struct bcm6856_bpcm_domain *dom)
+{
+	int c;
+
+	if (dom->rnr_core < 0 || dom->rnr_core_cnt == 0)
+		return false;
+	for (c = dom->rnr_core; c < dom->rnr_core + dom->rnr_core_cnt; c++) {
+		if (bcm6856_rnr_core_running(priv, c))
+			return true;
+	}
+	return false;
+}
+
+/* BCM68580 B0 UBUS4 port registration (0x83000000 PBUS mailbox) */
+static int bcm6858_ubus_port_op(struct bcm6856_sys_priv *priv, u32 port,
+				bool reg)
+{
+	u32 pshift = port << 16;
+	u32 want_sts = reg ? 2U : 1U;
+	int i, tries;
+
+	if (!priv->ubus4_sys)
+		return -ENODEV;
+	if (port != 5U && port != 6U && port != 0x0eU && port != 0x0fU)
+		return 0;
+
+	for (i = 0; i < 10000; i++) {
+		if (!(readl_relaxed(priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_STS) & BIT(30)))
+			break;
+		cpu_relax();
+	}
+	if (i == 10000)
+		return -ETIMEDOUT;
+
+	writel_relaxed(reg ? 0U : 1U, priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_DATA);
+	writel_relaxed(pshift | 0x01002007U,
+		       priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_CTRL);
+	wmb();
+
+	for (i = 0; i < 10000; i++) {
+		u32 st = readl_relaxed(priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_STS);
+
+		if (!(st & BIT(30)) && (st & BIT(31)))
+			break;
+		cpu_relax();
+	}
+	if (i == 10000)
+		return -ETIMEDOUT;
+	(void)readl_relaxed(priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_RD0);
+
+	for (tries = 0; tries < 2000; tries++) {
+		for (i = 0; i < 10000; i++) {
+			if (!(readl_relaxed(priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_STS) & BIT(30)))
+				break;
+			cpu_relax();
+		}
+		if (i == 10000)
+			return -ETIMEDOUT;
+		writel_relaxed(pshift | 0x01000007U,
+			       priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_CTRL);
+		wmb();
+		for (i = 0; i < 10000; i++) {
+			u32 st = readl_relaxed(priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_STS);
+
+			if (!(st & BIT(30)) && (st & BIT(31)))
+				break;
+			cpu_relax();
+		}
+		if (i == 10000)
+			return -ETIMEDOUT;
+		(void)readl_relaxed(priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_RD0);
+		if (readl_relaxed(priv->ubus4_sys + BCM6858_UBUS_SYS_PBUS_RD1) == want_sts)
+			return 0;
+		udelay(5);
+	}
+
+	return -ETIMEDOUT;
+}
+
+static void bcm6858_ubus_mst_cfg(void __iomem *mst_base,
+				 const u32 *dst_ports, const u32 *credits,
+				 size_t ncredits)
+{
+	u64 ram_bytes;
+	u32 size_bits;
+	size_t i;
+
+	if (!mst_base)
+		return;
+
+	for (i = 0; i < ncredits; i++)
+		writel_relaxed(credits[i],
+			       mst_base + BCM6858_UBUS_MST_TOKEN_BASE +
+			       dst_ports[i] * 4U);
+
+	writel_relaxed(0U, mst_base + BCM6858_UBUS_MST_CONG_THRESH);
+
+	/* Program coherent DDR decode window 0 (512 MiB => size_bits = 29) */
+	ram_bytes = (u64)totalram_pages() << PAGE_SHIFT;
+	if (ram_bytes < (128ULL << 20))
+		ram_bytes = 512ULL << 20;
+	size_bits = ilog2(roundup_pow_of_two(ram_bytes));
+	if (size_bits > 31U)
+		size_bits = 31U;
+
+	writel_relaxed(0U, mst_base + BCM6858_UBUS_MST_WND_BASE + 0x00U);
+	writel_relaxed(0U, mst_base + BCM6858_UBUS_MST_WND_BASE + 0x04U);
+	writel_relaxed(0x000a0002U | (size_bits << 8),
+		       mst_base + BCM6858_UBUS_MST_WND_BASE + 0x08U);
+	/* Clear window 1 */
+	writel_relaxed(0U, mst_base + BCM6858_UBUS_MST_WND_BASE + 0x0cU);
+	writel_relaxed(0U, mst_base + BCM6858_UBUS_MST_WND_BASE + 0x10U);
+	writel_relaxed(0U, mst_base + BCM6858_UBUS_MST_WND_BASE + 0x14U);
+	wmb();
+}
+
+static int bcm6858_power_up_usb30_locked(struct bcm6856_sys_priv *priv)
+{
+	static const u32 usb_dst[] = { 1U };
+	static const u32 usb_crd[] = { 4U };
+	int ret;
+
+	(void)bcm6858_pmc_v2_power_device(priv, BCM6858_PMB_ADDR_USB30, false);
+	usleep_range(1000, 1500);
+	ret = bcm6858_pmc_v2_power_device(priv, BCM6858_PMB_ADDR_USB30, true);
+	if (ret)
+		return ret;
+	usleep_range(1000, 1500);
+	if (bcm6858_ubus_port_op(priv, 0x0fU, true))
+		dev_warn(priv->dev, "BCM68580 UBUS4 port 0x0f register timeout (non-fatal)\n");
+	if (bcm6858_ubus_port_op(priv, 0x0eU, true))
+		dev_warn(priv->dev, "BCM68580 UBUS4 port 0x0e register timeout (non-fatal)\n");
+	bcm6858_ubus_mst_cfg(priv->ubus_mst_usb, usb_dst, usb_crd,
+			     ARRAY_SIZE(usb_dst));
+	dev_info(priv->dev,
+		 "BCM68580 usb30 (0x010a) powered ON + UBUS4 master 4 configured\n");
+	return 0;
+}
+
+static int bcm6858_power_up_pcie_locked(struct bcm6856_sys_priv *priv,
+					u32 dev, bool dual_lane,
+					void __iomem *mst_base,
+					const char *label)
+{
+	static const u32 pcie_dst[] = { 32U, 33U, 34U, 35U };
+	static const u32 pcie_crd[] = { 1U, 1U, 1U, 1U };
+	int ret;
+
+	ret = bcm6858_pmc_v2_power_zone(priv, dev, 0U, true);
+	if (ret)
+		return ret;
+	msleep(10);
+
+	if (dual_lane) {
+		ret = bcm685xx_bpcm_write(priv, dev, 0x0aU, 0xffU);
+		if (ret)
+			return ret;
+		msleep(10);
+		ret = bcm685xx_bpcm_write(priv, dev, 0x0aU, 0x80U);
+	} else {
+		ret = bcm685xx_bpcm_write(priv, dev, 0x0aU, 0x00U);
+	}
+	if (ret)
+		return ret;
+
+	bcm6858_ubus_mst_cfg(mst_base, pcie_dst, pcie_crd, ARRAY_SIZE(pcie_dst));
+	dev_info(priv->dev,
+		 "BCM68580 %s (0x%04x, %s) powered ON + UBUS4 master credits configured\n",
+		 label, dev, dual_lane ? "x2" : "x1");
+	return 0;
 }
 
 static int bcm6856_bpcm_set_domain_power(struct bcm6856_sys_priv *priv,
@@ -717,16 +1209,46 @@ static int bcm6856_bpcm_set_domain_power(struct bcm6856_sys_priv *priv,
 
 	mutex_lock(&priv->bpcm_lock);
 
-	if (!power_on && dom->rnr_core >= 0 &&
-	    bcm6856_rnr_core_running(priv, dom->rnr_core)) {
+	if (!power_on && bcm6856_domain_rnr_running(priv, dom)) {
 		dev_warn(priv->dev,
-			 "refusing to power-gate active Runner core %s (EN=1)\n",
+			 "refusing to power-gate active Runner domain %s (EN=1)\n",
 			 dom->name);
 		ret = -EBUSY;
 		goto out;
 	}
 
-	ret = bcm6856_xrdp_bpcm_read(dom->dev, BPCM_REG_CAPABILITIES, &caps);
+	if (priv->soc->use_pmc_v2_dqm) {
+		if (power_on) {
+			if (dom->dev == BCM6858_PMB_ADDR_USB30) {
+				ret = bcm6858_power_up_usb30_locked(priv);
+				goto out;
+			}
+			if (dom->dev == BCM6858_PMB_ADDR_PCIE0) {
+				ret = bcm6858_power_up_pcie_locked(priv, dom->dev,
+								   true,
+								   priv->ubus_mst_pcie0,
+								   dom->name);
+				goto out;
+			}
+			if (dom->dev == BCM6858_PMB_ADDR_PCIE2) {
+				ret = bcm6858_power_up_pcie_locked(priv, dom->dev,
+								   false,
+								   priv->ubus_mst_pcie2,
+								   dom->name);
+				goto out;
+			}
+		} else if (dom->dev == BCM6858_PMB_ADDR_USB30) {
+			(void)bcm6858_ubus_port_op(priv, 0x0fU, false);
+			(void)bcm6858_ubus_port_op(priv, 0x0eU, false);
+		}
+		ret = bcm6858_pmc_v2_power_device(priv, dom->dev, power_on);
+		if (!ret)
+			dev_info(priv->dev, "PMC v2 DQM domain %s (0x%04x) -> %s\n",
+				 dom->name, dom->dev, power_on ? "ON" : "OFF");
+		goto out;
+	}
+
+	ret = bcm685xx_bpcm_read(priv, dom->dev, BPCM_REG_CAPABILITIES, &caps);
 	if (ret)
 		goto out;
 
@@ -737,9 +1259,9 @@ static int bcm6856_bpcm_set_domain_power(struct bcm6856_sys_priv *priv,
 	}
 
 	for (z = 0; z < nzones; z++) {
-		u32 word = BPCM_ZONE_CTRL_WORD(z);
+		u32 word = bcm685xx_zone_ctrl_word(priv->soc, (u32)z);
 
-		ret = bcm6856_xrdp_bpcm_read(dom->dev, word, &val);
+		ret = bcm685xx_bpcm_read(priv, dom->dev, word, &val);
 		if (ret)
 			goto out;
 
@@ -748,11 +1270,11 @@ static int bcm6856_bpcm_set_domain_power(struct bcm6856_sys_priv *priv,
 				continue;
 			val = (val & ~BPCM_ZONE_PWR_CTRL_MASK) |
 			      BPCM_ZONE_PWR_ON_BITS;
-			ret = bcm6856_xrdp_bpcm_write(dom->dev, word, val);
+			ret = bcm685xx_bpcm_write(priv, dom->dev, word, val);
 			if (ret)
 				goto out;
 			for (wait = 0; wait < 100; wait++) {
-				if (!bcm6856_xrdp_bpcm_read(dom->dev, word, &val) &&
+				if (!bcm685xx_bpcm_read(priv, dom->dev, word, &val) &&
 				    (val & BPCM_ZONE_PWR_ON_STATE))
 					break;
 				usleep_range(50, 100);
@@ -770,11 +1292,11 @@ static int bcm6856_bpcm_set_domain_power(struct bcm6856_sys_priv *priv,
 			val = (val & ~(BPCM_ZONE_PWR_UP_REQ |
 				       BPCM_ZONE_PWR_DN_REQ)) |
 			      BPCM_ZONE_PWR_DN_REQ;
-			ret = bcm6856_xrdp_bpcm_write(dom->dev, word, val);
+			ret = bcm685xx_bpcm_write(priv, dom->dev, word, val);
 			if (ret)
 				goto out;
 			for (wait = 0; wait < 100; wait++) {
-				if (!bcm6856_xrdp_bpcm_read(dom->dev, word, &val) &&
+				if (!bcm685xx_bpcm_read(priv, dom->dev, word, &val) &&
 				    (val & BPCM_ZONE_PWR_OFF_STATE))
 					break;
 				usleep_range(50, 100);
@@ -917,8 +1439,15 @@ static int bcm6856_hw_lan_leds_init(struct bcm6856_sys_priv *priv)
 }
 
 /* ------------------------------------------------------------------
- * 5. Dying Gasp (GIC_SPI 29, enable 0xff85a024 BIT(3))
+ * 5. Dying Gasp (GIC_SPI 29: 6856 0xff85a024 BIT(3), 6858 0xff8026d8 BIT(3))
  * ------------------------------------------------------------------ */
+
+static void __iomem *bcm685xx_dg_ctrl_reg(struct bcm6856_sys_priv *priv)
+{
+	if (priv->soc->soc_id == BCM685XX_SOC_6858)
+		return priv->perf_misc ? (priv->perf_misc + BCM6858_PERF_DG_CTRL) : NULL;
+	return priv->top_misc ? (priv->top_misc + TOP_DG_CTRL) : NULL;
+}
 
 static void bcm6856_dying_gasp_work(struct work_struct *work)
 {
@@ -928,12 +1457,13 @@ static void bcm6856_dying_gasp_work(struct work_struct *work)
 static irqreturn_t bcm6856_dying_gasp_isr(int irq, void *data)
 {
 	struct bcm6856_sys_priv *priv = data;
+	void __iomem *dg_reg = bcm685xx_dg_ctrl_reg(priv);
 	u32 v;
 
 	/* Disable DG IRQ immediately to prevent storm during capacitor droop */
-	if (priv->top_misc) {
-		v = readl_relaxed(priv->top_misc + TOP_DG_CTRL);
-		writel_relaxed(v & ~BIT(3), priv->top_misc + TOP_DG_CTRL);
+	if (dg_reg) {
+		v = readl_relaxed(dg_reg);
+		writel_relaxed(v & ~BIT(3), dg_reg);
 	}
 
 	/* Emergency optical laser shutdown (anti-rogue eye safety) */
@@ -941,9 +1471,16 @@ static irqreturn_t bcm6856_dying_gasp_isr(int irq, void *data)
 		unsigned long flags;
 
 		spin_lock_irqsave(&priv->gpio0_lock, flags);
-		v = readl_relaxed(priv->gpio0 + GPIO0_DATA);
-		writel_relaxed(v & ~BIT(PIN_TX_POWER),
-			       priv->gpio0 + GPIO0_DATA);
+		if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+			/* GPIO 52 (bank 1 bit 20) is active-low PON TX_EN -> drive HIGH */
+			v = readl_relaxed(priv->gpio0 + BCM6858_GPIO1_DATA);
+			writel_relaxed(v | BIT(BCM6858_PIN_PON_TX_EN - 32U),
+				       priv->gpio0 + BCM6858_GPIO1_DATA);
+		} else {
+			v = readl_relaxed(priv->gpio0 + GPIO0_DATA);
+			writel_relaxed(v & ~BIT(PIN_TX_POWER),
+				       priv->gpio0 + GPIO0_DATA);
+		}
 		wmb();
 		spin_unlock_irqrestore(&priv->gpio0_lock, flags);
 	}
@@ -973,6 +1510,68 @@ static irqreturn_t bcm6856_dying_gasp_isr(int irq, void *data)
  * 6. Sysfs Interface (/sys/kernel/bcm6856_sys/)
  * ------------------------------------------------------------------ */
 
+static ssize_t soc_name_show(struct kobject *kobj,
+			     struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_sys_priv *priv = g_sys_priv;
+
+	if (!priv)
+		return -ENODEV;
+	return sysfs_emit(buf, "%s\n", priv->soc->soc_name);
+}
+static struct kobj_attribute attr_soc_name = __ATTR_RO(soc_name);
+
+static ssize_t cpu_cores_show(struct kobject *kobj,
+			      struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", num_online_cpus());
+}
+static struct kobj_attribute attr_cpu_cores = __ATTR_RO(cpu_cores);
+
+static ssize_t avail_mhz_show(struct kobject *kobj,
+			      struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_sys_priv *priv = g_sys_priv;
+
+	if (!priv)
+		return -ENODEV;
+	return sysfs_emit(buf, "%s\n", priv->soc->avail_mhz_str);
+}
+static struct kobj_attribute attr_avail_mhz = __ATTR_RO(avail_mhz);
+
+static ssize_t oc_max_mhz_show(struct kobject *kobj,
+			       struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_sys_priv *priv = g_sys_priv;
+
+	if (!priv)
+		return -ENODEV;
+	return sysfs_emit(buf, "%u\n", priv->soc->cpu_oc_max_mhz);
+}
+static struct kobj_attribute attr_oc_max_mhz = __ATTR_RO(oc_max_mhz);
+
+static ssize_t vcore_min_mv_show(struct kobject *kobj,
+				 struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_sys_priv *priv = g_sys_priv;
+
+	if (!priv)
+		return -ENODEV;
+	return sysfs_emit(buf, "%u\n", priv->soc->vcore_min_mv);
+}
+static struct kobj_attribute attr_vcore_min_mv = __ATTR_RO(vcore_min_mv);
+
+static ssize_t vcore_max_mv_show(struct kobject *kobj,
+				 struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_sys_priv *priv = g_sys_priv;
+
+	if (!priv)
+		return -ENODEV;
+	return sysfs_emit(buf, "%u\n", priv->soc->vcore_max_mv);
+}
+static struct kobj_attribute attr_vcore_max_mv = __ATTR_RO(vcore_max_mv);
+
 static ssize_t pvt_status_show(struct kobject *kobj,
 			       struct kobj_attribute *attr, char *buf)
 {
@@ -984,7 +1583,7 @@ static ssize_t pvt_status_show(struct kobject *kobj,
 		return -ENODEV;
 
 	if (!bcm6856_pvt_read_adc(priv, 0, &adc)) {
-		long mc = bcm6856_pvt_convert(0, adc);
+		long mc = bcm6856_pvt_convert(priv->soc, 0, adc);
 
 		len += sysfs_emit_at(buf, len, "DieTemp: %ld.%03ld C (adc=%u)\n",
 				     mc / 1000, abs(mc % 1000), adc);
@@ -993,8 +1592,10 @@ static ssize_t pvt_status_show(struct kobject *kobj,
 	}
 
 	for (i = 0; i < 7; i++) {
+		if (!(priv->pvt_in_valid_mask & BIT(i)))
+			continue;
 		if (!bcm6856_pvt_read_adc(priv, (u32)(i + 1), &adc)) {
-			long mv = bcm6856_pvt_convert((u32)(i + 1), adc);
+			long mv = bcm6856_pvt_convert(priv->soc, (u32)(i + 1), adc);
 
 			len += sysfs_emit_at(buf, len, "%-8s %ld mV (adc=%u)\n",
 					     pvt_in_labels[i], mv, adc);
@@ -1015,13 +1616,13 @@ static ssize_t bpcm_status_show(struct kobject *kobj,
 		return -ENODEV;
 
 	mutex_lock(&priv->bpcm_lock);
-	for (i = 0; i < ARRAY_SIZE(bcm6856_domains); i++) {
-		const struct bcm6856_bpcm_domain *d = &bcm6856_domains[i];
+	for (i = 0; i < priv->soc->num_domains; i++) {
+		const struct bcm6856_bpcm_domain *d = &priv->soc->domains[i];
 		u32 caps = 0, z0 = 0;
 		int nzones, on_cnt = 0, z;
 
-		if (bcm6856_xrdp_bpcm_read(d->dev, BPCM_REG_CAPABILITIES, &caps)) {
-			len += sysfs_emit_at(buf, len, "%-12s 0x%04x err\n",
+		if (bcm685xx_bpcm_read(priv, d->dev, BPCM_REG_CAPABILITIES, &caps)) {
+			len += sysfs_emit_at(buf, len, "%-14s 0x%04x err\n",
 					     d->name, d->dev);
 			continue;
 		}
@@ -1029,9 +1630,9 @@ static ssize_t bpcm_status_show(struct kobject *kobj,
 		for (z = 0; z < nzones; z++) {
 			u32 zv = 0;
 
-			if (!bcm6856_xrdp_bpcm_read(d->dev,
-						    BPCM_ZONE_CTRL_WORD(z),
-						    &zv)) {
+			if (!bcm685xx_bpcm_read(priv, d->dev,
+						bcm685xx_zone_ctrl_word(priv->soc, (u32)z),
+						&zv)) {
 				if (z == 0)
 					z0 = zv;
 				if (zv & BPCM_ZONE_PWR_ON_STATE)
@@ -1040,13 +1641,13 @@ static ssize_t bpcm_status_show(struct kobject *kobj,
 		}
 
 		len += sysfs_emit_at(buf, len,
-				     "%-12s 0x%04x zones=%d on=%d/%d z0=0x%08x gateable=%d",
+				     "%-14s 0x%04x zones=%d on=%d/%d z0=0x%08x gateable=%d",
 				     d->name, d->dev, nzones, on_cnt, nzones,
 				     z0, d->gateable ? 1 : 0);
 		if (d->rnr_core >= 0)
 			len += sysfs_emit_at(buf, len, " rnr_en=%d",
 					     (on_cnt > 0 &&
-					      bcm6856_rnr_core_running(priv, d->rnr_core)) ? 1 : 0);
+					      bcm6856_domain_rnr_running(priv, d)) ? 1 : 0);
 		len += sysfs_emit_at(buf, len, "\n");
 	}
 	mutex_unlock(&priv->bpcm_lock);
@@ -1086,7 +1687,7 @@ static ssize_t bpcm_gate_store(struct kobject *kobj,
 	else
 		return -EINVAL;
 
-	dom = bcm6856_find_domain(name);
+	dom = bcm6856_find_domain(priv->soc, name);
 	if (!dom)
 		return -ENOENT;
 
@@ -1123,12 +1724,19 @@ static ssize_t reset_reason_show(struct kobject *kobj,
 	if (!priv)
 		return -ENODEV;
 
-	if (priv->top_misc)
-		st = readl_relaxed(priv->top_misc + TOP_RESET_STATUS);
-	if (priv->rst_reason)
-		reason = readl_relaxed(priv->rst_reason);
-	if (priv->wdt_aux)
-		aux = readl_relaxed(priv->wdt_aux);
+	if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+		if (priv->perf_misc) {
+			st = readl_relaxed(priv->perf_misc + BCM6858_PERF_RST_STATUS);
+			reason = readl_relaxed(priv->perf_misc + BCM6858_PERF_RST_REASON);
+		}
+	} else {
+		if (priv->top_misc)
+			st = readl_relaxed(priv->top_misc + TOP_RESET_STATUS);
+		if (priv->rst_reason)
+			reason = readl_relaxed(priv->rst_reason) & 0x1ffffU;
+		if (priv->wdt_aux)
+			aux = readl_relaxed(priv->wdt_aux);
+	}
 
 	if (st & BIT(31))
 		cause = "POR";
@@ -1140,8 +1748,8 @@ static ssize_t reset_reason_show(struct kobject *kobj,
 		cause = "PCIE";
 
 	return sysfs_emit(buf,
-			  "cause=%s reset_status=0x%08x sw_reason=0x%05x wdt_aux=0x%08x\n",
-			  cause, st, reason & 0x1ffffU, aux);
+			  "cause=%s reset_status=0x%08x sw_reason=0x%08x wdt_aux=0x%08x\n",
+			  cause, st, reason, aux);
 }
 static struct kobj_attribute attr_reset_reason = __ATTR_RO(reset_reason);
 
@@ -1149,13 +1757,15 @@ static ssize_t dying_gasp_show(struct kobject *kobj,
 			       struct kobj_attribute *attr, char *buf)
 {
 	struct bcm6856_sys_priv *priv = g_sys_priv;
+	void __iomem *dg_reg;
 	u32 ctrl = 0;
 
 	if (!priv)
 		return -ENODEV;
 
-	if (priv->top_misc)
-		ctrl = readl_relaxed(priv->top_misc + TOP_DG_CTRL);
+	dg_reg = bcm685xx_dg_ctrl_reg(priv);
+	if (dg_reg)
+		ctrl = readl_relaxed(dg_reg);
 
 	return sysfs_emit(buf,
 			  "armed=%d irq=%d dg_ctrl=0x%08x count=%d\n",
@@ -1171,6 +1781,8 @@ static ssize_t slic_reset_show(struct kobject *kobj,
 
 	if (!priv)
 		return -ENODEV;
+	if (!priv->soc->allow_slic_power_down)
+		return -EOPNOTSUPP;
 	return sysfs_emit(buf, "%d\n", priv->slic_held_reset ? 1 : 0);
 }
 
@@ -1184,6 +1796,8 @@ static ssize_t slic_reset_store(struct kobject *kobj,
 
 	if (!priv)
 		return -ENODEV;
+	if (!priv->soc->allow_slic_power_down)
+		return -EOPNOTSUPP;
 	if (priv->slic_managed_by_fxs)
 		return -EBUSY;
 	ret = kstrtobool(buf, &hold);
@@ -1667,45 +2281,66 @@ static int bcm6856_apply_vcore_locked(struct bcm6856_sys_priv *priv,
 	return 0;
 }
 
-static int bcm6856_biu_pll_read_state(u32 *vco_khz_out, u32 *mdiv0_out,
+static int bcm6856_biu_pll_read_state(struct bcm6856_sys_priv *priv,
+				      u32 *vco_khz_out, u32 *mdiv0_out,
 				      u32 *ndiv_out)
 {
+	u32 pll_dev = priv->soc->pmb_biu_pll;
 	u32 ch01 = 0, ndiv = 0, pdiv = 0, decndiv = 0, decpdiv = 0;
 	u32 vco_khz, mdiv0, eff_ndiv, eff_pdiv;
 	int ret;
 
-	ret = bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_CH01_CFG, &ch01);
+	ret = bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_CH01_CFG, &ch01);
 	if (ret)
 		return ret;
-	ret = bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_NDIV, &ndiv);
+	ret = bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_NDIV, &ndiv);
 	if (ret)
 		return ret;
-	ret = bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_PDIV, &pdiv);
+	ret = bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_PDIV, &pdiv);
 	if (ret)
 		return ret;
-	ret = bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_DECNDIV, &decndiv);
+	ret = bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_DECNDIV, &decndiv);
 	if (ret)
 		return ret;
-	ret = bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_DECPDIV, &decpdiv);
+	ret = bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_DECPDIV, &decpdiv);
 	if (ret)
 		return ret;
 
-	if ((ndiv & PLL_NDIV_OVERRIDE) || (pdiv & PLL_PDIV_OVERRIDE)) {
-		eff_ndiv = ndiv & 0x3ffU;
-		eff_pdiv = pdiv & 0x7U;
-		if (!eff_pdiv)
-			eff_pdiv = 1U;
+	if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+		if ((ndiv & PLL_NDIV_OVERRIDE) || (pdiv & PLL_PDIV_OVERRIDE)) {
+			eff_ndiv = ndiv & 0x3ffU;
+			eff_pdiv = pdiv & 0x7U;
+			if (!eff_pdiv)
+				eff_pdiv = 1U;
+		} else {
+			eff_ndiv = decndiv & 0x3ffU;
+			eff_pdiv = decpdiv & 0xfU;
+			if (!eff_pdiv)
+				eff_pdiv = 1U;
+		}
 		vco_khz = (u32)div64_u64(50000ULL * eff_ndiv, eff_pdiv);
+		mdiv0 = (ch01 & PLL_CH0_MDIV_OVERRIDE) ?
+			(ch01 & PLL_CH0_MDIV_MASK) : ((decpdiv >> 16) & 0xffU);
+		if (!mdiv0)
+			mdiv0 = 2U;
 	} else {
-		vco_khz = bcm6856_biu_pll_calc_vco_khz(decndiv, decpdiv,
-						       &eff_ndiv, NULL,
-						       &eff_pdiv);
-	}
+		if ((ndiv & PLL_NDIV_OVERRIDE) || (pdiv & PLL_PDIV_OVERRIDE)) {
+			eff_ndiv = ndiv & 0x3ffU;
+			eff_pdiv = pdiv & 0x7U;
+			if (!eff_pdiv)
+				eff_pdiv = 1U;
+			vco_khz = (u32)div64_u64(50000ULL * eff_ndiv, eff_pdiv);
+		} else {
+			vco_khz = bcm6856_biu_pll_calc_vco_khz(decndiv, decpdiv,
+							       &eff_ndiv, NULL,
+							       &eff_pdiv);
+		}
 
-	mdiv0 = (ch01 & PLL_CH0_MDIV_OVERRIDE) ?
-		(ch01 & PLL_CH0_MDIV_MASK) : ((decpdiv >> 16) & 0xffU);
-	if (!mdiv0)
-		return -EIO;
+		mdiv0 = (ch01 & PLL_CH0_MDIV_OVERRIDE) ?
+			(ch01 & PLL_CH0_MDIV_MASK) : ((decpdiv >> 16) & 0xffU);
+		if (!mdiv0)
+			return -EIO;
+	}
 
 	if (vco_khz_out)
 		*vco_khz_out = vco_khz;
@@ -1718,9 +2353,110 @@ static int bcm6856_biu_pll_read_state(u32 *vco_khz_out, u32 *mdiv0_out,
 
 static inline void bcm6856_sync_active_mhz(struct bcm6856_sys_priv *priv)
 {
-	if (priv->cpu_vco_khz && priv->cpu_active_mdiv0)
-		WRITE_ONCE(priv->cpu_active_mhz,
-			   priv->cpu_vco_khz / (priv->cpu_active_mdiv0 * 1000U));
+	if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+		u32 bits = hweight32(priv->cpu_biu_pattern);
+		u32 base_khz = (priv->cpu_vco_khz && priv->cpu_active_mdiv0) ?
+			       (priv->cpu_vco_khz / priv->cpu_active_mdiv0) :
+			       (priv->soc->cpu_base_max_mhz * 1000U);
+		u32 khz;
+
+		if (!bits)
+			bits = 32U;
+		khz = (u32)div64_u64((u64)base_khz * bits, 32ULL);
+		WRITE_ONCE(priv->cpu_active_khz, khz);
+		WRITE_ONCE(priv->cpu_active_mhz, khz / 1000U);
+		return;
+	}
+
+	if (priv->cpu_vco_khz && priv->cpu_active_mdiv0) {
+		u32 mhz = priv->cpu_vco_khz / (priv->cpu_active_mdiv0 * 1000U);
+
+		WRITE_ONCE(priv->cpu_active_mhz, mhz);
+		WRITE_ONCE(priv->cpu_active_khz, mhz * 1000U);
+	}
+}
+
+/* BCM68580 B0 Quad Brahma-B53 BIU (0x001f) N/32 duty-cycle pattern scaling */
+static int bcm6858_biu_init_pattern(struct bcm6856_sys_priv *priv)
+{
+	int ret;
+
+	ret = bcm685xx_bpcm_write(priv, BCM6858_PMB_ADDR_BIU,
+				  BCM6858_BIU_CLK_PAT_CTRL, 0x80000000U);
+	if (ret)
+		return ret;
+	ret = bcm685xx_bpcm_write(priv, BCM6858_PMB_ADDR_BIU,
+				  BCM6858_BIU_CLK_PATTERN, 0xffffffffU);
+	if (ret)
+		return ret;
+	ret = bcm685xx_bpcm_write(priv, BCM6858_PMB_ADDR_BIU,
+				  BCM6858_BIU_CLK_PAT_CTRL, 0x80000010U);
+	if (ret)
+		return ret;
+	priv->cpu_biu_pattern = 0xffffffffU;
+	bcm6856_sync_active_mhz(priv);
+	return 0;
+}
+
+static const struct bcm6858_biu_step *bcm6858_find_biu_step_khz(u32 khz)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(bcm6858_biu_steps); i++) {
+		if (bcm6858_biu_steps[i].freq_khz == khz)
+			return &bcm6858_biu_steps[i];
+	}
+	return NULL;
+}
+
+static const struct bcm6858_biu_step *bcm6858_find_biu_step_mhz(u32 mhz)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(bcm6858_biu_steps); i++) {
+		u32 nom = bcm6858_biu_steps[i].mhz_nom;
+		u32 rnd = (bcm6858_biu_steps[i].freq_khz + 500U) / 1000U;
+
+		if (mhz == nom || mhz == rnd)
+			return &bcm6858_biu_steps[i];
+	}
+	return NULL;
+}
+
+static int bcm6858_cpu_set_step_locked(struct bcm6856_sys_priv *priv,
+				       const struct bcm6858_biu_step *step)
+{
+	int ret;
+
+	lockdep_assert_held(&priv->cpu_clk_lock);
+
+	mutex_lock(&priv->bpcm_lock);
+	ret = bcm685xx_bpcm_write(priv, BCM6858_PMB_ADDR_BIU,
+				  BCM6858_BIU_CLK_PATTERN, step->pattern);
+	mutex_unlock(&priv->bpcm_lock);
+	if (ret)
+		return ret;
+
+	priv->cpu_biu_pattern = step->pattern;
+	WRITE_ONCE(priv->cpu_active_khz, step->freq_khz);
+	WRITE_ONCE(priv->cpu_active_mhz, step->mhz_nom);
+	priv->cpu_measured_khz = step->freq_khz;
+	return 0;
+}
+
+static int bcm6858_turbo_mhz_to_ndiv(u32 mhz, u32 *ndiv_out)
+{
+	switch (mhz) {
+	case 1525: *ndiv_out = 61U; return 0;
+	case 1550: *ndiv_out = 62U; return 0;
+	case 1575: *ndiv_out = 63U; return 0;
+	case 1600: *ndiv_out = 64U; return 0;
+	case 1625: *ndiv_out = 65U; return 0;
+	case 1650: *ndiv_out = 66U; return 0;
+	case 1675: *ndiv_out = 67U; return 0;
+	case 1700: *ndiv_out = 68U; return 0;
+	default:   return -EINVAL;
+	}
 }
 
 /*
@@ -1767,6 +2503,8 @@ out:
 }
 
 struct biu_ndiv_sm_ctx {
+	struct bcm6856_sys_priv *priv;
+	u32 pll_dev;
 	u32 prev_ndiv;
 	u32 next_ndiv;
 };
@@ -1774,12 +2512,15 @@ struct biu_ndiv_sm_ctx {
 static int bcm6856_biu_pll_step_ndiv_sm(void *arg)
 {
 	struct biu_ndiv_sm_ctx *ctx = arg;
+	struct bcm6856_sys_priv *priv = ctx->priv;
 	u32 stat = 0, ndiv_val, pdiv_val;
 	int i, ret;
 
 	/*
 	 * Smooth +/-1 ndiv_int (+/-50 MHz VCO, +/-25 MHz CPU = +/-1.6%) slew
-	 * on 28nm Classic BIU_PLL inside stop_machine().
+	 * on 28nm Classic BIU_PLL (0x0026 on 68560, 0x001e on 68580) inside
+	 * stop_machine(). bcm6858_pmc_dqm_cmd() uses spin_lock_irqsave + busy
+	 * poll (zero sleep), so both 68560 and 68580 are 100% atomic-safe.
 	 * On Broadcom 28nm Classic PLL (clk_rst.c / pmc_dsl.c), BIT(31) must
 	 * be asserted on BOTH word 7 (ndiv) and word 8 (pdiv) to override
 	 * the hardware strap decndiv/decpdiv values.
@@ -1790,17 +2531,17 @@ static int bcm6856_biu_pll_step_ndiv_sm(void *arg)
 	pdiv_val = (ctx->next_ndiv == CPU_STOCK_NDIV_INT) ?
 		   1U : (1U | PLL_PDIV_OVERRIDE);
 
-	ret = bcm6856_xrdp_bpcm_write(PMB_ADDR_BIU_PLL, PLL_CLASSIC_NDIV,
-				      ndiv_val);
+	ret = bcm685xx_bpcm_write(priv, ctx->pll_dev, PLL_CLASSIC_NDIV,
+				  ndiv_val);
 	if (!ret)
-		ret = bcm6856_xrdp_bpcm_write(PMB_ADDR_BIU_PLL, PLL_CLASSIC_PDIV,
-					      pdiv_val);
+		ret = bcm685xx_bpcm_write(priv, ctx->pll_dev, PLL_CLASSIC_PDIV,
+					  pdiv_val);
 	if (ret)
 		goto rollback;
 
 	udelay(15);
 	for (i = 0; i < 400; i++) {
-		if (!bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_STAT, &stat) &&
+		if (!bcm685xx_bpcm_read(priv, ctx->pll_dev, PLL_CLASSIC_STAT, &stat) &&
 		    (stat & PLL_STAT_LOCK))
 			return 0;
 		udelay(5);
@@ -1808,13 +2549,13 @@ static int bcm6856_biu_pll_step_ndiv_sm(void *arg)
 	ret = -ETIMEDOUT;
 
 rollback:
-	(void)bcm6856_xrdp_bpcm_write(PMB_ADDR_BIU_PLL, PLL_CLASSIC_NDIV,
-				      ctx->prev_ndiv == CPU_STOCK_NDIV_INT ?
-				      (ctx->prev_ndiv & 0x3ffU) :
-				      ((ctx->prev_ndiv & 0x3ffU) | PLL_NDIV_OVERRIDE));
-	(void)bcm6856_xrdp_bpcm_write(PMB_ADDR_BIU_PLL, PLL_CLASSIC_PDIV,
-				      ctx->prev_ndiv == CPU_STOCK_NDIV_INT ?
-				      1U : (1U | PLL_PDIV_OVERRIDE));
+	(void)bcm685xx_bpcm_write(priv, ctx->pll_dev, PLL_CLASSIC_NDIV,
+				  ctx->prev_ndiv == CPU_STOCK_NDIV_INT ?
+				  (ctx->prev_ndiv & 0x3ffU) :
+				  ((ctx->prev_ndiv & 0x3ffU) | PLL_NDIV_OVERRIDE));
+	(void)bcm685xx_bpcm_write(priv, ctx->pll_dev, PLL_CLASSIC_PDIV,
+				  ctx->prev_ndiv == CPU_STOCK_NDIV_INT ?
+				  1U : (1U | PLL_PDIV_OVERRIDE));
 	udelay(20);
 	return ret;
 }
@@ -1833,6 +2574,8 @@ static int bcm6856_cpu_step_ndiv_locked(struct bcm6856_sys_priv *priv,
 	cur_ndiv = priv->cpu_active_ndiv ? priv->cpu_active_ndiv : CPU_STOCK_NDIV_INT;
 	while (cur_ndiv != target_ndiv) {
 		struct biu_ndiv_sm_ctx ctx = {
+			.priv = priv,
+			.pll_dev = priv->soc->pmb_biu_pll,
 			.prev_ndiv = cur_ndiv,
 			.next_ndiv = (cur_ndiv < target_ndiv) ? (cur_ndiv + 1U) : (cur_ndiv - 1U),
 		};
@@ -1851,6 +2594,59 @@ static int bcm6856_cpu_step_ndiv_locked(struct bcm6856_sys_priv *priv,
 	}
 
 	return 0;
+}
+
+static int bcm6858_cpu_set_freq_locked(struct bcm6856_sys_priv *priv,
+				       u32 freq_khz, u32 mhz_hint)
+{
+	const struct bcm6858_biu_step *step;
+	u32 target_ndiv = CPU_STOCK_NDIV_INT;
+	bool ndiv_changed = false;
+	int ret;
+
+	lockdep_assert_held(&priv->cpu_clk_lock);
+
+	if (mhz_hint > CPU_BASE_MAX_MHZ || freq_khz > CPU_BASE_MAX_MHZ * 1000U) {
+		u32 mhz = mhz_hint ? mhz_hint : (freq_khz / 1000U);
+
+		if (bcm6858_turbo_mhz_to_ndiv(mhz, &target_ndiv))
+			return -EINVAL;
+
+		/* Ensure 32/32 full duty cycle before stepping BIU_PLL VCO up */
+		if (priv->cpu_biu_pattern != 0xffffffffU) {
+			step = bcm6858_find_biu_step_mhz(CPU_BASE_MAX_MHZ);
+			if (!step)
+				return -EINVAL;
+			ret = bcm6858_cpu_set_step_locked(priv, step);
+			if (ret)
+				return ret;
+		}
+		if (priv->cpu_active_ndiv != target_ndiv) {
+			ret = bcm6856_cpu_step_ndiv_locked(priv, target_ndiv);
+			if (ret)
+				return ret;
+			ndiv_changed = true;
+		}
+		bcm6856_sync_active_mhz(priv);
+		if (ndiv_changed)
+			priv->cpu_measured_khz = bcm6856_measure_cpu_khz();
+		else
+			priv->cpu_measured_khz = READ_ONCE(priv->cpu_active_khz);
+		return 0;
+	}
+
+	step = freq_khz ? bcm6858_find_biu_step_khz(freq_khz) :
+	       bcm6858_find_biu_step_mhz(mhz_hint);
+	if (!step)
+		return -EINVAL;
+
+	/* Stepping back to base band: return BIU_PLL VCO to stock 3000 MHz first */
+	if (priv->cpu_active_ndiv > CPU_STOCK_NDIV_INT) {
+		ret = bcm6856_cpu_step_ndiv_locked(priv, CPU_STOCK_NDIV_INT);
+		if (ret)
+			return ret;
+	}
+	return bcm6858_cpu_set_step_locked(priv, step);
 }
 
 static int bcm6856_cpu_mhz_to_pll(u32 mhz, u32 *ndiv_out, u32 *mdiv0_out)
@@ -1881,6 +2677,9 @@ static int bcm6856_cpu_set_freq_locked(struct bcm6856_sys_priv *priv, u32 mhz)
 	int ret;
 
 	lockdep_assert_held(&priv->cpu_clk_lock);
+
+	if (priv->soc->soc_id == BCM685XX_SOC_6858)
+		return bcm6858_cpu_set_freq_locked(priv, 0U, mhz);
 
 	if (mhz > CPU_OC_MAX_MHZ)
 		return -EINVAL;
@@ -2002,12 +2801,13 @@ static void bcm6856_therm_qos_work_fn(struct work_struct *work)
 #ifdef CONFIG_CPU_FREQ
 	qos_ready = READ_ONCE(priv->cpufreq_qos_ready);
 	if (qos_ready) {
-		u32 cap_khz = (cap_mhz >= CPU_OC_MAX_MHZ) ?
+		u32 cap_khz = (cap_mhz >= priv->soc->cpu_oc_max_mhz) ?
 			      FREQ_QOS_MAX_DEFAULT_VALUE : (cap_mhz * 1000U);
 
 		freq_qos_update_request(&priv->therm_qos_req, cap_khz);
 
-		if (cap_mhz <= CPU_BASE_MAX_MHZ && READ_ONCE(priv->turbo_engaged))
+		if (cap_mhz <= priv->soc->cpu_base_max_mhz &&
+		    READ_ONCE(priv->turbo_engaged))
 			mod_delayed_work(system_wq, &priv->turbo_work, 0);
 	}
 #endif
@@ -2022,7 +2822,8 @@ static void bcm6856_therm_qos_work_fn(struct work_struct *work)
 	if (READ_ONCE(priv->cpu_active_mhz) > cap_mhz) {
 		(void)bcm6856_cpu_set_freq_locked(priv, cap_mhz);
 	} else if (!qos_ready) {
-		u32 target = priv->cpu_user_mhz ? priv->cpu_user_mhz : CPU_BASE_MAX_MHZ;
+		u32 target = priv->cpu_user_mhz ? priv->cpu_user_mhz :
+			     priv->soc->cpu_base_max_mhz;
 
 		if (target > cap_mhz)
 			target = cap_mhz;
@@ -2041,6 +2842,27 @@ static struct cpufreq_frequency_table bcm6856_cpufreq_table[] = {
 	{ .frequency =  500000 },
 	{ .frequency =  750000 },
 	{ .frequency = 1000000 },
+	{ .frequency = 1500000 },
+	{ .frequency = 1525000, .flags = CPUFREQ_BOOST_FREQ },
+	{ .frequency = 1550000, .flags = CPUFREQ_BOOST_FREQ },
+	{ .frequency = 1575000, .flags = CPUFREQ_BOOST_FREQ },
+	{ .frequency = 1600000, .flags = CPUFREQ_BOOST_FREQ },
+	{ .frequency = 1625000, .flags = CPUFREQ_BOOST_FREQ },
+	{ .frequency = 1650000, .flags = CPUFREQ_BOOST_FREQ },
+	{ .frequency = 1675000, .flags = CPUFREQ_BOOST_FREQ },
+	{ .frequency = 1700000, .flags = CPUFREQ_BOOST_FREQ },
+	{ .frequency = CPUFREQ_TABLE_END },
+};
+
+static struct cpufreq_frequency_table bcm6858_cpufreq_table[] = {
+	{ .frequency =  187500 },
+	{ .frequency =  375000 },
+	{ .frequency =  515625 },
+	{ .frequency =  562500 },
+	{ .frequency =  750000 },
+	{ .frequency =  937500 },
+	{ .frequency = 1125000 },
+	{ .frequency = 1312500 },
 	{ .frequency = 1500000 },
 	{ .frequency = 1525000, .flags = CPUFREQ_BOOST_FREQ },
 	{ .frequency = 1550000, .flags = CPUFREQ_BOOST_FREQ },
@@ -2193,13 +3015,18 @@ static void bcm6856_turbo_work_fn(struct work_struct *work)
 static int bcm6856_cpufreq_init(struct cpufreq_policy *policy)
 {
 	struct bcm6856_sys_priv *priv = READ_ONCE(g_sys_priv);
+	struct cpufreq_frequency_table *tbl;
 	int ret;
 
 	if (!priv)
 		return -ENODEV;
 
 	policy->driver_data = priv;
-	cpufreq_generic_init(policy, bcm6856_cpufreq_table, 50000);
+	tbl = (priv->soc->soc_id == BCM685XX_SOC_6858) ?
+	      bcm6858_cpufreq_table : bcm6856_cpufreq_table;
+	if (priv->soc->soc_id == BCM685XX_SOC_6858)
+		cpumask_copy(policy->cpus, cpu_online_mask);
+	cpufreq_generic_init(policy, tbl, 50000);
 	policy->transition_delay_us = 10000;
 
 	ret = freq_qos_add_request(&policy->constraints, &priv->therm_qos_req,
@@ -2207,7 +3034,9 @@ static int bcm6856_cpufreq_init(struct cpufreq_policy *policy)
 	if (ret < 0)
 		return ret;
 
-	priv->turbo_qos_applied_max = CPU_BASE_MAX_MHZ * 1000U;
+	priv->turbo_qos_applied_max =
+		(priv->soc->cpu_oc_max_mhz > priv->soc->cpu_base_max_mhz) ?
+		(priv->soc->cpu_base_max_mhz * 1000U) : FREQ_QOS_MAX_DEFAULT_VALUE;
 	priv->turbo_qos_applied_min = FREQ_QOS_MIN_DEFAULT_VALUE;
 
 	ret = freq_qos_add_request(&policy->constraints, &priv->turbo_max_qos_req,
@@ -2252,22 +3081,28 @@ static unsigned int bcm6856_cpufreq_get(unsigned int cpu)
 
 	if (!priv)
 		return 0;
-	return READ_ONCE(priv->cpu_active_mhz) * 1000U;
+	return READ_ONCE(priv->cpu_active_khz);
 }
 
 static int bcm6856_cpufreq_target_index(struct cpufreq_policy *policy,
 					unsigned int index)
 {
 	struct bcm6856_sys_priv *priv = policy->driver_data;
-	u32 mhz;
 	int ret;
 
 	if (!priv || READ_ONCE(priv->shutting_down))
 		return -ENODEV;
 
-	mhz = bcm6856_cpufreq_table[index].frequency / 1000U;
 	mutex_lock(&priv->cpu_clk_lock);
-	ret = bcm6856_cpu_set_freq_locked(priv, mhz);
+	if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+		u32 khz = bcm6858_cpufreq_table[index].frequency;
+
+		ret = bcm6858_cpu_set_freq_locked(priv, khz, 0U);
+	} else {
+		u32 mhz = bcm6856_cpufreq_table[index].frequency / 1000U;
+
+		ret = bcm6856_cpu_set_freq_locked(priv, mhz);
+	}
 	mutex_unlock(&priv->cpu_clk_lock);
 	return ret;
 }
@@ -2301,14 +3136,31 @@ static ssize_t cpu_freq_mhz_show(struct kobject *kobj,
 				 struct kobj_attribute *attr, char *buf)
 {
 	struct bcm6856_sys_priv *priv = g_sys_priv;
-	u32 vco_khz = 0, mdiv0 = 0, ndiv = 0;
+	u32 vco_khz = 0, mdiv0 = 0, ndiv = 0, pat = 0;
 	int ret;
 
 	if (!priv)
 		return -ENODEV;
 
+	if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+		mutex_lock(&priv->cpu_clk_lock);
+		if (!bcm6856_biu_pll_read_state(priv, &vco_khz, &mdiv0, &ndiv)) {
+			priv->cpu_vco_khz = vco_khz;
+			priv->cpu_active_mdiv0 = mdiv0;
+			priv->cpu_active_ndiv = ndiv;
+		}
+		ret = bcm685xx_bpcm_read(priv, BCM6858_PMB_ADDR_BIU,
+					 BCM6858_BIU_CLK_PATTERN, &pat);
+		if (!ret && pat)
+			priv->cpu_biu_pattern = pat;
+		bcm6856_sync_active_mhz(priv);
+		vco_khz = READ_ONCE(priv->cpu_active_mhz);
+		mutex_unlock(&priv->cpu_clk_lock);
+		return sysfs_emit(buf, "%u\n", vco_khz);
+	}
+
 	mutex_lock(&priv->cpu_clk_lock);
-	ret = bcm6856_biu_pll_read_state(&vco_khz, &mdiv0, &ndiv);
+	ret = bcm6856_biu_pll_read_state(priv, &vco_khz, &mdiv0, &ndiv);
 	mutex_unlock(&priv->cpu_clk_lock);
 	if (ret)
 		return ret;
@@ -2326,16 +3178,22 @@ static ssize_t cpu_freq_mhz_store(struct kobject *kobj,
 
 	if (!priv)
 		return -ENODEV;
-	if (priv->cpu_vco_khz < 2900000U || priv->cpu_vco_khz > 3500000U)
+	if (!priv->cpu_scaling_ready)
 		return -EOPNOTSUPP;
 
 	ret = kstrtou32(buf, 10, &mhz);
 	if (ret)
 		return ret;
 
-	if (mhz > CPU_OC_MAX_MHZ ||
-	    bcm6856_cpu_mhz_to_pll(mhz, &target_ndiv, &target_mdiv0))
-		return -EINVAL;
+	if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+		if (!bcm6858_find_biu_step_mhz(mhz) &&
+		    bcm6858_turbo_mhz_to_ndiv(mhz, &target_ndiv))
+			return -EINVAL;
+	} else {
+		if (mhz > CPU_OC_MAX_MHZ ||
+		    bcm6856_cpu_mhz_to_pll(mhz, &target_ndiv, &target_mdiv0))
+			return -EINVAL;
+	}
 
 	mutex_lock(&priv->cpu_clk_lock);
 	priv->cpu_user_mhz = mhz;
@@ -2353,10 +3211,18 @@ static ssize_t cpu_freq_mhz_store(struct kobject *kobj,
 	if (ret)
 		return ret;
 
-	dev_info(priv->dev,
-		 "CPU clock set to %u MHz (ndiv=%u VCO=%u MHz mdiv0=%u measured=%u kHz)\n",
-		 mhz, priv->cpu_active_ndiv, priv->cpu_vco_khz / 1000U,
-		 priv->cpu_active_mdiv0, priv->cpu_measured_khz);
+	if (priv->soc->soc_id == BCM685XX_SOC_6858)
+		dev_info(priv->dev,
+			 "BCM68580 CPU clock set to %u.%03u MHz (ndiv=%u VCO=%u MHz BIU pattern=0x%08x ratio=%u/32 measured=%u kHz)\n",
+			 priv->cpu_active_khz / 1000U, priv->cpu_active_khz % 1000U,
+			 priv->cpu_active_ndiv, priv->cpu_vco_khz / 1000U,
+			 priv->cpu_biu_pattern, hweight32(priv->cpu_biu_pattern),
+			 priv->cpu_measured_khz);
+	else
+		dev_info(priv->dev,
+			 "CPU clock set to %u MHz (ndiv=%u VCO=%u MHz mdiv0=%u measured=%u kHz)\n",
+			 mhz, priv->cpu_active_ndiv, priv->cpu_vco_khz / 1000U,
+			 priv->cpu_active_mdiv0, priv->cpu_measured_khz);
 	return count;
 }
 static struct kobj_attribute attr_cpu_freq_mhz = __ATTR_RW(cpu_freq_mhz);
@@ -2386,6 +3252,8 @@ static ssize_t cpu_vcore_mv_store(struct kobject *kobj,
 
 	if (!priv)
 		return -ENODEV;
+	if (priv->soc->soc_id == BCM685XX_SOC_6858)
+		return -EOPNOTSUPP;
 	if (!priv->ssbm)
 		return -EOPNOTSUPP;
 
@@ -2481,15 +3349,18 @@ static ssize_t turbo_ctrl_show(struct kobject *kobj,
 	}
 
 	return sysfs_emit(buf,
-			  "cpufreq=%d gov=%s boost=%d auto=%d engaged=%d max_util=%u avg_util=%u cpu0_util=%u cpu1_util=%u up_pct=%u down_pct=%u engage_ms=%u cooldown_ms=%u entries=%u active_ms=%llu therm_stage=%u therm_cap_mhz=%u scaling_min_mhz=%u scaling_max_mhz=%u user_max_mhz=%u\n",
+			  "cpufreq=%d gov=%s boost=%d auto=%d engaged=%d cpu_cores=%u max_util=%u avg_util=%u cpu0_util=%u cpu1_util=%u cpu2_util=%u cpu3_util=%u up_pct=%u down_pct=%u engage_ms=%u cooldown_ms=%u entries=%u active_ms=%llu therm_stage=%u therm_cap_mhz=%u scaling_min_mhz=%u scaling_max_mhz=%u user_max_mhz=%u\n",
 			  priv->cpufreq_registered ? 1 : 0, gov,
 			  boost_on ? 1 : 0,
 			  READ_ONCE(priv->turbo_auto) ? 1 : 0,
 			  READ_ONCE(priv->turbo_engaged) ? 1 : 0,
+			  num_online_cpus(),
 			  READ_ONCE(priv->cpu_max_util_pct),
 			  READ_ONCE(priv->cpu_avg_util_pct),
 			  READ_ONCE(priv->cpu_util_pct[0]),
 			  READ_ONCE(priv->cpu_util_pct[1]),
+			  READ_ONCE(priv->cpu_util_pct[2]),
+			  READ_ONCE(priv->cpu_util_pct[3]),
 			  READ_ONCE(priv->turbo_up_pct),
 			  READ_ONCE(priv->turbo_down_pct),
 			  READ_ONCE(priv->turbo_engage_ms),
@@ -2587,11 +3458,18 @@ static ssize_t cpu_clk_status_show(struct kobject *kobj,
 	bool therm_throttled;
 	int len = 0, i, ps;
 
+	u32 pll_dev, biu_dev;
+
 	if (!priv)
 		return -ENODEV;
 
+	pll_dev = priv->soc->pmb_biu_pll;
+	biu_dev = priv->soc->pmb_biu_bpcm;
+
 	mutex_lock(&priv->cpu_clk_lock);
 	meas_khz = priv->cpu_measured_khz;
+	if (!meas_khz && priv->cpu_active_khz)
+		meas_khz = priv->cpu_active_khz;
 	if (!meas_khz && priv->cpu_vco_khz && priv->cpu_active_mdiv0)
 		meas_khz = priv->cpu_vco_khz / priv->cpu_active_mdiv0;
 	user_mdiv0 = priv->cpu_user_mdiv0;
@@ -2604,6 +3482,8 @@ static ssize_t cpu_clk_status_show(struct kobject *kobj,
 	therm_throttled = priv->cpu_therm_throttled;
 	mutex_unlock(&priv->cpu_clk_lock);
 
+	len += sysfs_emit_at(buf, len, "soc=%s cpu_cores=%u\n",
+			     priv->soc->soc_name, num_online_cpus());
 	len += sysfs_emit_at(buf, len, "measured_cpu_khz=%u (%u.%03u MHz)\n",
 			     meas_khz, meas_khz / 1000U, meas_khz % 1000U);
 
@@ -2614,24 +3494,29 @@ static ssize_t cpu_clk_status_show(struct kobject *kobj,
 				     pmb_cfg, (pmb_cfg >> 20) & 0x3ffU);
 	}
 
-	if (!bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, 0x00, &id) &&
-	    !bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, 0x01, &caps)) {
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_RESETS, &resets);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_NDIV, &ndiv);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_PDIV, &pdiv);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_CH01_CFG, &ch01);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_CH23_CFG, &ch23);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_CH45_CFG, &ch45);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_STAT, &stat);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_STRAP, &strap);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_DECNDIV, &decndiv);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_DECPDIV, &decpdiv);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_PLL, PLL_CLASSIC_DECCH25, &decch25);
+	if (!bcm685xx_bpcm_read(priv, pll_dev, 0x00, &id) &&
+	    !bcm685xx_bpcm_read(priv, pll_dev, 0x01, &caps)) {
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_RESETS, &resets);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_NDIV, &ndiv);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_PDIV, &pdiv);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_CH01_CFG, &ch01);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_CH23_CFG, &ch23);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_CH45_CFG, &ch45);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_STAT, &stat);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_STRAP, &strap);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_DECNDIV, &decndiv);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_DECPDIV, &decpdiv);
+		bcm685xx_bpcm_read(priv, pll_dev, PLL_CLASSIC_DECCH25, &decch25);
 
 		if ((ndiv & PLL_NDIV_OVERRIDE) || (pdiv & PLL_PDIV_OVERRIDE)) {
 			dec_ndiv_int = ndiv & 0x3ffU;
 			dec_ndiv_frac = (ndiv >> 10) & 0xfffffU;
 			dec_pdiv = (pdiv & 0x7U) ? (pdiv & 0x7U) : 1U;
+			vco_khz = (u32)div64_u64(50000ULL * dec_ndiv_int, dec_pdiv);
+		} else if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+			dec_ndiv_int = decndiv & 0x3ffU;
+			dec_ndiv_frac = 0U;
+			dec_pdiv = (decpdiv & 0xfU) ? (decpdiv & 0xfU) : 1U;
 			vco_khz = (u32)div64_u64(50000ULL * dec_ndiv_int, dec_pdiv);
 		} else {
 			vco_khz = bcm6856_biu_pll_calc_vco_khz(decndiv, decpdiv,
@@ -2680,13 +3565,22 @@ static ssize_t cpu_clk_status_show(struct kobject *kobj,
 		len += sysfs_emit_at(buf, len, "biu_pll err\n");
 	}
 
-	if (!bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_BPCM, 0x00, &bpcm_id)) {
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_BPCM, 0x01, &bpcm_caps);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_BPCM, 0x0c, &arm_ctrl);
-		bcm6856_xrdp_bpcm_read(PMB_ADDR_BIU_BPCM, 0x0d, &clk_ctrl0);
+	if (!bcm685xx_bpcm_read(priv, biu_dev, 0x00, &bpcm_id)) {
+		bcm685xx_bpcm_read(priv, biu_dev, 0x01, &bpcm_caps);
+		bcm685xx_bpcm_read(priv, biu_dev, 0x0c, &arm_ctrl);
+		bcm685xx_bpcm_read(priv, biu_dev, 0x0d, &clk_ctrl0);
 		len += sysfs_emit_at(buf, len,
 				     "biu_bpcm id=0x%08x caps=0x%08x arm_ctrl=0x%08x clk_ctrl0=0x%08x\n",
 				     bpcm_id, bpcm_caps, arm_ctrl, clk_ctrl0);
+		if (priv->soc->soc_id == BCM685XX_SOC_6858) {
+			u32 pctl = 0, pat = 0;
+
+			bcm685xx_bpcm_read(priv, biu_dev, BCM6858_BIU_CLK_PAT_CTRL, &pctl);
+			bcm685xx_bpcm_read(priv, biu_dev, BCM6858_BIU_CLK_PATTERN, &pat);
+			len += sysfs_emit_at(buf, len,
+					     "biu_pattern ctrl=0x%08x pat=0x%08x ratio=%u/32\n",
+					     pctl, pat, hweight32(pat));
+		}
 	}
 
 	if (priv->biucfg_aux) {
@@ -2717,10 +3611,14 @@ static ssize_t cpu_clk_status_show(struct kobject *kobj,
 			    !bcm6856_ssbm_read(priv, ps, 3, &r3) &&
 			    !bcm6856_ssbm_read(priv, ps, 6, &r6) &&
 			    !bcm6856_ssbm_read(priv, ps, 7, &r7)) {
+				/* Skip unpopulated SWREG rails (e.g. rail 0/3 on BCM68580) */
+				if (priv->soc->soc_id == BCM685XX_SOC_6858 &&
+				    !r0 && !r3 && !r6 && !r7)
+					continue;
 				len += sysfs_emit_at(buf, len,
 						     "swreg%d_%s r0=0x%04x r3=0x%04x r6=0x%04x r7=0x%04x",
 						     ps, swr_names[ps], r0, r3, r6, r7);
-				if (ps == 0) {
+				if (ps == 0 && priv->soc->vcore_max_mv > 0U) {
 					u32 dac = (r6 >> 8) & 0xffU;
 					u32 uv = 450000U + 3125U * dac;
 
@@ -2729,7 +3627,7 @@ static ssize_t cpu_clk_status_show(struct kobject *kobj,
 							     dac, dac, uv / 1000U, uv % 1000U);
 				}
 				len += sysfs_emit_at(buf, len, "\n");
-			} else {
+			} else if (priv->soc->soc_id != BCM685XX_SOC_6858) {
 				len += sysfs_emit_at(buf, len, "swreg%d_%s err\n",
 						     ps, swr_names[ps]);
 			}
@@ -2737,31 +3635,47 @@ static ssize_t cpu_clk_status_show(struct kobject *kobj,
 	}
 
 	len += sysfs_emit_at(buf, len,
-			     "pmc_dqm ok=%d rev=%u.%u tracktemp=%d\n",
+			     "pmc_dqm ok=%d rev=%u.%u tracktemp=%d avs_disabled=%d strap_avs=%d\n",
 			     priv->pmc_dqm_ok ? 1 : 0,
 			     priv->pmc_rev_version, priv->pmc_rev_change,
-			     priv->pmc_tracktemp ? 1 : 0);
+			     priv->pmc_tracktemp ? 1 : 0,
+			     priv->pmc_avs_disabled ? 1 : 0,
+			     priv->strap_pmc_avs ? 1 : 0);
 
 	len += sysfs_emit_at(buf, len,
-			     "vcore_ctrl user_mv=%u active_min_mv=%u boot_mv=%u max_mv=%u sp_score=%u headroom_mv=%u rec_max_mhz=%u curve=adaptive_delta\n",
-			     vcore_user_mv, vcore_min_mv, boot_mv, CPU_VCORE_MAX_MV - 1U,
-			     bcm6856_silicon_sp_score(boot_mv),
-			     boot_mv < (CPU_VCORE_MAX_MV - 1U) ? ((CPU_VCORE_MAX_MV - 1U) - boot_mv) : 0U,
-			     bcm6856_silicon_rec_max_mhz(boot_mv));
+			     "vcore_ctrl user_mv=%u active_min_mv=%u boot_mv=%u min_mv=%u max_mv=%u sp_score=%u headroom_mv=%u rec_max_mhz=%u curve=%s\n",
+			     vcore_user_mv, vcore_min_mv,
+			     priv->soc->soc_id == BCM685XX_SOC_6858 ? priv->vcore_fixed_mv : boot_mv,
+			     priv->soc->vcore_min_mv, priv->soc->vcore_max_mv,
+			     priv->soc->vcore_max_mv > 0U ? bcm6856_silicon_sp_score(boot_mv) : 0U,
+			     (priv->soc->vcore_max_mv > 0U && boot_mv < priv->soc->vcore_max_mv) ?
+			     (priv->soc->vcore_max_mv - boot_mv) : 0U,
+			     priv->soc->soc_id == BCM685XX_SOC_6858 ?
+			     priv->soc->cpu_oc_max_mhz : bcm6856_silicon_rec_max_mhz(boot_mv),
+			     priv->soc->soc_id == BCM685XX_SOC_6858 ?
+			     (priv->pmc_avs_disabled ? "fixed_ext_buck" : "pmc_v2_avs") :
+			     "adaptive_delta");
 
 	len += sysfs_emit_at(buf, len,
-			     "cpu_freq_ctrl user_mhz=%u active_mhz=%u user_mdiv0=%u active_mdiv0=%u therm_throttled=%d therm_stage=%u therm_cap_mhz=%u oc_max_mhz=%u avail_mhz=1700,1675,1650,1625,1600,1575,1550,1525,1500,1000,750,500\n",
+			     "cpu_freq_ctrl user_mhz=%u active_mhz=%u user_mdiv0=%u active_mdiv0=%u therm_throttled=%d therm_stage=%u therm_cap_mhz=%u oc_max_mhz=%u avail_mhz=%s\n",
 			     user_mhz, active_mhz, user_mdiv0, active_mdiv0,
 			     therm_throttled ? 1 : 0,
 			     READ_ONCE(priv->therm_stage),
 			     READ_ONCE(priv->therm_cap_mhz),
-			     CPU_OC_MAX_MHZ);
+			     priv->soc->cpu_oc_max_mhz,
+			     priv->soc->avail_mhz_str);
 
 	return len;
 }
 static struct kobj_attribute attr_cpu_clk_status = __ATTR_RO(cpu_clk_status);
 
 static struct attribute *bcm6856_sys_attrs[] = {
+	&attr_soc_name.attr,
+	&attr_cpu_cores.attr,
+	&attr_avail_mhz.attr,
+	&attr_oc_max_mhz.attr,
+	&attr_vcore_min_mv.attr,
+	&attr_vcore_max_mv.attr,
 	&attr_pvt_status.attr,
 	&attr_bpcm_status.attr,
 	&attr_bpcm_gate.attr,
@@ -2777,8 +3691,26 @@ static struct attribute *bcm6856_sys_attrs[] = {
 	NULL,
 };
 
+static umode_t bcm6856_sys_attr_is_visible(struct kobject *kobj,
+					   struct attribute *attr, int n)
+{
+	struct bcm6856_sys_priv *priv = g_sys_priv;
+
+	if (!priv)
+		return attr->mode;
+	if (attr == &attr_slic_reset.attr && !priv->soc->allow_slic_power_down)
+		return 0;
+	if (attr == &attr_hw_lan_leds.attr && !priv->soc->allow_hw_lan_leds)
+		return 0;
+	if (attr == &attr_cpu_vcore_mv.attr &&
+	    (!priv->ssbm || priv->soc->vcore_max_mv == 0U))
+		return 0;
+	return attr->mode;
+}
+
 static const struct attribute_group bcm6856_sys_attr_group = {
 	.attrs = bcm6856_sys_attrs,
+	.is_visible = bcm6856_sys_attr_is_visible,
 };
 
 /* ------------------------------------------------------------------
@@ -2787,16 +3719,22 @@ static const struct attribute_group bcm6856_sys_attr_group = {
 
 static int bcm6856_sys_probe(struct platform_device *pdev)
 {
+	const struct bcm685xx_sys_soc_data *soc;
 	struct bcm6856_sys_priv *priv;
 	u32 adc = 0;
 	int ret, irq;
 	size_t i;
+
+	soc = of_device_get_match_data(&pdev->dev);
+	if (!soc)
+		soc = &bcm6856_sys_soc_data;
 
 	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
 
 	priv->dev = &pdev->dev;
+	priv->soc = soc;
 	mutex_init(&priv->pvt_lock);
 	mutex_init(&priv->bpcm_lock);
 	mutex_init(&priv->ssbm_lock);
@@ -2807,10 +3745,10 @@ static int bcm6856_sys_probe(struct platform_device *pdev)
 	atomic_set(&priv->dg_count, 0);
 	INIT_WORK(&priv->dg_work, bcm6856_dying_gasp_work);
 	INIT_WORK(&priv->therm_qos_work, bcm6856_therm_qos_work_fn);
-	priv->therm_cap_mhz = CPU_OC_MAX_MHZ;
+	priv->therm_cap_mhz = soc->cpu_oc_max_mhz;
 #ifdef CONFIG_CPU_FREQ
 	INIT_DELAYED_WORK(&priv->turbo_work, bcm6856_turbo_work_fn);
-	priv->turbo_auto = true;
+	priv->turbo_auto = (soc->cpu_oc_max_mhz > soc->cpu_base_max_mhz);
 	priv->turbo_up_pct = TURBO_DEFAULT_UP_PCT;
 	priv->turbo_down_pct = TURBO_DEFAULT_DOWN_PCT;
 	priv->turbo_engage_ms = TURBO_DEFAULT_ENGAGE_MS;
@@ -2818,25 +3756,66 @@ static int bcm6856_sys_probe(struct platform_device *pdev)
 #endif
 	platform_set_drvdata(pdev, priv);
 
-	priv->pmb = devm_ioremap(&pdev->dev, PHYS_PROCMON_PMB, SIZE_PROCMON_PMB);
-	priv->rnr_regs = devm_ioremap(&pdev->dev, PHYS_RNR_REGS, SIZE_RNR_REGS);
+	/* Common MMIO windows (identical physical bases on 68560 & 68580) */
 	priv->cci = devm_ioremap(&pdev->dev, PHYS_CCI400, SIZE_CCI400);
-	priv->top_misc = devm_ioremap(&pdev->dev, PHYS_TOP_MISC, SIZE_TOP_MISC);
-	priv->rst_reason = devm_ioremap(&pdev->dev, PHYS_MISC_RST_REASON, 4);
-	priv->wdt_aux = devm_ioremap(&pdev->dev, PHYS_WDT_RST_AUX, 4);
 	priv->gpio0 = devm_ioremap(&pdev->dev, PHYS_GPIO0, SIZE_GPIO0);
-	priv->wan_top = devm_ioremap(&pdev->dev, PHYS_WAN_TOP, SIZE_WAN_TOP);
 	priv->uart0 = devm_ioremap(&pdev->dev, PHYS_UART0, 0x20);
-	priv->led_ctrl = devm_ioremap(&pdev->dev, PHYS_LED_CTRL, SIZE_LED_CTRL);
-	priv->biucfg_aux = devm_ioremap(&pdev->dev, PHYS_BIUCFG_AUX, SIZE_BIUCFG_AUX);
-	priv->ssbm = devm_ioremap(&pdev->dev, PHYS_PROCMON_SSBM, SIZE_PROCMON_SSBM);
-	priv->pmc_maestro = devm_ioremap(&pdev->dev, PHYS_PMC_MAESTRO, SIZE_PMC_MAESTRO);
-	priv->pmc_ctrl = devm_ioremap(&pdev->dev, PHYS_PMC_CTRL, SIZE_PMC_CTRL);
-	priv->pmc_dqm = devm_ioremap(&pdev->dev, PHYS_PMC_DQM, SIZE_PMC_DQM);
-	priv->pmc_dqm_data = devm_ioremap(&pdev->dev, PHYS_PMC_DQM_DATA, SIZE_PMC_DQM_DATA);
+
+	if (soc->soc_id == BCM685XX_SOC_6858) {
+		int q;
+
+		/*
+		 * Do NOT map pmc_v2 (all DQM ops go through bcm6858_pmc_dqm_cmd).
+		 * Map PROCMON SSBM (0x80280060) read-only for 1.8V/1.5V SWREG
+		 * telemetry (rail 0 1.0D is supplied by an external PCB buck).
+		 */
+		priv->ssbm = devm_ioremap(&pdev->dev, BCM6858_PHYS_PROCMON_SSBM,
+					  SIZE_PROCMON_SSBM);
+		priv->perf_misc = devm_ioremap(&pdev->dev, BCM6858_PHYS_PERF_MISC,
+					       BCM6858_SIZE_PERF_MISC);
+		priv->wan_top = devm_ioremap(&pdev->dev, BCM6858_PHYS_WAN_TOP,
+					     SIZE_WAN_TOP);
+		priv->ubus4_sys = devm_ioremap(&pdev->dev, BCM6858_PHYS_UBUS4_SYS,
+					       BCM6858_SIZE_UBUS4_SYS);
+		priv->ubus_mst_usb = devm_ioremap(&pdev->dev, BCM6858_PHYS_UBUS_MST_USB,
+						  BCM6858_SIZE_UBUS_MST);
+		priv->ubus_mst_pcie0 = devm_ioremap(&pdev->dev, BCM6858_PHYS_UBUS_MST_PCIE0,
+						    BCM6858_SIZE_UBUS_MST);
+		priv->ubus_mst_pcie2 = devm_ioremap(&pdev->dev, BCM6858_PHYS_UBUS_MST_PCIE2,
+						    BCM6858_SIZE_UBUS_MST);
+		for (q = 0; q < 4; q++)
+			priv->rnr_quad_regs[q] =
+				devm_ioremap(&pdev->dev,
+					     BCM6858_PHYS_RNR_REGS_BASE +
+					     (phys_addr_t)q * BCM6858_RNR_QUAD_STRIDE,
+					     BCM6858_SIZE_RNR_QUAD_REGS);
+		if (!priv->perf_misc) {
+			dev_err(&pdev->dev, "failed to map BCM68580 PERF MMIO\n");
+			return -ENOMEM;
+		}
+	} else {
+		priv->pmb = devm_ioremap(&pdev->dev, PHYS_PROCMON_PMB, SIZE_PROCMON_PMB);
+		priv->rnr_regs = devm_ioremap(&pdev->dev, PHYS_RNR_REGS, SIZE_RNR_REGS);
+		priv->top_misc = devm_ioremap(&pdev->dev, PHYS_TOP_MISC, SIZE_TOP_MISC);
+		priv->rst_reason = devm_ioremap(&pdev->dev, PHYS_MISC_RST_REASON, 4);
+		priv->wdt_aux = devm_ioremap(&pdev->dev, PHYS_WDT_RST_AUX, 4);
+		priv->wan_top = devm_ioremap(&pdev->dev, PHYS_WAN_TOP, SIZE_WAN_TOP);
+		priv->led_ctrl = devm_ioremap(&pdev->dev, PHYS_LED_CTRL, SIZE_LED_CTRL);
+		priv->biucfg_aux = devm_ioremap(&pdev->dev, PHYS_BIUCFG_AUX, SIZE_BIUCFG_AUX);
+		priv->ssbm = devm_ioremap(&pdev->dev, PHYS_PROCMON_SSBM, SIZE_PROCMON_SSBM);
+		priv->pmc_maestro = devm_ioremap(&pdev->dev, PHYS_PMC_MAESTRO, SIZE_PMC_MAESTRO);
+		priv->pmc_ctrl = devm_ioremap(&pdev->dev, PHYS_PMC_CTRL, SIZE_PMC_CTRL);
+		priv->pmc_dqm = devm_ioremap(&pdev->dev, PHYS_PMC_DQM, SIZE_PMC_DQM);
+		priv->pmc_dqm_data = devm_ioremap(&pdev->dev, PHYS_PMC_DQM_DATA, SIZE_PMC_DQM_DATA);
+
+		if (!priv->pmb || !priv->top_misc) {
+			dev_err(&pdev->dev, "failed to map PROCMON/TOP_MISC MMIO\n");
+			return -ENOMEM;
+		}
+	}
 
 	priv->cpu_measured_khz = bcm6856_measure_cpu_khz();
-	if (priv->ssbm) {
+	if (soc->soc_id != BCM685XX_SOC_6858 && priv->ssbm) {
 		u32 r6 = 0;
 
 		if (!bcm6856_ssbm_read(priv, 0, 6, &r6)) {
@@ -2848,76 +3827,121 @@ static int bcm6856_sys_probe(struct platform_device *pdev)
 				priv->swreg0_boot_mv = (uv + 500U) / 1000U;
 			}
 		}
-	}
-	if (!priv->swreg0_boot_dac) {
-		priv->swreg0_boot_dac = 150U;
-		priv->swreg0_boot_mv = 919U;
+		if (!priv->swreg0_boot_dac) {
+			priv->swreg0_boot_dac = 150U;
+			priv->swreg0_boot_mv = 919U;
+		}
 	}
 	priv->cpu_vcore_req_mv = priv->swreg0_boot_mv;
 	priv->cpu_vcore_active_min_mv = priv->swreg0_boot_mv;
-	if (!bcm6856_biu_pll_read_state(&priv->cpu_vco_khz,
-					&priv->cpu_active_mdiv0,
-					&priv->cpu_active_ndiv)) {
-		priv->cpu_user_mdiv0 = priv->cpu_active_mdiv0;
-		priv->cpu_active_mhz = priv->cpu_vco_khz / (priv->cpu_active_mdiv0 * 1000U);
-		priv->cpu_user_mhz = priv->cpu_active_mhz;
-		dev_info(&pdev->dev,
-			 "BIU_PLL online: VCO=%u MHz ndiv=%u Ch0=%u MHz (mdiv0=%u, measured=%u kHz, oc_cap=%u MHz)\n",
-			 priv->cpu_vco_khz / 1000U, priv->cpu_active_ndiv,
-			 priv->cpu_active_mhz, priv->cpu_active_mdiv0,
-			 priv->cpu_measured_khz, CPU_OC_MAX_MHZ);
-	}
 
-	/* Probe live Maestro PMC v3.1 DQM health (read-only GetRevision & GetTrackTemp) */
-	if (priv->pmc_maestro &&
-	    (readl_relaxed(priv->pmc_maestro + PMC_MAESTRO_CORE_EN) & BIT(0))) {
-		priv->pmc_maestro_running = true;
-		if (priv->pmc_ctrl &&
-		    ((readl_relaxed(priv->pmc_ctrl + PMC_HOST_MBOX_IN) & 7U) == 6U)) {
-			u32 chg = 0, rev = 0, tt = 0;
+	if (soc->soc_id == BCM685XX_SOC_6858) {
+		u32 chg = 0, rev = 0, avs_dis = 0, v10_adc = 0;
 
-			if (!bcm6856_pmc_dqm_cmd(priv, PMC_CMD_REVISION, 0, 0, 0, &chg, &rev)) {
-				priv->pmc_dqm_ok = true;
-				priv->pmc_rev_change = chg;
-				priv->pmc_rev_version = rev;
-				if (!bcm6856_pmc_dqm_cmd(priv, PMC_CMD_GET_TRACKTEMP, 0, 0, 0, &tt, NULL))
-					priv->pmc_tracktemp = !!tt;
-				dev_info(&pdev->dev,
-					 "PMC v3.1 DQM online: rev=%u.%u tracktemp=%d\n",
-					 rev, chg, priv->pmc_tracktemp ? 1 : 0);
+		if (priv->perf_misc)
+			priv->strap_pmc_avs = !!(readl_relaxed(priv->perf_misc +
+							       BCM6858_PERF_STRAP_BUS) &
+						 BCM6858_PERF_STRAP_PMC_AVS);
+
+		if (!bcm6858_pmc_v2_dqm_xfer(priv, PMC_CMD_REVISION, 0, 0, 0,
+					     &chg, &rev)) {
+			priv->pmc_dqm_ok = true;
+			priv->pmc_rev_change = chg;
+			priv->pmc_rev_version = rev;
+			if (!bcm6858_pmc_v2_dqm_xfer(priv, PMC_CMD_GET_AVS_DISABLE,
+						     0, 0, 0, &avs_dis, NULL))
+				priv->pmc_avs_disabled = !!avs_dis;
+			else
+				priv->pmc_avs_disabled = !priv->strap_pmc_avs;
+			dev_info(&pdev->dev,
+				 "BCM68580 PMC v2 DQM online: rev=%u.%u avs_disabled=%d strap_avs=%d\n",
+				 rev, chg, priv->pmc_avs_disabled ? 1 : 0,
+				 priv->strap_pmc_avs ? 1 : 0);
+		} else {
+			priv->pmc_avs_disabled = !priv->strap_pmc_avs;
+			dev_warn(&pdev->dev,
+				 "BCM68580 PMC v2 DQM revision probe failed\n");
+		}
+
+		if (!bcm6856_pvt_read_adc(priv, 4U, &v10_adc) && v10_adc >= 32U)
+			priv->vcore_fixed_mv = (u32)bcm6856_pvt_convert(soc, 4U, v10_adc);
+
+		(void)bcm6856_biu_pll_read_state(priv, &priv->cpu_vco_khz,
+						 &priv->cpu_active_mdiv0,
+						 &priv->cpu_active_ndiv);
+		if (!bcm6858_biu_init_pattern(priv)) {
+			priv->cpu_user_mhz = soc->cpu_base_max_mhz;
+			priv->cpu_scaling_ready = true;
+			dev_info(&pdev->dev,
+				 "BCM68580 Quad Brahma-B53 BIU clock online: %u MHz (VCO=%u MHz ndiv=%u, measured=%u kHz, 9-step N/32 + PL2 Turbo <=%u MHz)\n",
+				 priv->cpu_active_mhz, priv->cpu_vco_khz / 1000U,
+				 priv->cpu_active_ndiv, priv->cpu_measured_khz,
+				 soc->cpu_oc_max_mhz);
+		}
+	} else {
+		if (!bcm6856_biu_pll_read_state(priv, &priv->cpu_vco_khz,
+						&priv->cpu_active_mdiv0,
+						&priv->cpu_active_ndiv)) {
+			priv->cpu_user_mdiv0 = priv->cpu_active_mdiv0;
+			bcm6856_sync_active_mhz(priv);
+			priv->cpu_user_mhz = priv->cpu_active_mhz;
+			if (priv->cpu_vco_khz >= 2900000U &&
+			    priv->cpu_vco_khz <= 3500000U)
+				priv->cpu_scaling_ready = true;
+			dev_info(&pdev->dev,
+				 "BIU_PLL online: VCO=%u MHz ndiv=%u Ch0=%u MHz (mdiv0=%u, measured=%u kHz, oc_cap=%u MHz)\n",
+				 priv->cpu_vco_khz / 1000U, priv->cpu_active_ndiv,
+				 priv->cpu_active_mhz, priv->cpu_active_mdiv0,
+				 priv->cpu_measured_khz, CPU_OC_MAX_MHZ);
+		}
+
+		/* Probe live Maestro PMC v3.1 DQM health (read-only GetRevision & GetTrackTemp) */
+		if (priv->pmc_maestro &&
+		    (readl_relaxed(priv->pmc_maestro + PMC_MAESTRO_CORE_EN) & BIT(0))) {
+			priv->pmc_maestro_running = true;
+			if (priv->pmc_ctrl &&
+			    ((readl_relaxed(priv->pmc_ctrl + PMC_HOST_MBOX_IN) & 7U) == 6U)) {
+				u32 chg = 0, rev = 0, tt = 0;
+
+				if (!bcm6856_pmc_dqm_cmd(priv, PMC_CMD_REVISION, 0, 0, 0, &chg, &rev)) {
+					priv->pmc_dqm_ok = true;
+					priv->pmc_rev_change = chg;
+					priv->pmc_rev_version = rev;
+					if (!bcm6856_pmc_dqm_cmd(priv, PMC_CMD_GET_TRACKTEMP, 0, 0, 0, &tt, NULL))
+						priv->pmc_tracktemp = !!tt;
+					dev_info(&pdev->dev,
+						 "PMC v3.1 DQM online: rev=%u.%u tracktemp=%d\n",
+						 rev, chg, priv->pmc_tracktemp ? 1 : 0);
+				} else {
+					dev_warn(&pdev->dev,
+						 "PMC v3.1 DQM probe timed out (keeping AVS telemetry read-only)\n");
+				}
 			} else {
 				dev_warn(&pdev->dev,
-					 "PMC v3.1 DQM probe timed out (keeping AVS telemetry read-only)\n");
+					 "PMC Maestro running but host mailbox not ready (keeping AVS telemetry read-only)\n");
 			}
-		} else {
-			dev_warn(&pdev->dev,
-				 "PMC Maestro running but host mailbox not ready (keeping AVS telemetry read-only)\n");
 		}
 	}
 
-	if (!priv->pmb || !priv->top_misc) {
-		dev_err(&pdev->dev, "failed to map PROCMON/TOP_MISC MMIO\n");
-		return -ENOMEM;
-	}
-
-	/* 1. Register hwmon (DieTemp + active voltage rails via lock-free kh=2) */
+	/* 1. Register hwmon (DieTemp + active voltage rails) */
 	if (!bcm6856_pvt_read_adc(priv, 0, &adc)) {
-		long mc = bcm6856_pvt_convert(0, adc);
+		long mc = bcm6856_pvt_convert(soc, 0, adc);
 
 		for (i = 0; i < 7; i++) {
 			u32 vadc = 0;
 
-			if (!bcm6856_pvt_read_adc(priv, (u32)(i + 1), &vadc) &&
+			if ((soc->pvt_rail_mask & BIT(i)) &&
+			    !bcm6856_pvt_read_adc(priv, (u32)(i + 1), &vadc) &&
 			    vadc >= 32U)
 				priv->pvt_in_valid_mask |= BIT(i);
 		}
 
 		dev_info(&pdev->dev,
-			 "PMC/PVT online: SoC DieTemp %ld.%03ld C (adc=%u, rails=0x%02x)\n",
-			 mc / 1000, abs(mc % 1000), adc,
+			 "%s PMC/PVT online: SoC DieTemp %ld.%03ld C (adc=%u, rails=0x%02x)\n",
+			 soc->soc_name, mc / 1000, abs(mc % 1000), adc,
 			 priv->pvt_in_valid_mask);
 		priv->hwmon_dev = devm_hwmon_device_register_with_info(
-			&pdev->dev, "bcm6856_pvt", priv,
+			&pdev->dev, soc->hwmon_name, priv,
 			&bcm6856_hwmon_chip, NULL);
 		if (IS_ERR(priv->hwmon_dev)) {
 			dev_warn(&pdev->dev, "hwmon register failed: %ld\n",
@@ -2926,7 +3950,7 @@ static int bcm6856_sys_probe(struct platform_device *pdev)
 		}
 #ifdef CONFIG_THERMAL
 		priv->tzd = thermal_zone_device_register_with_trips(
-			"bcm6856-soc", bcm6856_thermal_trips,
+			soc->thermal_name, bcm6856_thermal_trips,
 			ARRAY_SIZE(bcm6856_thermal_trips), priv,
 			&bcm6856_thermal_ops, NULL, 0, 2000);
 		if (IS_ERR(priv->tzd)) {
@@ -2941,35 +3965,63 @@ static int bcm6856_sys_probe(struct platform_device *pdev)
 		dev_warn(&pdev->dev, "PMC/PVT ADC initial read failed\n");
 	}
 
-	/* 2. Enable ARM CCI-400 S3 hardware cache coherency */
+	/* 2. Enable/verify ARM CCI-400 S3 hardware cache coherency */
 	if (enable_cci)
 		(void)bcm6856_cci_enable_s3(priv);
 
-	/* 3. Optional safe BPCM power-gating of unwired blocks & idle Runner cores */
-	if (auto_gate_unwired) {
+	/* 3. BPCM power sequencing */
+	if (soc->soc_id == BCM685XX_SOC_6858 && power_up_usb_pcie && priv->pmc_dqm_ok) {
+		mutex_lock(&priv->bpcm_lock);
+		(void)bcm6858_power_up_usb30_locked(priv);
+		(void)bcm6858_power_up_pcie_locked(priv, BCM6858_PMB_ADDR_PCIE0,
+						   true, priv->ubus_mst_pcie0,
+						   "pcie0");
+		if (priv->perf_misc &&
+		    (readl_relaxed(priv->perf_misc + BCM6858_PERF_STRAP_BUS) & BIT(3)))
+			(void)bcm6858_power_up_pcie_locked(priv, BCM6858_PMB_ADDR_PCIE2,
+							   false, priv->ubus_mst_pcie2,
+							   "pcie2");
+		mutex_unlock(&priv->bpcm_lock);
+	}
+
+	if (soc->allow_auto_gate_unwired && auto_gate_unwired) {
 		static const char *const unwired[] = {
 			"pcie0", "pcie1", "pcie2", "usb30"
 		};
+		struct device_node *usb_np;
+		bool usb_enabled = false;
+
+		usb_np = of_find_compatible_node(NULL, NULL,
+						 "brcm,bcm4908-usb-phy");
+		if (usb_np) {
+			usb_enabled = of_device_is_available(usb_np);
+			of_node_put(usb_np);
+		}
 		for (i = 0; i < ARRAY_SIZE(unwired); i++) {
-			const struct bcm6856_bpcm_domain *d =
-				bcm6856_find_domain(unwired[i]);
+			const struct bcm6856_bpcm_domain *d;
+
+			if (usb_enabled && !strcmp(unwired[i], "usb30"))
+				continue;
+			d = bcm6856_find_domain(soc, unwired[i]);
 			if (d)
 				(void)bcm6856_bpcm_set_domain_power(priv, d, false);
 		}
 	}
 
 	if (auto_gate_idle_rnr) {
-		for (i = 0; i < ARRAY_SIZE(bcm6856_domains); i++) {
-			const struct bcm6856_bpcm_domain *d = &bcm6856_domains[i];
+		for (i = 0; i < soc->num_domains; i++) {
+			const struct bcm6856_bpcm_domain *d = &soc->domains[i];
 
 			if (d->gateable && d->rnr_core >= 1 &&
-			    !bcm6856_rnr_core_running(priv, d->rnr_core))
+			    !bcm6856_domain_rnr_running(priv, d))
 				(void)bcm6856_bpcm_set_domain_power(priv, d, false);
 		}
 	}
 
-	/* 4. Optional Si32192 FXS SLIC reset power-down (yield if bcm6856-fxs owns it) */
-	{
+	/* 4. Optional Si32192 FXS SLIC reset power-down (BCM68560 TEWA-1108V only) */
+	if (soc->allow_slic_power_down &&
+	    (of_machine_is_compatible("tianyi,tewa-1108v") ||
+	     of_machine_is_compatible("ty,tewa-1108v"))) {
 		struct device_node *fxs_np;
 
 		fxs_np = of_find_compatible_node(NULL, NULL, "brcm,bcm6856-fxs");
@@ -2986,32 +4038,38 @@ static int bcm6856_sys_probe(struct platform_device *pdev)
 		of_node_put(fxs_np);
 	}
 
-	/* 4b. 3-port zero-CPU hardware LAN LED offload (eth1..3) */
-	if (hw_lan_leds)
+	/* 4b. 3-port zero-CPU hardware LAN LED offload (BCM68560 TEWA-1108V only) */
+	if (soc->allow_hw_lan_leds && hw_lan_leds &&
+	    (of_machine_is_compatible("tianyi,tewa-1108v") ||
+	     of_machine_is_compatible("ty,tewa-1108v")))
 		(void)bcm6856_hw_lan_leds_init(priv);
 
 	/* 5. Dying Gasp (GIC_SPI 29) when DT supplies interrupt */
 	irq = platform_get_irq_optional(pdev, 0);
 	if (irq > 0) {
+		void __iomem *dg_reg = bcm685xx_dg_ctrl_reg(priv);
+
 		ret = devm_request_irq(&pdev->dev, irq, bcm6856_dying_gasp_isr,
 				       IRQF_NO_SUSPEND, "bcm6856-dying-gasp",
 				       priv);
-		if (!ret) {
-			u32 v = readl_relaxed(priv->top_misc + TOP_DG_CTRL);
+		if (!ret && dg_reg) {
+			u32 v = readl_relaxed(dg_reg);
 
-			writel_relaxed(v | BIT(3), priv->top_misc + TOP_DG_CTRL);
+			writel_relaxed(v | BIT(3), dg_reg);
 			wmb();
 			priv->dg_irq = irq;
 			dev_info(&pdev->dev,
 				 "Dying Gasp armed on IRQ %d (dg_ctrl=0x%08x)\n",
-				 irq, readl_relaxed(priv->top_misc + TOP_DG_CTRL));
-		} else {
+				 irq, readl_relaxed(dg_reg));
+		} else if (ret) {
 			dev_warn(&pdev->dev, "Dying Gasp IRQ %d request failed: %d\n",
 				 irq, ret);
 		}
 	} else {
 		dev_info(&pdev->dev,
-			 "Dying Gasp DT IRQ not bound (add bcm6856-sys DT node to arm SPI 29)\n");
+			 "Dying Gasp DT IRQ not bound (add %s DT node to arm SPI 29)\n",
+			 soc->soc_id == BCM685XX_SOC_6858 ?
+			 "brcm,bcm6858-sys" : "brcm,bcm6856-sys");
 	}
 
 	/* 6. Sysfs (/sys/kernel/bcm6856_sys/) */
@@ -3026,14 +4084,19 @@ static int bcm6856_sys_probe(struct platform_device *pdev)
 	}
 
 #ifdef CONFIG_CPU_FREQ
-	/* 7. Standard Linux cpufreq driver (500..1500 MHz base + 1525..1700 MHz Turbo Boost) */
-	if (priv->cpu_vco_khz >= 2900000U && priv->cpu_vco_khz <= 3500000U) {
+	/* 7. Standard Linux cpufreq driver */
+	if (priv->cpu_scaling_ready) {
 		ret = cpufreq_register_driver(&bcm6856_cpufreq_driver);
 		if (!ret) {
 			priv->cpufreq_registered = true;
-			dev_info(&pdev->dev,
-				 "bcm6856-cpufreq registered (base 500..1500 MHz glitch-free mdiv0, boost 1525..%u MHz PL2 dynamic Turbo)\n",
-				 CPU_OC_MAX_MHZ);
+			if (soc->soc_id == BCM685XX_SOC_6858)
+				dev_info(&pdev->dev,
+					 "bcm6856-cpufreq registered for %s (base 187.5..1500 MHz BIU N/32, boost 1525..%u MHz PL2 VCO Turbo)\n",
+					 soc->soc_name, soc->cpu_oc_max_mhz);
+			else
+				dev_info(&pdev->dev,
+					 "bcm6856-cpufreq registered (base 500..1500 MHz glitch-free mdiv0, boost 1525..%u MHz PL2 dynamic Turbo)\n",
+					 CPU_OC_MAX_MHZ);
 		} else {
 			dev_warn(&pdev->dev, "cpufreq_register_driver failed: %d\n", ret);
 		}
@@ -3072,18 +4135,20 @@ static void bcm6856_sys_remove(struct platform_device *pdev)
 #endif
 	cancel_work_sync(&priv->therm_qos_work);
 
-	/* Restore stock 1500 MHz & stock AVS baseline on clean unload so reload re-reads true boot_mv */
-	if (priv->cpu_vco_khz >= 2900000U && priv->cpu_vco_khz <= 3500000U) {
+	/* Restore stock 1500 MHz & stock AVS baseline on clean unload */
+	if (priv->cpu_scaling_ready) {
 		mutex_lock(&priv->cpu_clk_lock);
 		priv->cpu_vcore_user_mv = 0U;
-		(void)bcm6856_cpu_set_freq_locked(priv, CPU_BASE_MAX_MHZ);
+		(void)bcm6856_cpu_set_freq_locked(priv, priv->soc->cpu_base_max_mhz);
 		mutex_unlock(&priv->cpu_clk_lock);
 	}
 	if (priv->dg_irq > 0) {
-		if (priv->top_misc) {
-			u32 v = readl_relaxed(priv->top_misc + TOP_DG_CTRL);
+		void __iomem *dg_reg = bcm685xx_dg_ctrl_reg(priv);
 
-			writel_relaxed(v & ~BIT(3), priv->top_misc + TOP_DG_CTRL);
+		if (dg_reg) {
+			u32 v = readl_relaxed(dg_reg);
+
+			writel_relaxed(v & ~BIT(3), dg_reg);
 			wmb();
 		}
 		disable_irq(priv->dg_irq);
@@ -3093,7 +4158,8 @@ static void bcm6856_sys_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id bcm6856_sys_of_match[] = {
-	{ .compatible = "brcm,bcm6856-sys" },
+	{ .compatible = "brcm,bcm6856-sys", .data = &bcm6856_sys_soc_data },
+	{ .compatible = "brcm,bcm6858-sys", .data = &bcm6858_sys_soc_data },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, bcm6856_sys_of_match);
@@ -3115,8 +4181,11 @@ static int __init bcm6856_sys_init(void)
 	if (ret)
 		return ret;
 
-	/* Allow live insmod testing even before DTS adds brcm,bcm6856-sys */
-	if (!g_sys_priv) {
+	/*
+	 * P0 Safety Fix: ONLY register BCM6856 fallback platform_device on an
+	 * actual BCM6856 machine — NEVER probe BCM6856 MMIO on BCM68580!
+	 */
+	if (!g_sys_priv && of_machine_is_compatible("brcm,bcm6856")) {
 		g_fallback_pdev = platform_device_register_simple(DRV_NAME, -1,
 								  NULL, 0);
 		if (IS_ERR(g_fallback_pdev)) {

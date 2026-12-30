@@ -23,7 +23,23 @@ export const NATC_V4_MAX     = 8192;
 export const NATC_V6_MAX     = 8192;
 export const NATC_FLOW_MAX   = 16384;
 
-export const PORT_TO_IFACE = {
+function detect_is_bcm6858() {
+	let compat = readfile('/proc/device-tree/compatible') || '';
+	if (index(compat, 'bcm6858') >= 0)
+		return true;
+	let sn = readfile(RNR_SYS_DIR + '/soc_name') || readfile('/sys/kernel/bcm6856_sys/soc_name') || '';
+	return index(sn, '6858') >= 0;
+}
+
+export const IS_BCM6858 = detect_is_bcm6858();
+
+export const PORT_TO_IFACE = IS_BCM6858 ? {
+	'0': 'eth0',
+	'1': 'eth1',
+	'2': 'eth2',
+	'4': 'eth3',
+	'6': 'pon0'
+} : {
 	'0': 'eth3',
 	'1': 'eth2',
 	'2': 'eth1',
@@ -31,7 +47,13 @@ export const PORT_TO_IFACE = {
 	'6': 'pon0'
 };
 
-export const IFACE_TO_PORT = {
+export const IFACE_TO_PORT = IS_BCM6858 ? {
+	eth0: 0,
+	eth1: 1,
+	eth2: 2,
+	eth3: 4,
+	pon0: 6
+} : {
 	eth0: 5,
 	eth1: 2,
 	eth2: 1,
@@ -404,8 +426,8 @@ export function parse_natc_status(text) {
 	res.tables_ready = int(kv.tables_ready || 0) == 1;
 	res.ft_bindings = parse_num(kv.ft_bindings || 0);
 	res.ft_bound_mask = parse_num(kv.ft_bound_mask || '0x0');
-	for (let p in [ 6, 5, 2, 1, 0 ]) {
-		if (res.ft_bound_mask & (1 << p))
+	for (let p in (IS_BCM6858 ? [ 6, 4, 2, 1, 0 ] : [ 6, 5, 2, 1, 0 ])) {
+		if ((res.ft_bound_mask & (1 << p)) && PORT_TO_IFACE['' + p])
 			push(res.ft_interfaces, PORT_TO_IFACE['' + p]);
 	}
 	res.active_flows = int(kv.active_flows || 0);

@@ -212,7 +212,16 @@ function apply_cal(force) {
 let mode = ARGV[0] || '--boot';
 let res;
 
-if (!fs.stat('/dev/i2c-0')) {
+let board_name = trim(fs.readfile('/tmp/sysinfo/board_name') || '');
+let pon_opt = fs.readfile('/sys/kernel/bcm6856_pon/optical') || '';
+if (board_name == 'sony,nsd-g3000t' || index(pon_opt, 'trx_type=sfp_sff8472') >= 0) {
+	res = {
+		ok: true,
+		action: 'skipped_sfp_board',
+		board: board_name || 'unknown',
+		reason: 'External SFF-8472 SFP+ transceiver detected; Semtech GN28L97B BoB calibration is not applicable'
+	};
+} else if (!fs.stat('/dev/i2c-0')) {
 	res = { ok: false, error: '/dev/i2c-0 unavailable' };
 } else if (mode == '--ensure-safe') {
 	res = enforce_laser_off();

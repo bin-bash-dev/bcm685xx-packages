@@ -13,7 +13,7 @@ const SYS_PLAT_PVT    = '/sys/kernel/bcm6856_sys/pvt_status';
 let _caps_cache = null;
 let _rnr_mod_checked = false;
 let _rnr_mod = null;
-let _bosa_rnr_cache = { ts: 0, mc: null, part: 'GN28L97B', source: 'bcm6856.rnr', has_sensor: true };
+let _bosa_rnr_cache = { ts: 0, mc: null, part: 'Optical', trx_type: '', source: 'bcm6856.rnr', has_sensor: true };
 
 function read_trim(path) {
 	const raw = readfile(path);
@@ -83,7 +83,8 @@ function read_bosa_optical() {
 			if (valid_mc(mc)) {
 				return {
 					mc: mc,
-					part: kv.part || 'GN28L97B',
+					part: kv.part || 'Optical',
+					trx_type: kv.trx_type || '',
 					source: 'sysfs:bcm6856_pon'
 				};
 			}
@@ -100,13 +101,15 @@ function read_bosa_optical() {
 				return {
 					mc: _bosa_rnr_cache.mc,
 					part: _bosa_rnr_cache.part,
+					trx_type: _bosa_rnr_cache.trx_type,
 					source: _bosa_rnr_cache.source
 				};
 			return null;
 		}
 
 		let parsed_mc = null;
-		let part = 'GN28L97B';
+		let part = 'Optical';
+		let trx_type = '';
 		let src = 'bcm6856.rnr';
 		try {
 			const opt = rnr.optical_status();
@@ -118,6 +121,8 @@ function read_bosa_optical() {
 						parsed_mc = cand;
 						if (opt.part)
 							part = replace('' + opt.part, /\s.*$/, '');
+						if (opt.trx_type)
+							trx_type = '' + opt.trx_type;
 						if (opt.source)
 							src = '' + opt.source;
 					}
@@ -132,11 +137,12 @@ function read_bosa_optical() {
 			ts: now_s,
 			mc: parsed_mc,
 			part: part,
+			trx_type: trx_type,
 			source: src,
 			has_sensor: parsed_mc != null
 		};
 		if (parsed_mc != null)
-			return { mc: parsed_mc, part: part, source: src };
+			return { mc: parsed_mc, part: part, trx_type: trx_type, source: src };
 	}
 
 	return null;
@@ -158,7 +164,7 @@ function read_thermals() {
 		if (!valid_mc(mc))
 			continue;
 		const ztype = read_trim(dir + '/type') || replace(dir, /^.*\//, '');
-		const is_soc = match(lc(ztype), /bcm6856|soc|cpu|pvt/) != null ||
+		const is_soc = match(lc(ztype), /bcm685[68]|bcm685xx|soc|cpu|pvt/) != null ||
 			match(dir, /thermal_zone0$/) != null;
 		push(zones, {
 			name: is_soc ? 'SoC Die' : ztype,
@@ -175,6 +181,9 @@ function read_thermals() {
 	/* 2. Hwmon sensors (e.g. bcm6856_pvt / bcm6856_sys, PHY, Wi-Fi) */
 	const hw_dirs = glob('/sys/class/hwmon/hwmon*') || [];
 	for (let dir in sort(hw_dirs)) {
+		const target = readlink(dir) || '';
+		if (index(target, '/virtual/thermal/') >= 0)
+			continue;
 		const chip = read_trim(dir + '/name') || replace(dir, /^.*\//, '');
 		const inputs = glob(dir + '/temp*_input') || [];
 		for (let inp in sort(inputs)) {
@@ -188,7 +197,7 @@ function read_thermals() {
 				continue;
 			const lbl_path = replace(inp, /_input$/, '_label');
 			const lbl = read_trim(lbl_path) || chip;
-			const is_bcm_pvt = match(lc(chip + ' ' + lbl), /bcm6856_pvt|bcm6856_sys|soc die/) != null;
+			const is_bcm_pvt = match(lc(chip + ' ' + lbl), /bcm685[68][_-](pvt|sys|soc)|bcm685xx[_-]soc|soc die/) != null;
 
 			/* Avoid duplicate SoC Die reading when thermal_zone0 already reported bcm6856-soc */
 			if (is_bcm_pvt) {
@@ -217,13 +226,13 @@ function read_thermals() {
 		}
 	}
 
-	/* 4. Optical BOSA transceiver (GN28L97B) */
+	/* 4. Optical transceiver (BOSA / Integrated PON) */
 	if (bosa_mc == null) {
 		const bosa = read_bosa_optical();
 		if (bosa != null) {
 			bosa_mc = bosa.mc;
 			push(zones, {
-				name: 'Optical BOSA',
+				name: (bosa.trx_type == 'sfp_sff8472') ? 'Optical PON' : 'Optical BOSA',
 				chip: bosa.part,
 				source: bosa.source,
 				temp_mC: bosa.mc
@@ -271,7 +280,10 @@ function detect_caps() {
 		model: model,
 		has_pon: access('/sys/kernel/bcm6856_pon', 'r') ? true : false,
 		has_rnr: access('/sys/kernel/bcm6856_rnr', 'r') ? true : false,
-		has_xrdp: access('/sys/kernel/bcm6856_xrdp', 'r') ? true : false,
+		has_xrdp: (access('/sys/kernel/bcm6856_xrdp', 'r') ||
+			access('/sys/kernel/bcm6858_xrdp', 'r') ||
+			access('/sys/bus/platform/drivers/bcm6856_xrdp', 'r') ||
+			access('/sys/bus/platform/drivers/bcm6858_xrdp', 'r')) ? true : false,
 		has_sys: access('/sys/kernel/bcm6856_sys', 'r') ? true : false,
 		has_fxs: access('/sys/class/fxs/fxs0', 'r') ? true : false,
 		wifi_profile: wifi.wifi_profile,

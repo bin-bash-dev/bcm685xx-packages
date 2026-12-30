@@ -73,6 +73,20 @@
 #define WAN_TOP_NGPON_GBOX_STATUS	0x0d0U
 #define WAN_TOP_TEN_G_GEARBOX		0x0d4U
 
+/* BCM68580 B0 WAN_TOP (0x80144000) parameterized offsets (NEVER touch +0xbc/+0xc0 PRAM!) */
+#define BCM6858_WAN_TOP_WINDOW_SIZE	0x100U
+#define BCM6858_WAN_TOP_NGPON_GBOX_OFF	0x014U
+#define BCM6858_WAN_TOP_TEN_G_GBOX_OFF	0x02cU
+#define BCM6858_WAN_TOP_OSR_OFF		0x0b0U
+#define BCM6856_NGPON_TX_OFF		0x4000U
+#define BCM6858_NGPON_TX_OFF		0x8000U
+#define BCM6858_BPCM_DEV_WAN		0x010bU
+#define BCM6858_PINMUX_FUNC_GPIO	5U
+
+/* Standard SFF-8472 SFP+ I2C addresses */
+#define SFF8472_A0_I2C_ADDR		0x50U
+#define SFF8472_A2_I2C_ADDR		0x51U
+
 /* RESCAL bits */
 #define WAN_RESCAL_CFG_PWRDN		BIT(13)
 #define WAN_RESCAL_CFG_DIAG_ON		BIT(14)
@@ -301,6 +315,38 @@ enum bcm6856_bob_optical_class {
 	BCM6856_BOB_OPT_10G_ASYM_1577_1270 = 0,
 	BCM6856_BOB_OPT_2P5G_1490_1310,
 	BCM6856_BOB_OPT_COMBO_DUAL_WDM,
+	BCM6856_BOB_OPT_10G_SYM_XGSPON,
+};
+
+enum bcm6856_trx_type {
+	BCM6856_TRX_GN28L97B_BOB = 0,
+	BCM6856_TRX_SFP_SFF8472 = 1,
+};
+
+enum bcm685xx_pon_soc_id {
+	BCM685XX_PON_SOC_6856 = 0,
+	BCM685XX_PON_SOC_6858 = 1,
+};
+
+struct bcm685xx_pon_soc_data {
+	enum bcm685xx_pon_soc_id soc_id;
+	const char *soc_name;
+	u32 wan_top_window_size;
+	u32 ngpon_gbox_off;
+	u32 teng_gbox_off;
+	u32 top_osr_off;
+	u32 ngpon_tx_off;
+	u32 epon_rst_xpcstx;
+	u32 epon_rst_xpcsrx;
+	bool has_aux_reset_cfg;
+	u32 bpcm_dev_wan;
+	bool bpcm_wan_has_sgmii;
+	u32 pinmux_func_gpio;
+	bool los_gpio_is_sd;
+	bool default_sfp_mode;
+	bool supports_xgspon;
+	const char *default_vendor_id;
+	const char *default_equip_id;
 };
 
 enum bcm6856_pon_state {
@@ -334,7 +380,17 @@ struct bcm6856_bob_cal {
 struct bcm6856_bob_state {
 	struct i2c_adapter *adap;
 	u16 addr;
+	u16 sfp_a0_addr;
+	enum bcm6856_trx_type trx_type;
 	bool present;
+	bool sfp_mod_present;
+	bool sfp_a0_valid;
+	bool sfp_has_ddm;
+	u16 sfp_wavelength_nm;
+	char sfp_vendor[17];
+	char sfp_part[17];
+	char sfp_rev[5];
+	char sfp_sn[17];
 	bool calibrated;
 	bool init_loaded;
 	struct bcm6856_bob_cal cal;
@@ -560,17 +616,19 @@ struct bcm6856_pon_dev {
 	struct kref refcount;
 	struct device *dev;
 	struct platform_device *pdev;
+	const struct bcm685xx_pon_soc_data *soc;
 
 	/* Mapped hardware windows (all via devm_ioremap!) */
-	void __iomem *wan_top;		/* 0x82db2000 size 0x200 ONLY */
-	void __iomem *bbh_tx_wan;	/* 0x82d92000 size 0x2000 */
-	void __iomem *bbh_rx_wan;	/* 0x82d95800 size 0x400 */
-	void __iomem *gpon_tx;		/* 0x82db0000 size 0x1000 (GUARDED!) */
-	void __iomem *gpon_rx;		/* 0x82db1000 size 0x1000 (GUARDED!) */
-	void __iomem *ngpon;		/* 0x82db4000 size 0xe000 (GUARDED!) */
-	void __iomem *epon_top;		/* 0x82dac000 size 0x4000 (GUARDED!) */
+	void __iomem *wan_top;		/* 0x82db2000 (6856) or 0x80144000 (6858) */
+	void __iomem *bbh_tx_wan;	/* 0x82d92000 (6856) or 0x80170000 (6858) */
+	void __iomem *bbh_rx_wan;	/* 0x82d95800 (6856) or 0x80172000 (6858) */
+	void __iomem *gpon_tx;		/* 0x82db0000 (6856) or 0x80148000 (6858) */
+	void __iomem *gpon_rx;		/* 0x82db1000 (6856) or 0x80150000 (6858) */
+	void __iomem *ngpon;		/* 0x82db4000 (6856) or 0x80160000 (6858) */
+	void __iomem *ngpon_tx;		/* ngpon + 0x4000 (6856) or +0x8000 (6858) */
+	void __iomem *epon_top;		/* 0x82dac000 (6856) or 0x80140000 (6858) */
 
-	/* GIC SPI IRQs (GPON 98/99, NGPON 105/106/107; EPON is polled) */
+	/* GIC SPI IRQs (GPON 98/99, NGPON 105/106/107 or 88/87/86; EPON polled) */
 	int irq_gpon_tx;
 	int irq_gpon_rx;
 	int irq_ngpon_tx0;
@@ -582,9 +640,14 @@ struct bcm6856_pon_dev {
 	/* GPIOs & pinmux config from DT */
 	struct gpio_desc *los_gpio;
 	struct gpio_desc *tx_power_gpio;
+	struct gpio_desc *mod_def0_gpio;
+	struct gpio_desc *tx_pwr_down_gpio;
+	struct gpio_desc *rogue_gpio;
+	bool has_lbe_pin;
 	u32 lbe_pin;
 	u32 lbe_func;
 	bool lbe_active_low;
+	bool has_rogue_pin;
 	u32 rogue_pin;
 	u32 rogue_func;
 
@@ -705,6 +768,47 @@ struct bcm6856_pon_dev {
 	struct kobject *sysfs_kobj;
 	struct dentry *debugfs_dir;
 };
+
+/* Parameterized WAN_TOP offsets (NEVER collide with 6858 PRAM +0xbc/+0xc0!) */
+static inline u32 wan_top_ngpon_rx_ctl_0(const struct bcm6856_pon_dev *pon)
+{
+	return pon->soc ? pon->soc->ngpon_gbox_off : WAN_TOP_NGPON_GBOX_RX_CTL_0;
+}
+
+static inline u32 wan_top_ngpon_tx_ctl(const struct bcm6856_pon_dev *pon)
+{
+	return (pon->soc ? pon->soc->ngpon_gbox_off : WAN_TOP_NGPON_GBOX_RX_CTL_0) + 0x10U;
+}
+
+static inline u32 wan_top_ngpon_status(const struct bcm6856_pon_dev *pon)
+{
+	return (pon->soc ? pon->soc->ngpon_gbox_off : WAN_TOP_NGPON_GBOX_RX_CTL_0) + 0x14U;
+}
+
+static inline u32 wan_top_ten_g_gbox(const struct bcm6856_pon_dev *pon)
+{
+	return pon->soc ? pon->soc->teng_gbox_off : WAN_TOP_TEN_G_GEARBOX;
+}
+
+static inline u32 wan_top_osr_ctrl(const struct bcm6856_pon_dev *pon)
+{
+	return pon->soc ? pon->soc->top_osr_off : WAN_TOP_SERDES_OVERSAMPLE_CTRL;
+}
+
+static inline u32 pon_bpcm_dev_wan(const struct bcm6856_pon_dev *pon)
+{
+	return pon->soc ? pon->soc->bpcm_dev_wan : BCM6856_BPCM_DEV_WAN;
+}
+
+static inline bool pon_mode_is_ngpon(enum bcm6856_pon_mode mode)
+{
+	return mode == BCM6856_PON_MODE_XGPON || mode == BCM6856_PON_MODE_XGSPON;
+}
+
+static inline bool pon_is_sfp(const struct bcm6856_pon_dev *pon)
+{
+	return pon && pon->bob.trx_type == BCM6856_TRX_SFP_SFF8472;
+}
 
 /* Helpers in bcm6856_pon_main.c */
 const char *bcm6856_pon_mode_str(enum bcm6856_pon_mode mode);

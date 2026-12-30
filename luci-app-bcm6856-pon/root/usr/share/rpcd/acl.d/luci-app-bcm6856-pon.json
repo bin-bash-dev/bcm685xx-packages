@@ -1,6 +1,6 @@
 {
 	"luci-app-bcm6856-pon": {
-		"description": "Grant access to BCM6856 Optical PON status, identity, configuration, and diagnostics",
+		"description": "Grant access to BCM685xx Optical PON status, identity, configuration, and diagnostics",
 		"read": {
 			"ubus": {
 				"luci.bcm6856-pon": [

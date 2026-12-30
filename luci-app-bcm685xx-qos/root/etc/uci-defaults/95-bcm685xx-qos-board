@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Align default CNPL WAN port and mirror target port to Sony NSD-G3000T (BCM68580)
+# port map (Port 6 = pon0 10G PON, Port 4 = eth3 10G XFI, Port 0..2 = eth0..eth2 1G).
+
+[ -f /etc/config/bcm685xx_qos ] || exit 0
+board="$(cat /tmp/sysinfo/board_name 2>/dev/null || true)"
+
+case "$board" in
+sony,nsd-g3000t)
+	[ "$(uci -q get bcm685xx_qos.global.cnpl_wan_port)" = "5" ] && \
+		uci -q set bcm685xx_qos.global.cnpl_wan_port='6'
+	[ "$(uci -q get bcm685xx_qos.autorate.cnpl_port)" = "5" ] && \
+		uci -q set bcm685xx_qos.autorate.cnpl_port='6'
+	[ "$(uci -q get bcm685xx_qos.global.mirror_port)" = "eth3" ] && \
+		uci -q set bcm685xx_qos.global.mirror_port='eth2'
+	uci -q commit bcm685xx_qos
+	;;
+esac
+
+exit 0

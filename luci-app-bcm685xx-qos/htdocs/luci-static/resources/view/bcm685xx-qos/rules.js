@@ -1690,7 +1690,7 @@ function renderActiveRulesTable(data, catIndex, oafMeta, hints) {
 			return E('td', { class: 'bcm-qos-mono' }, [
 				E('div', { style: 'display:flex;align-items:center;gap:5px' }, [
 					E('strong', {}, [qos.formatBytes(hwTot)]),
-					E('span', { class: 'bcm-qos-hw-tag', title: _('BCM6856 Runner Core 2 L7 DPI group meter bytes (↑ %s / ↓ %s)').format(qos.formatBytes(hwRec.ul_bytes || 0), qos.formatBytes(hwRec.dl_bytes || 0)) }, ['DPI'])
+					E('span', { class: 'bcm-qos-hw-tag', title: _('BCM685xx Runner Core 2 L7 DPI group meter bytes (↑ %s / ↓ %s)').format(qos.formatBytes(hwRec.ul_bytes || 0), qos.formatBytes(hwRec.dl_bytes || 0)) }, ['DPI'])
 				]),
 				E('div', { class: 'bcm-qos-note', style: 'margin:0;font-size:10.5px' }, [
 					'↑' + qos.formatBytes(hwRec.ul_bytes || 0) + ' ↓' + qos.formatBytes(hwRec.dl_bytes || 0)
@@ -2074,7 +2074,7 @@ return view.extend({
 		var statusMount = E('div');
 		var liveMount = E('div');
 		var npuBadgeMount = E('span', { style: 'display:inline-flex;align-items:center' });
-		var refreshNpuBadge = rnrHook.mountBadge(npuBadgeMount, ['dpi'], _('BCM6856 Runner DPI'));
+		var refreshNpuBadge = rnrHook.mountBadge(npuBadgeMount, ['dpi'], _('BCM685xx Runner DPI'));
 		var oafArea = E('textarea', { class: 'bcm-qos-oaf-area', spellcheck: 'false' }, [oafInit.text || '']);
 		var oafBadge = E('span', { class: 'bcm-qos-badge bcm-qos-info' }, [
 			_('%d domains · %d byte sigs · %d apps').format(oafInit.dom_count || 0, oafInit.sig_count || 0, oafInit.app_count || 0)
@@ -2099,7 +2099,7 @@ return view.extend({
 					oafBadge.textContent = _('%d domains · %d byte sigs · %d apps').format(oafMeta.dom_count, oafMeta.sig_count, oafMeta.app_count);
 					oafMsg.textContent = (res.warnings && res.warnings.length)
 						? _('Hot-reloaded with warnings: %s').format(res.warnings.slice(0, 3).join(' | '))
-						: _('Hot-reloaded into BCM6856 Runner Core 2 L7 DPI cleanly with zero connection drops.');
+						: _('Hot-reloaded into BCM685xx Runner Core 2 L7 DPI cleanly with zero connection drops.');
 					luciUi.addNotification(null, E('p', {}, [_('OpenAppFilter rules saved and hot-reloaded into kernel DPI engine.')]), 'info');
 				} else {
 					luciUi.addNotification(null, E('p', {}, [_('OAF save failed: %s').format(res ? res.error : '')]), 'error');
@@ -2127,7 +2127,7 @@ return view.extend({
 		var oafResetBtn = E('button', { type: 'button', class: 'btn cbi-button bcm-qos-btn-sm', disabled: 'disabled', click: resetOaf }, [_('Restore Default OAF Rules')]);
 		var oafNoDpiNote = E('div', { class: 'bcm-qos-cat-result is-error', style: 'display:none;margin-bottom:10px' }, [
 			E('strong', {}, [_('Pure Hardware QoS Mode (No Kernel DPI): ')]),
-			_('OpenAppFilter byte signatures require BCM6856 Runner Core 2 L7 DPI (not installed in pure hardware QoS mode).')
+			_('OpenAppFilter byte signatures require BCM685xx Runner Core 2 L7 DPI (not installed in pure hardware QoS mode).')
 		]);
 
 		var oafCard = qos.card(_('OpenAppFilter (feature.cfg) Live Signature Editor'), oafBadge, [
@@ -2165,7 +2165,7 @@ return view.extend({
 			var noteEl = dpiFormWrap.querySelector('.bcm-qos-core2-dpi-note');
 			if (lastCore2Only && !noteEl) {
 				noteEl = E('div', { class: 'bcm-qos-notice bcm-qos-core2-dpi-note', style: 'margin:10px 0 0' }, [
-					E('strong', {}, [_('BCM6856 Runner Core 2 Silicon DPI: ')]),
+					E('strong', {}, [_('BCM685xx Runner Core 2 Silicon DPI: ')]),
 					_('Hardware Core 2 L7 DPI (/sys/kernel/bcm6856_rnr/dpi_audit) parses TLS SNI, HTTP Host, QUIC, DNS, SSH, and P2P directly in Runner silicon (16 hardware domain watch slots). Legacy software kmod DPI parameters (Anti-BT, Elephant, PPS Guard, byte-offset OAF signatures) are hidden because they do not apply to Core 2 silicon.')
 				]);
 				dpiFormWrap.appendChild(noteEl);
@@ -2284,7 +2284,7 @@ return view.extend({
 								? _('Core 2 16-Slot HW DPI + dnsmasq nftset + %d ports · %s').format(catIndex.portTotal || 0, appSetSummary.join(' · '))
 								: (catIndex.custom
 									? _('Custom app signature catalog (%d apps · %d ports). Applying rules feeds Runner Core 2 16-slot HW DPI, dnsmasq nftset, and nftables DSCP/CoS marking into Core 1 8-Queue.').format(catIndex.appCount || 302, catIndex.portTotal || 0)
-									: _('Curated BCM6856 app signature catalog (%d apps · %d ports). Applying rules feeds Runner Core 2 16-slot HW DPI, dnsmasq nftset, and nftables DSCP/CoS marking into Core 1 8-Queue (Q7 Control → Q0 Bulk).').format(catIndex.appCount || 302, catIndex.portTotal || 0)))
+									: _('Curated BCM685xx app signature catalog (%d apps · %d ports). Applying rules feeds Runner Core 2 16-slot HW DPI, dnsmasq nftset, and nftables DSCP/CoS marking into Core 1 8-Queue (Q7 Control → Q0 Bulk).').format(catIndex.appCount || 302, catIndex.portTotal || 0)))
 							: (appSetSummary.length
 								? _('Hardware QoS Mode: dnsmasq nftset + %d port rules + Core 0 TCAM · %s').format(catIndex.portTotal || 0, appSetSummary.join(' · '))
 								: _('Hardware QoS Mode: applying rules feeds dnsmasq nftset, nftables DSCP/CoS marking (Core 1 8-Queue), and Core 0 TCAM auto-offload (%d apps · %d ports).').format(catIndex.appCount || 302, catIndex.portTotal || 0))

@@ -598,8 +598,20 @@ function apply_nftables(enabled, classify_sections, global_sec, app_sections, dp
 	return 0;
 }
 
-/* --- 7. BCM6856 Runner Core 1 CNPL trTCM Hardware Policers --- */
-const IFNAME_TO_CNPL_PORT = {
+/* --- 7. BCM685xx Runner Core 1 CNPL trTCM Hardware Policers --- */
+function is_bcm6858_board() {
+	let bn = trim(readfile('/tmp/sysinfo/board_name') || '');
+	return (bn == 'sony,nsd-g3000t' || index(bn, 'bcm6858') >= 0);
+}
+const IFNAME_TO_CNPL_PORT = is_bcm6858_board() ? {
+	eth0: 0, lan1: 0,
+	eth1: 1, lan2: 1,
+	eth2: 2, lan3: 2,
+	port3: 3,
+	eth3: 4, lan4: 4, port4: 4,
+	port5: 5,
+	pon0: 6, wan: 6, 'pppoe-wan': 6, port6: 6
+} : {
 	eth3: 0, lan1: 0,
 	eth2: 1, lan2: 1,
 	eth1: 2, lan3: 2,

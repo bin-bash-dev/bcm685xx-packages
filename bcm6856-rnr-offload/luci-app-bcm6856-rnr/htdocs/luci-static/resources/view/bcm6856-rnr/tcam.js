@@ -10,15 +10,9 @@
 'require bcm6856-rnr.ui as rui';
 
 var POLL_SECONDS = 3;
-var CACHE_KEY = 'bcm6856_accel_tcam_v2';
+var CACHE_KEY = 'bcm6856_accel_tcam_v3';
 
-var PORT_LABELS = {
-	'6': 'pon0 (PON)',
-	'5': 'eth0 (2.5G)',
-	'2': 'eth1 (1G)',
-	'1': 'eth2 (1G)',
-	'0': 'eth3 (1G)'
-};
+var PORT_LABELS = {};
 
 var PROTO_LABELS = {
 	'6': 'TCP',
@@ -203,12 +197,7 @@ return view.extend({
 		]);
 
 		var fPort = E('select', { style: 'width:100%' }, [
-			E('option', { value: '' }, [_('Any Ingress Port')]),
-			E('option', { value: '6' }, ['pon0 (PON · Port 6)']),
-			E('option', { value: '5' }, ['eth0 (2.5G · Port 5)']),
-			E('option', { value: '2' }, ['eth1 (1G · Port 2)']),
-			E('option', { value: '1' }, ['eth2 (1G · Port 1)']),
-			E('option', { value: '0' }, ['eth3 (1G · Port 0)'])
+			E('option', { value: '' }, [_('Any Ingress Port')])
 		]);
 		var fVlan = E('input', { type: 'number', min: '1', max: '4094', placeholder: _('Any (1–4094)'), style: 'width:100%' });
 		var fEt = E('select', { style: 'width:100%' }, [
@@ -319,7 +308,7 @@ return view.extend({
 			var dscpRmkVal = (fAction.value === 'qos_classify' && !isNaN(parsedDscp)) ? parsedDscp : -1;
 
 			busy = true;
-			flashMsg(_('Programming 256-bit ternary entry into BCM68560_B1 TCAM hardware…'), '');
+			flashMsg(_('Programming 256-bit ternary entry into BCM685xx TCAM hardware…'), '');
 			rui.callSafe(function () {
 				return rui.callTcamAddRule(
 					slotVal, true, fAction.value, qVal, dscpRmkVal,
@@ -369,7 +358,7 @@ return view.extend({
 			if (busy || !canWrite) return;
 			rui.confirmModal(
 				_('Delete TCAM Rule #%d').format(slot),
-				_('Remove hardware TCAM rule #%d%s from BCM68560_B1 TCAM banks and UCI config?').format(slot, name ? (' (' + name + ')') : ''),
+				_('Remove hardware TCAM rule #%d%s from BCM685xx TCAM banks and UCI config?').format(slot, name ? (' (' + name + ')') : ''),
 				{ confirmLabel: _('Delete'), danger: true }
 			).then(function (ok) {
 				if (!ok || busy) return;
@@ -446,7 +435,7 @@ return view.extend({
 		], {
 			compact: true,
 			icon: 'zap',
-			subtitle: _('Click Use to pre-fill common home-gateway 2.5G rules into the editor below')
+			subtitle: _('Click Use to pre-fill common home-gateway wire-speed rules into the editor below')
 		});
 
 		var editorCard = rui.card(_('Add Hardware TCAM Rule (256-Bit Single-Cycle Key)'), [
@@ -494,9 +483,9 @@ return view.extend({
 		var masterSwitch = rui.toggleSwitch(false, toggleMaster, { disabled: true, label: _('TCAM Engine') });
 		var clearHitsBtn = rui.button(_('Clear Hits'), { small: true, disabled: true, onClick: clearHits });
 		var flushAllBtn = rui.button(_('Flush All'), { small: true, kind: 'danger', icon: 'trash', disabled: true, onClick: flushAll });
-		dom.content(headerSlot, rui.header(_('Hardware Classifier (TCAM)'), {
+		var hdrEl = rui.header(_('Hardware Classifier (TCAM)'), {
 			icon: 'shield',
-			subtitle: _('BCM68560_B1 512 × 256-bit On-Chip Ternary Classifier (0x82e00000) · Shared BBUS Accelerator (0 Extra Runner Cores)'),
+			subtitle: _('BCM685xx 256-bit On-Chip Ternary Classifier (0x82e00000) · Shared BBUS Accelerator (0 Extra Runner Cores)'),
 			badges: [hdrPillArmed, hdrPillBanks, rui.pill('0x82e00000 · Op 0x44', '', { dot: false })],
 			actions: [
 				E('div', { 'class': 'rnr-row', style: 'gap:8px;padding:0 6px' }, [
@@ -507,9 +496,36 @@ return view.extend({
 				flushAllBtn,
 				rui.button(_('Refresh'), { small: true, icon: 'refresh', onClick: refresh })
 			]
-		}));
+		});
+		var hdrSubEl = hdrEl.querySelector('.rnr-subtitle');
+		dom.content(headerSlot, hdrEl);
+
+		var fPortSig = '';
+		function syncPortOptions(ports) {
+			if (!Array.isArray(ports) || !ports.length)
+				return;
+			var sig = ports.map(function (p) { return p.id + ':' + p.iface; }).join(',');
+			if (sig === fPortSig)
+				return;
+			fPortSig = sig;
+			var curVal = fPort.value;
+			var opts = [E('option', { value: '' }, [_('Any Ingress Port')])];
+			ports.forEach(function (p) {
+				var k = String(p.id);
+				PORT_LABELS[k] = p.label || (p.iface + ' (Port ' + k + ')');
+				opts.push(E('option', { value: k }, [p.label || (p.iface + ' (Port ' + k + ')')]));
+			});
+			dom.content(fPort, opts);
+			fPort.value = curVal;
+		}
 
 		function renderHeader(res) {
+			if (res && Array.isArray(res.ports))
+				syncPortOptions(res.ports);
+			if (hdrSubEl && res && res.soc) {
+				hdrSubEl.textContent = _('%s %s × 256-bit On-Chip Ternary Classifier (0x82e00000) · Shared BBUS Accelerator (0 Extra Runner Cores)')
+					.format(res.soc, rui.fmtNum(res.capacity || 512));
+			}
 			var ready = !!(res && res.ready);
 			var en = !!(res && res.enabled);
 			var active = (res && res.active) || 0;
@@ -626,16 +642,17 @@ return view.extend({
 
 		function renderSelftest(res) {
 			var ready = !!(res && res.ready);
+			var testSlot = Math.max(64, ((res && res.capacity) || 512) - 3);
 			var badge, detail;
 			if (testBusy) {
 				badge = rui.pill(_('Running'), 'warn');
-				detail = _('Verifying reserved slot #509 ternary CIDR write, CPU indirect COMPARE, 16B Context RAM readback & invalidate…');
+				detail = _('Verifying reserved slot #%d ternary CIDR write, CPU indirect COMPARE, 16B Context RAM readback & invalidate…').format(testSlot);
 			} else if (testOutcome) {
 				badge = rui.pill(testOutcome.label, testOutcome.tone);
 				detail = testOutcome.detail;
 			} else {
 				badge = rui.pill(_('Not Run'), '');
-				detail = _('Non-destructive silicon self-test on reserved slot #509 (does not disturb active user rules #0–#63).');
+				detail = _('Non-destructive silicon self-test on reserved slot #%d (does not disturb active user rules #0–#63).').format(testSlot);
 			}
 
 			dom.content(selftestSlot, rui.card(_('Hardware TCAM Silicon Verification'), [

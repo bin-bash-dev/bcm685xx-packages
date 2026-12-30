@@ -50,12 +50,20 @@ export const FE_EIF_TUNNEL_RESERVE = HW_EIF_TUNNEL_RESERVE;
 export const FE_EIF_USABLE_MAX     = HW_EIF_USABLE_MAX;
 export const FE_MAX_VLAN_TAGS      = HW_MAX_VLAN_TAGS;
 
-export const BCM6856_PORT_SPECS = {
-	pon0: { name: 'pon0', speed: '2.5G GPON / EPON', role: 'optical_uplink' },
-	eth0: { name: 'eth0', speed: '2.5G',             role: 'hsgmii_port', unimac_port: 5 },
-	eth1: { name: 'eth1', speed: '1G',               role: 'ge_port',     unimac_port: 2 },
-	eth2: { name: 'eth2', speed: '1G',               role: 'ge_port',     unimac_port: 1 },
-	eth3: { name: 'eth3', speed: '1G',               role: 'ge_port',     unimac_port: 0 }
+const IS_BCM6858_TOPO = index(readfile('/proc/device-tree/compatible') || '', 'bcm6858') >= 0;
+
+export const BCM6856_PORT_SPECS = IS_BCM6858_TOPO ? {
+	pon0: { name: 'pon0', speed: '10G EPON / XGS-PON', role: 'optical_uplink', unimac_port: 6 },
+	eth0: { name: 'eth0', speed: '1G',                 role: 'ge_port',        unimac_port: 0 },
+	eth1: { name: 'eth1', speed: '1G',                 role: 'ge_port',        unimac_port: 1 },
+	eth2: { name: 'eth2', speed: '1G',                 role: 'ge_port',        unimac_port: 2 },
+	eth3: { name: 'eth3', speed: '10G',                role: 'xfi_port',       unimac_port: 4 }
+} : {
+	pon0: { name: 'pon0', speed: '2.5G GPON / EPON', role: 'optical_uplink', unimac_port: 6 },
+	eth0: { name: 'eth0', speed: '2.5G',             role: 'hsgmii_port',    unimac_port: 5 },
+	eth1: { name: 'eth1', speed: '1G',               role: 'ge_port',        unimac_port: 2 },
+	eth2: { name: 'eth2', speed: '1G',               role: 'ge_port',        unimac_port: 1 },
+	eth3: { name: 'eth3', speed: '1G',               role: 'ge_port',        unimac_port: 0 }
 };
 
 export function is_physical_lan_port(name) {
@@ -69,10 +77,11 @@ export function valid_iface_name(val) {
 }
 
 /**
- * Auto-detect authentic default uplink device on BCM68560_B1:
+ * Auto-detect authentic default uplink device on BCM685xx (BCM68560 / BCM68580):
  *   1. Use `pon0` ONLY if `/sys/class/net/pon0` exists;
  *   2. Otherwise inspect existing UCI `network.wan` physical device;
- *   3. Otherwise default to `eth0` (2.5G HSGMII UNIMAC port 5).
+ *   3. Otherwise default to board high-speed WAN port (`eth3` 10G XFI on BCM68580,
+ *      `eth0` 2.5G HSGMII on BCM68560).
  */
 export function detect_default_uplink(u) {
 	if (access('/sys/class/net/pon0', 'r'))
@@ -86,6 +95,9 @@ export function detect_default_uplink(u) {
 				return v;
 		}
 	}
+	let compat = readfile('/proc/device-tree/compatible') || '';
+	if (index(compat, 'bcm6858') >= 0 && access('/sys/class/net/eth3', 'r'))
+		return 'eth3';
 	return 'eth0';
 }
 
@@ -536,7 +548,7 @@ export function present_lan_ports() {
 		} catch (e) {}
 	}
 	if (length(ports) == 0) {
-		/* BCM68560_B1 native UNIMAC ports: eth0 (2.5G HSGMII port 5) + eth1..eth3 (1G ports 2,1,0) */
+		/* BCM685xx native UNIMAC ports: eth0..eth3 */
 		for (let p in ['eth0', 'eth1', 'eth2', 'eth3']) {
 			if (access('/sys/class/net/' + p, 'r')) {
 				seen[p] = true;
@@ -2020,7 +2032,7 @@ export function compile_topology(raw_cfg, raw_env) {
 					code: 'BRIDGE_FW_ZONE_UNMANAGED',
 					bridge: shared_br_name,
 					iface: bri_sec,
-					message: sprintf('Firewall zone auto-binding is disabled; ensure %s (or %s) is assigned to a firewall zone with Hardware Flow Offloading enabled, otherwise BCM6856 NATC L2 bridge falls back to CPU',
+					message: sprintf('Firewall zone auto-binding is disabled; ensure %s (or %s) is assigned to a firewall zone with Hardware Flow Offloading enabled, otherwise BCM685xx NATC L2 bridge falls back to CPU',
 						shared_br_name, bri_sec != '' ? bri_sec : shared_br_name)
 				});
 			}
@@ -2154,7 +2166,7 @@ export function compile_topology(raw_cfg, raw_env) {
 							code: 'MACVLAN_OUI_MISMATCH',
 							service: rs.id,
 							uplink_dev: phys_up,
-							message: sprintf('Service %s custom MAC %s has a different 3-byte OUI than parent %s (%s); sharing the parent OUI (%s:xx:xx:xx) is recommended for clean BCM6856 FDB/NATC tracking',
+							message: sprintf('Service %s custom MAC %s has a different 3-byte OUI than parent %s (%s); sharing the parent OUI (%s:xx:xx:xx) is recommended for clean BCM685xx FDB/NATC tracking',
 								rs.id, rs.macaddr, phys_up, parent_mac, substr(parent_mac, 0, 8))
 						});
 					}
@@ -2478,13 +2490,13 @@ export function compile_topology(raw_cfg, raw_env) {
 	if (distinct_smacs > HW_SOURCE_MACS_MAX) {
 		push(warnings, {
 			code: 'FE_SMAC_OVER_BUDGET',
-			message: sprintf('Estimated router SMACs (%d) exceed BCM6856 Core 0 PORT_SMAC_TBL limit (%d slots); extra WANs will gracefully fall back to software offload', distinct_smacs, HW_SOURCE_MACS_MAX)
+			message: sprintf('Estimated router SMACs (%d) exceed BCM685xx Core 0 PORT_SMAC_TBL limit (%d slots); extra WANs will gracefully fall back to software offload', distinct_smacs, HW_SOURCE_MACS_MAX)
 		});
 	}
 	if (eif_needed > HW_EIF_USABLE_MAX) {
 		push(warnings, {
 			code: 'FE_EIF_OVER_BUDGET',
-			message: sprintf('Estimated L3 encapsulation entries (%d) exceed BCM6856 Core 0 ENCAP_TBL limit (%d slots); extra flows will fall back to software offload', eif_needed, HW_EIF_USABLE_MAX)
+			message: sprintf('Estimated L3 encapsulation entries (%d) exceed BCM685xx Core 0 ENCAP_TBL limit (%d slots); extra flows will fall back to software offload', eif_needed, HW_EIF_USABLE_MAX)
 		});
 	}
 

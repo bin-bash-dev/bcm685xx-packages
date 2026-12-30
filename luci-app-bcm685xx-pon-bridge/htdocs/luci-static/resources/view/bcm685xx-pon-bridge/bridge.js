@@ -328,7 +328,8 @@ return view.extend({
 		var primary = ports.length > 0 ? ports[0].name : (uplink === 'eth0' ? 'eth1' : 'eth0');
 		var bestSpeed = -1;
 		for (var i = 0; i < ports.length; i++) {
-			var sp = ports[i].speed || (ports[i].name === 'eth0' ? 2500 : 0);
+			var hint = String(ports[i].phy_hint || '');
+			var sp = ports[i].speed || (/10G/.test(hint) ? 10000 : (/2\.5G/.test(hint) ? 2500 : (ports[i].name === 'eth0' ? 2500 : 0)));
 			if (sp > bestSpeed) {
 				bestSpeed = sp;
 				primary = ports[i].name;
@@ -608,7 +609,7 @@ return view.extend({
 			E('div', { 'class': 'pb-field' }, [
 				E('label', {}, _('Primary Bridge LAN Port')),
 				fPort1,
-				E('small', {}, _('Detached from br-lan to connect to your main router WAN port (eth0 is 2.5G HSGMII).'))
+				E('small', {}, _('Detached from br-lan to connect to your main router WAN port (highest-speed Ethernet port auto-selected).'))
 			])
 		];
 		if (needIptv || isMulti) {
@@ -947,7 +948,7 @@ return view.extend({
 			lines.push('# Management br-lan physical ports kept: ' + ((plan.lan_ports || []).join(', ') || '(none)'));
 			lines.push('# Firewall wan zone additions: ' + ((plan.wan_zone_ifaces || []).join(', ') || '(none)'));
 			lines.push('# Firewall HW flow offloading: ' + (plan.ensure_hw_offload ? 'force flow_offloading=1 & flow_offloading_hw=1' : 'unchanged'));
-			lines.push('# BCM6856 Runner Core 4 HASH L2 FDB: ' + (fdbOn ? 'active (/sys/kernel/bcm6856_rnr/fdb_table)' : 'standby (start Core 4 hash_l2_fdb for hardware MAC learning)'));
+			lines.push('# BCM685xx Runner Core 4 HASH L2 FDB: ' + (fdbOn ? 'active (/sys/kernel/bcm6856_rnr/fdb_table)' : 'standby (start Core 4 hash_l2_fdb for hardware MAC learning)'));
 			lines.push('# Native WAN interfaces to disable: ' + ((plan.disable_ifaces || []).join(', ') || '(none)'));
 			lines.push('# Isolated downstream bridge ports: ' + ((plan.isolated_ports || []).join(', ') || '(none)'));
 
@@ -1006,10 +1007,10 @@ return view.extend({
 		}, prefill || {});
 
 		var ports = (self.data && self.data.ports) || [
-			{ name: 'eth0', speed: 2500, carrier: false, phy_hint: '2.5G HSGMII' },
-			{ name: 'eth1', speed: 1000, carrier: false, phy_hint: '1G EGPHY' },
-			{ name: 'eth2', speed: 1000, carrier: false, phy_hint: '1G EGPHY' },
-			{ name: 'eth3', speed: 1000, carrier: false, phy_hint: '1G EGPHY' }
+			{ name: 'eth0', speed: 0, carrier: false, phy_hint: '' },
+			{ name: 'eth1', speed: 0, carrier: false, phy_hint: '' },
+			{ name: 'eth2', speed: 0, carrier: false, phy_hint: '' },
+			{ name: 'eth3', speed: 0, carrier: false, phy_hint: '' }
 		];
 		var detectedVlans = self.getDiscoveredVlanItems();
 		var taggedList = (src.tagged_ports || []).slice();
@@ -1124,7 +1125,7 @@ return view.extend({
 						E('div', { 'class': 'pb-field' }, [
 							E('label', {}, _('Uplink Device')),
 							uplinkInput,
-							E('small', {}, _('Detected default uplink: %s (pon0 when PON netdev is present, otherwise eth0 2.5G).').format(defUplink))
+							E('small', {}, _('Detected default uplink: %s (pon0 when PON netdev is present, otherwise board WAN Ethernet port).').format(defUplink))
 						]),
 						E('div', { 'class': 'pb-field' }, vidFieldChildren),
 						E('div', { 'class': 'pb-field' }, [
@@ -1552,7 +1553,7 @@ return view.extend({
 			E('div', { 'class': 'pb-card-head' }, [
 				E('div', {}, [
 					E('h3', { 'class': 'pb-card-title' }, _('Quick Bridge Presets & Port Topology')),
-					E('p', { 'class': 'pb-card-desc' }, _('Pick a one-click topology wizard or click a detected VLAN below, then inspect live BCM6856 physical port & flowtable bindings.'))
+					E('p', { 'class': 'pb-card-desc' }, _('Pick a one-click topology wizard or click a detected VLAN below, then inspect live BCM685xx physical port & flowtable bindings.'))
 				])
 			]),
 			E('div', { 'class': 'pb-mode-grid' }, presetCards),
@@ -1739,7 +1740,7 @@ return view.extend({
 			E('div', { 'class': 'pb-card-head' }, [
 				E('div', {}, [
 					E('h3', { 'class': 'pb-card-title' }, _('Runner Core 4 HASH L2 FDB')),
-					E('p', { 'class': 'pb-card-desc' }, _('Hardware MAC learning table on BCM6856 Runner Core 4 (hash_l2_fdb).'))
+					E('p', { 'class': 'pb-card-desc' }, _('Hardware MAC learning table on BCM685xx Runner Core 4 (hash_l2_fdb).'))
 				]),
 				E('div', { 'class': 'pb-actions' }, [
 					pill(fdbActive ? _('%d entries').format(fdbEntries.length) : _('Core 4 Idle'), fdbActive ? 'good' : ''),
@@ -1788,7 +1789,7 @@ return view.extend({
 			E('div', { 'class': 'pb-card-head' }, [
 				E('div', {}, [
 					E('h3', { 'class': 'pb-card-title' }, _('Live NATC Hardware Flows')),
-					E('p', { 'class': 'pb-card-desc' }, _('Active offloaded flows in BCM6856 NATC DDR/Cache (auto-refreshes every 5s).'))
+					E('p', { 'class': 'pb-card-desc' }, _('Active offloaded flows in BCM685xx NATC DDR/Cache (auto-refreshes every 5s).'))
 				]),
 				pill(_('%d flows').format(flows.total || flowEntries.length || 0), (flows.total || 0) > 0 ? 'good' : '')
 			]),

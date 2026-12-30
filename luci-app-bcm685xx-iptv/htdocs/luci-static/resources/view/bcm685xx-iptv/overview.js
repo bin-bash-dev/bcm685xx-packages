@@ -368,7 +368,7 @@ return view.extend({
 					icon: 'cpu',
 					sub: core6On
 						? (_('Mcast %s · IGMP %s').format(ui.fmtNum(m2uHw.mcast_v4 || 0), ui.fmtNum(m2uHw.igmp || 0)))
-						: _('BCM6856 Core 6 offload & group keeper')
+						: _('BCM685xx Core 6 offload & group keeper')
 				}),
 				ui.kpiCard({
 					label: _('DHCP Lease & Routes'),
@@ -421,7 +421,7 @@ return view.extend({
 				? (isPonUplink
 					? (pon.available ? (_('ONU %s · %s').format(pon.onu_state || 'O1', pon.active_mode || 'pon')) : _('Optical ingress active'))
 					: (uplinkIf
-						? (uplinkIf.carrier ? (_('2.5G HSGMII · %s').format(fmtSpeed(uplinkIf.speed_mbps))) : _('Link down'))
+						? (uplinkIf.carrier ? (_('%s · %s').format(uplinkIf.role || _('Ethernet'), fmtSpeed(uplinkIf.speed_mbps))) : _('Link down'))
 						: _('Ethernet uplink active')))
 				: _('Pipeline disabled');
 			var uplinkTone = active
@@ -474,7 +474,7 @@ return view.extend({
 					up: !!p.carrier,
 					speed: fmtSpeed(p.speed_mbps),
 					downLabel: _('Link Down'),
-					sub: p.role === 'eth_2g5' ? _('2.5G HSGMII (eth0)') : _('LAN Ethernet')
+					sub: p.role === 'eth_10g' ? _('10G XFI (eth3)') : (p.role === 'eth_2g5' ? _('2.5G HSGMII (eth0)') : _('LAN Ethernet'))
 				});
 			});
 			(ifaces.bridges || []).forEach(function(p) {
@@ -948,7 +948,7 @@ return view.extend({
 			ui.card(_('Detected BCM685xx Interfaces'), ifacesHost, {
 				icon: 'server',
 				compact: true,
-				subtitle: _('Physical WAN/PON (pon0, eth0 2.5G) and LAN ports (eth0..eth3 / lan1..lan4 / br-lan).')
+				subtitle: _('Physical WAN/PON (pon0, 10G/2.5G Ethernet) and LAN ports (eth0..eth3 / lan1..lan4 / br-lan).')
 			}),
 			ui.card(_('Operating Mode & Quick Presets'), [
 				enableSwitchHost,

@@ -116,7 +116,7 @@ return view.extend({
 				luciUi.showModal(_('Confirm Core 0 TCAM Hardware Drop'), [
 					E('div', { class: 'bcm-qos-cat-modal' }, [
 						E('p', { class: 'bcm-qos-note', style: 'margin:0' }, [
-							_('Install a persistent 0% CPU wire-speed HW Drop entry in BCM6856 Core 0 TCAM matching this IPv4 flow?')
+							_('Install a persistent 0% CPU wire-speed HW Drop entry in BCM685xx Core 0 TCAM matching this IPv4 flow?')
 						]),
 						E('div', { class: 'bcm-qos-notice bcm-qos-mono', style: 'margin:0' }, [
 							'%s %s/32 → %s/32%s'.format(
@@ -165,7 +165,7 @@ return view.extend({
 			luciUi.showModal(_('Quick Per-Device Rate Limit (Core 0 TCAM + nftables MAC)'), [
 				E('div', { class: 'bcm-qos-cat-modal' }, [
 					E('p', { class: 'bcm-qos-note', style: 'margin:0' }, [
-						_('Enforces per-device bandwidth caps via BCM6856 Core 0 TCAM proxy_bypass + nftables per-MAC metering (persists across reboot). Set 0 for unlimited (stats only).')
+						_('Enforces per-device bandwidth caps via BCM685xx Core 0 TCAM proxy_bypass + nftables per-MAC metering (persists across reboot). Set 0 for unlimited (stats only).')
 					]),
 					E('div', { class: 'bcm-qos-cat-form-grid' }, [
 						E('div', { class: 'bcm-qos-cat-field' }, [E('label', {}, [_('Device MAC')]), inpMac]),
@@ -308,7 +308,7 @@ return view.extend({
 		]);
 		var summaryBadge = E('span', { class: 'bcm-qos-badge' }, ['0']);
 		var tipNote = E('p', { class: 'bcm-qos-note', style: 'margin-top:10px' }, [
-			_('Tip: NATC Tbl0 (IPv4) / Tbl1 (IPv6) badges identify flows accelerated directly in BCM6856 Runner NATC hardware tables. For IPv4 flows, TCAM Q6 Boost programs a Core 0 hardware TCAM entry into Core 1 Q6 (Games / Voice / EF 46) and TCAM HW Drop installs a wire-speed 0% CPU drop rule. Game boosts Console UDP traffic and Limit applies Core 0 TCAM proxy_bypass + nftables per-MAC metering.')
+			_('Tip: NATC Tbl0 (IPv4) / Tbl1 (IPv6) badges identify flows accelerated directly in BCM685xx Runner NATC hardware tables. For IPv4 flows, TCAM Q6 Boost programs a Core 0 hardware TCAM entry into Core 1 Q6 (Games / Voice / EF 46) and TCAM HW Drop installs a wire-speed 0% CPU drop rule. Game boosts Console UDP traffic and Limit applies Core 0 TCAM proxy_bypass + nftables per-MAC metering.')
 		]);
 
 		function syncDpiControls(dpiAvail, hasTagged) {
@@ -324,7 +324,7 @@ return view.extend({
 				filterSel.value = 'all';
 			}
 			tipNote.textContent = dpiAvail
-				? _('Tip: NATC Tbl0 (IPv4) / Tbl1 (IPv6) badges identify flows accelerated directly in BCM6856 Runner NATC hardware tables. For IPv4 flows, TCAM Q6 Boost programs a Core 0 hardware TCAM entry into Core 1 Q6 (Games / Voice / EF 46) and TCAM HW Drop installs a wire-speed 0% CPU drop rule. Game boosts Console UDP traffic and Limit applies Core 0 TCAM proxy_bypass + nftables per-MAC metering.')
+				? _('Tip: NATC Tbl0 (IPv4) / Tbl1 (IPv6) badges identify flows accelerated directly in BCM685xx Runner NATC hardware tables. For IPv4 flows, TCAM Q6 Boost programs a Core 0 hardware TCAM entry into Core 1 Q6 (Games / Voice / EF 46) and TCAM HW Drop installs a wire-speed 0% CPU drop rule. Game boosts Console UDP traffic and Limit applies Core 0 TCAM proxy_bypass + nftables per-MAC metering.')
 				: _('Tip: Runner Core 2 L7 DPI is currently standby/unavailable. NATC Tbl0/Tbl1 hardware offload detection, IPv4 Core 0 TCAM Q6 Boost / HW Drop, Console UDP boost, and per-MAC rate limiting remain active.');
 		}
 		syncDpiControls(false, false);
@@ -338,7 +338,7 @@ return view.extend({
 
 			dom.content(natcSummaryMount, [
 				qos.card(
-					_('BCM6856 NATC Dual-Stack Hardware Offload'),
+					_('BCM685xx NATC Dual-Stack Hardware Offload'),
 					E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' }, [
 						qos.badge(
 							natc.available
@@ -724,7 +724,7 @@ return view.extend({
 
 		return qos.setupLivePage(
 			_('Live Connection & L7 DPI Inspector'),
-			_('Linux nf_conntrack + BCM6856 NATC Dual-Stack Hardware Flow Table + Runner Core 2 L7 DPI inspection with Core 0 TCAM hardware actions, console UDP game boost, and per-MAC rate limiting.'),
+			_('Linux nf_conntrack + BCM685xx NATC Dual-Stack Hardware Flow Table + Runner Core 2 L7 DPI inspection with Core 0 TCAM hardware actions, console UDP game boost, and per-MAC rate limiting.'),
 			liveMount,
 			function(data) { ingestData(data); },
 			null,

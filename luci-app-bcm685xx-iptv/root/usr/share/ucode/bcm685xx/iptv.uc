@@ -34,14 +34,35 @@ export const ENGINE_BINS = {
 	'bcm685xx-iptv-m2u-joiner': ['/usr/sbin/bcm685xx-iptv-m2u-joiner', '/usr/bin/bcm685xx-iptv-m2u-joiner']
 };
 
-export const BCM6856_PORT_MAP = [
+function detect_is_bcm6858() {
+	let compat = readfile('/proc/device-tree/compatible') || '';
+	if (index(compat, 'bcm6858') >= 0)
+		return true;
+	let sn = readfile(SYS_RNR + '/soc_name') || readfile(SYS_PLAT + '/soc_name') || '';
+	return index(sn, '6858') >= 0;
+}
+
+export const IS_BCM6858 = detect_is_bcm6858();
+
+export const BCM6856_PORT_MAP = IS_BCM6858 ? [
+	{ port: 4, ifname: 'eth3', role: '10G XFI (BCM84891L)' },
+	{ port: 0, ifname: 'eth0', role: '1G QEGPHY' },
+	{ port: 1, ifname: 'eth1', role: '1G QEGPHY' },
+	{ port: 2, ifname: 'eth2', role: '1G QEGPHY' }
+] : [
 	{ port: 5, ifname: 'eth0', role: '2.5G HSGMII (YT8821C)' },
 	{ port: 2, ifname: 'eth1', role: '1G EGPHY' },
 	{ port: 1, ifname: 'eth2', role: '1G EGPHY' },
 	{ port: 0, ifname: 'eth3', role: '1G EGPHY' }
 ];
 
-export const PORT_TO_IFACE = {
+export const PORT_TO_IFACE = IS_BCM6858 ? {
+	'0': 'eth0',
+	'1': 'eth1',
+	'2': 'eth2',
+	'4': 'eth3',
+	'6': 'pon0'
+} : {
 	'0': 'eth3',
 	'1': 'eth2',
 	'2': 'eth1',
@@ -177,8 +198,8 @@ function parse_num(s) {
 }
 
 /**
- * Classify Broadcom BCM6856 physical & bridge interfaces:
- *  - WAN / PON optical uplink: pon0 (and eth0 2.5G YT8821C HSGMII)
+ * Classify Broadcom BCM685xx physical & bridge interfaces:
+ *  - WAN / PON optical uplink: pon0 (and high-speed Ethernet WAN port: eth0 2.5G on 68560 / eth3 10G on 68580)
  *  - LAN Ethernet ports: eth0..eth3 (or lan1..lan8 on DSA-renamed setups)
  *  - Bridges: br-lan, br-iptv, br-pb_*
  */
@@ -209,8 +230,11 @@ export function classify_bcm_ifaces(dev_names, info_map) {
 			push(wan_candidates, entry);
 			push(all, entry);
 		} else if (match(name, /^eth[0-7]$/)) {
-			entry.role = (name == 'eth0') ? 'eth_2g5' : 'eth_lan';
-			if (name == 'eth0')
+			let is_hs_wan = IS_BCM6858
+				? (name == 'eth3' || (meta.speed_mbps != null && meta.speed_mbps >= 10000))
+				: (name == 'eth0');
+			entry.role = is_hs_wan ? (IS_BCM6858 ? 'eth_10g' : 'eth_2g5') : 'eth_lan';
+			if (is_hs_wan)
 				push(wan_candidates, entry);
 			push(lan_ports, entry);
 			push(all, entry);
@@ -333,8 +357,8 @@ export function parse_natc_status_raw(raw) {
 	let kv = parse_kv(raw);
 	let mask = parse_num(kv.ft_bound_mask ?? '0x0');
 	let bound_ifaces = [];
-	for (let p in [6, 5, 2, 1, 0]) {
-		if (mask & (1 << p))
+	for (let p in (IS_BCM6858 ? [6, 4, 2, 1, 0] : [6, 5, 2, 1, 0])) {
+		if ((mask & (1 << p)) && PORT_TO_IFACE['' + p])
 			push(bound_ifaces, PORT_TO_IFACE['' + p]);
 	}
 	return {
@@ -474,7 +498,9 @@ export function build_m2u_sub_cmd(action, port, ip, mac) {
 		return { ok: false, error: 'action must be add or clear' };
 	let pid = clamp_int(port, -1, 6, -1);
 	if (pid < 0 || pid > 5)
-		return { ok: false, error: 'port must be between 0 and 5 (5=eth0, 2=eth1, 1=eth2, 0=eth3)' };
+		return { ok: false, error: IS_BCM6858
+			? 'port must be between 0 and 4 (4=eth3, 2=eth2, 1=eth1, 0=eth0)'
+			: 'port must be between 0 and 5 (5=eth0, 2=eth1, 1=eth2, 0=eth3)' };
 	let sip = trim('' + (ip ?? ''));
 	if (!valid_ipv4(sip))
 		return { ok: false, error: 'invalid subscriber IPv4 address' };

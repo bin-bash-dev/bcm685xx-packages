@@ -79,7 +79,10 @@ function is_valid_mac(s) {
 	if (type(s) != 'string')
 		return false;
 	const m = lc(trim(s));
-	return match(m, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/) && m != '00:00:00:00:00:00';
+	if (!match(m, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/) || m == '00:00:00:00:00:00')
+		return false;
+	/* Reject multicast and broadcast MACs (LSB of first octet == 1, e.g. 33:33:*, 01:00:5e:*, ff:ff:ff:ff:ff:ff) */
+	return (hex('0x' + substr(m, 0, 2)) & 1) == 0;
 }
 
 function parse_kv_line(text) {

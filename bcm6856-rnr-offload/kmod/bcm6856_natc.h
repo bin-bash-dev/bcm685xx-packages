@@ -44,6 +44,8 @@
 #define BCM6856_RNR_EXIT_BE		0x20000000U
 #define BCM6856_RNR_CTRL_HALT		0x0102bb00U
 #define BCM6856_RNR_CTRL_RUN		0x0102bb01U
+#define BCM6858_RNR_CTRL_HALT		0x01ffe700U
+#define BCM6858_RNR_CTRL_RUN		0x01ffe701U
 
 /* Private RNR_MEM[c] mailbox offsets for Cores 1..7 v3.0 Packet-Plane rnr_worker.S */
 #define RNR_WMB_MAGIC			0x0000U
@@ -93,10 +95,13 @@
 #define BCM6856_RNR_REGS_BASE		0x82d00000UL
 #define BCM6856_RNR_REGS_STRIDE		0x00001000UL
 #define BCM6856_RNR_NUM_CORES		8U
+#define BCM685XX_RNR_MAX_CORES		16U
+#define BCM685XX_RNR_MAX_QUADS		4U
 #define BCM6856_RNR_REGS_SIZE		(BCM6856_RNR_NUM_CORES * BCM6856_RNR_REGS_STRIDE)
 #define BCM6856_RNR_QUAD_BASE		0x82d08000UL
 #define BCM6856_RNR_QUAD_SIZE		0x00002000UL
-#define RNR_QUAD_PROF_CFG		0x0534U		/* Quad 0 (Cores 0..3): bits 8..11 */
+#define RNR_QUAD_PROF_CFG		0x0534U		/* Quad profiling enable bits [11:8] */
+#define RNR_QUAD_PROF_COUNTER		0x0538U		/* BCM68580 B0 quad profiling counter */
 #define RNR_QUAD1_PROF_CFG		0x1534U		/* Quad 1 (Cores 4..7): bits 8..11 */
 #define BCM6856_UBUS_SLV_BASE		0x82d98000UL
 #define BCM6856_UBUS_SLV_SIZE		0x00000200UL
@@ -108,6 +113,8 @@
 #define UBUS_SLV_PROF_CYCLE_NUM		0x0114U
 #define BCM6856_SBPM_BASE		0x82d99000UL
 #define BCM6856_SBPM_SIZE		0x00000400UL
+#define BCM6856_DSPTCHR_BASE		0x82d80000UL
+#define BCM6856_DSPTCHR_PDRAM_OFF	0x00008000UL
 #define BCM6856_TCAM_BASE		0x82e00000UL
 #define BCM6856_TCAM_SIZE		0x00005000UL
 #define BCM6856_HASH_BASE		0x82e20000UL
@@ -116,6 +123,47 @@
 #define BCM6856_CNPL_SIZE		0x00005000UL
 #define BCM6856_NATC_BASE		0x82e50000UL
 #define BCM6856_NATC_SIZE		0x00001000UL
+
+/* BCM68580 B0 (16-Core / 4-Quad XRDP) Physical Bases & Capacities */
+#define BCM6858_RNR_MEM_BASE		0x82200000UL
+#define BCM6858_RNR_QUAD_MEM_STRIDE	0x00100000UL
+#define BCM6858_RNR_REGS_BASE		0x82280000UL
+#define BCM6858_RNR_QUAD_REGS_STRIDE	0x00100000UL
+#define BCM6858_RNR_QUAD_BASE		0x82288000UL
+#define BCM6858_RNR_QUAD_STRIDE		0x00100000UL
+#define BCM6858_CORE0_FP_CTRL_BASE	0x82200198UL
+#define BCM6858_DSPTCHR_BASE		0x82d20000UL
+#define BCM6858_DSPTCHR_PDRAM_OFF	0x00004000UL
+#define BCM6858_UBUS_SLV_BASE		0x82d2a000UL
+#define BCM6858_SBPM_BASE		0x82d2c000UL
+#define BCM6858_SBPM_MAX_BNS		4092U
+#define BCM6858_PSRAM_KIB		512U
+#define BCM6858_TCAM_CTRL_OFF		0x2000U
+#define BCM6858_TCAM_CAPACITY		1024U
+#define BCM6858_HASH_RAM_ENTRIES	6144U
+#define BCM6858_HASH_AGING_WORDS	194U
+#define BCM6858_HASH_CTX_BYTES		19584U
+#define BCM6858_CNPL_SRAM_WORDS		3584U		/* 14 KiB */
+#define BCM6858_QM_QUEUES		288U
+#define BCM6858_QM_ABS_DROP_Q		266U
+#define BCM6858_DQM_SHIFT		0x18U
+
+/* TCAM control register offsets relative to soc->tcam_ctrl_off (0x4000 / 0x2000) */
+#define TCAM_REL_BANK_EN		0x0000U
+#define TCAM_REL_GLOBAL_MASK(i)		(0x0010U + (i) * 4U)
+#define TCAM_REL_SRCH_256_CNT		0x0100U
+#define TCAM_REL_HIT_256_CNT		0x0104U
+#define TCAM_REL_SRCH_512_CNT		0x0108U
+#define TCAM_REL_HIT_512_CNT		0x010cU
+#define TCAM_REL_INDIRECT_OP		0x0200U
+#define TCAM_REL_INDIRECT_OP_DONE	0x0204U
+#define TCAM_REL_INDIRECT_ADDR		0x0208U
+#define TCAM_REL_INDIRECT_VLID_IN	0x020cU
+#define TCAM_REL_INDIRECT_VLID_OUT	0x0214U
+#define TCAM_REL_INDIRECT_RSLT		0x0218U
+#define TCAM_REL_INDIRECT_KEY_IN(i)	(0x0220U + (i) * 4U)
+#define TCAM_REL_INDIRECT_KEY_OUT(i)	(0x0240U + (i) * 4U)
+#define TCAM_REL_DEBUG_BUS_SEL		0x0500U
 
 /* -------------------------------------------------------------------------
  * NATC (0x82e50000) — Hardware NAT/Flow Cache + 4 engines + 8 DDR tables
@@ -623,6 +671,49 @@ enum bcm6856_worker_role {
 	BCM6856_ROLE_SELFTEST = 8,
 	BCM6856_ROLE_RX_RSS = 9,
 	BCM6856_ROLE_SBPM_RECLAIM = 10,
+	/* BCM68580 B0 16-core (Quad 2 & Quad 3) Option A roles */
+	BCM6858_ROLE_WFO_5G = 11,
+	BCM6858_ROLE_WFO_2G = 12,
+	BCM6858_ROLE_FP_10G = 13,
+	BCM6858_ROLE_QM_AQM = 14,
+	BCM6858_ROLE_NETFLOW_FILTER = 15,
+	BCM6858_ROLE_HW_TAP = 16,
+	BCM6858_ROLE_PCIE_UBUS_TEST = 17,
+};
+
+struct bcm6858_pcie_radio_test {
+	bool found;
+	bool pass;
+	bool outbound_ok;
+	bool inbound_bar1_ok;
+	bool ddr_ok;
+	u32 core;
+	u32 domain;
+	u16 vendor;
+	u16 device;
+	u32 bar0_phys;
+	u32 rc_bar1_lo;
+	u32 rc_ubus_bar1;
+	u32 rc_bar2_lo;
+	u32 rc_ubus_bar2;
+	u32 cpu_chipid;
+	u32 rnr_chipid;
+	u32 cpu_caps;
+	u32 rnr_caps;
+	u32 rnr_ddr;
+	u32 elapsed_us;
+	char pci_name[24];
+};
+
+struct bcm6858_pcie_test_result {
+	bool valid;
+	bool pass;
+	u32 quad2_win2_base;
+	u32 quad2_win2_attr;
+	u32 quad2_win3_base;
+	u32 quad2_win3_attr;
+	struct bcm6858_pcie_radio_test radio[2]; /* 0: pcie0 (Core 8), 1: pcie2 (Core 9) */
+	u64 timestamp_ms;
 };
 
 struct bcm6856_pktgen_result {
@@ -687,8 +778,56 @@ struct bcm6856_bench_result {
 	u64 timestamp_ms;
 };
 
+enum bcm685xx_rnr_soc_id {
+	BCM685XX_RNR_SOC_6856 = 0,
+	BCM685XX_RNR_SOC_6858 = 1,
+};
+
+struct bcm685xx_rnr_soc_data {
+	enum bcm685xx_rnr_soc_id soc_id;
+	const char *soc_name;
+	u32 num_cores;
+	u32 num_quads;
+	phys_addr_t rnr_mem_base;
+	phys_addr_t rnr_mem_quad_stride;
+	phys_addr_t rnr_regs_base;
+	phys_addr_t rnr_regs_quad_stride;
+	phys_addr_t rnr_quad_base;
+	phys_addr_t rnr_quad_stride;
+	phys_addr_t core0_fp_ctrl_base;
+	phys_addr_t ubus_slv_base;
+	phys_addr_t sbpm_base;
+	phys_addr_t dsptchr_base;
+	u32 dsptchr_pdram_off;
+	bool per_quad_psram_base;
+	bool prof_cnt_in_quad;
+	u32 rnr_clk_mhz;
+	u32 rnr_ctrl_halt;
+	u32 rnr_ctrl_run;
+	u32 rnr_usec_mask;
+	u32 sbpm_max_bns;
+	u32 psram_kib;
+	u32 tcam_ctrl_off;
+	u32 tcam_max_entries;
+	u16 tcam_selftest_slot;
+	bool tcam_ctx_banked;
+	u32 hash_ram_entries;
+	u32 hash_aging_words;
+	u32 hash_ctx_bytes;
+	u32 hash_tbl_size_code;
+	u32 hash_cam_ctx_base;
+	u32 cnpl_sram_words;
+	bool cnpl_has_col_awr_en;
+	u32 qm_queues;
+	u32 qm_abs_drop_queue;
+	u32 dqm_shift;
+	const u32 *worker_fw;
+	u32 worker_fw_words;
+};
+
 struct bcm6856_rnr_dev {
 	struct device *dev;
+	const struct bcm685xx_rnr_soc_data *soc;
 	void __iomem *natc;
 	void __iomem *qm;
 	void __iomem *fpm;
@@ -698,8 +837,11 @@ struct bcm6856_rnr_dev {
 	void __iomem *sbpm;
 	void __iomem *ubus_slv;
 	void __iomem *rnr_quad;
+	void __iomem *rnr_quad_cfg[BCM685XX_RNR_MAX_QUADS];
 	void __iomem *rnr_regs;
-	void __iomem *rnr_workers;	/* Cores 1..7 SRAM/IMEM/CNTXT (NEVER Core 0) */
+	void __iomem *rnr_quad_regs[BCM685XX_RNR_MAX_QUADS];
+	void __iomem *rnr_workers;	/* Core 1 SRAM/IMEM/CNTXT base (and contiguous on 6856) */
+	void __iomem *rnr_core_slice[BCM685XX_RNR_MAX_CORES]; /* Cores 1..N-1 (NEVER Core 0) */
 	void __iomem *core0_fp_ctrl;	/* Core 0 FP_INIT_DONE/FP_ENABLE (8B pause control) */
 	bool fp_paused_by_disable;
 
@@ -728,6 +870,7 @@ struct bcm6856_rnr_dev {
 	bool prof_armed;
 	bool prof_logged;
 	u32 prof_window_cyc;
+	u32 quad_prof_cnt[BCM685XX_RNR_MAX_QUADS];
 	u32 dispatch_mask;		/* Core 0 hardware inter-core tap bitmask */
 	void *dpi_ring_va;		/* 8 KiB coherent DDR ring for Core 2 L7 DPI */
 	dma_addr_t dpi_ring_pa;
@@ -737,9 +880,10 @@ struct bcm6856_rnr_dev {
 	dma_addr_t rxd7_buf_pa;
 	u32 fdb_spoof_lock;
 	u32 dos_syn_thresh;
-	struct bcm6856_core_state cores[BCM6856_RNR_NUM_CORES];
+	struct bcm6856_core_state cores[BCM685XX_RNR_MAX_CORES];
 	struct bcm6856_bench_result bench;
 	struct bcm6856_pktgen_result pktgen;
+	struct bcm6858_pcie_test_result pcie_test;
 	bool enabled;
 	bool tables_ready;
 	u32 features;

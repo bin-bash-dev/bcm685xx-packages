@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-bcm685xx-multiwan\n"
@@ -451,14 +450,14 @@ msgstr "平均降延迟"
 msgid "Awaiting multi-WAN TCP RTT samples..."
 msgstr "正在采集多线 TCP 建连延迟样本…"
 
-msgid "BCM6856 Ecosystem & Transparent Proxy Synergy"
-msgstr "BCM6856 生态与透明代理协同状态"
+msgid "BCM685xx Ecosystem & Transparent Proxy Synergy"
+msgstr "BCM685xx 生态与透明代理协同状态"
 
-msgid "BCM6856 NATC / TCAM"
-msgstr "BCM6856 NATC / TCAM"
+msgid "BCM685xx NATC / TCAM"
+msgstr "BCM685xx NATC / TCAM"
 
-msgid "BCM6856 NATC Hardware Offload (0% CPU)"
-msgstr "BCM6856 NATC 硬件加速流（0% CPU）"
+msgid "BCM685xx NATC Hardware Offload (0% CPU)"
+msgstr "BCM685xx NATC 硬件加速流（0% CPU）"
 
 msgid "BCM685xx 1D-TCN C11 (FP32)"
 msgstr "BCM685xx 1D-TCN C11 (FP32)"
@@ -637,7 +636,7 @@ msgstr "关闭"
 msgid "Collecting live 2-second samples... Chart populates automatically once Multi-WAN traffic flows."
 msgstr "正在采集 2 秒粒度实时流量样本……启用多线并产生流量后将自动绘制曲线。"
 
-msgid "Combine dynamic sliding-timeout Session Persistence, 378-app & wildcard domain rules with Per-WAN Split DNS, built-in China ISP CIDRs, and P2P aggregation at 0% CPU BCM6856 NATC hardware offload."
+msgid "Combine dynamic sliding-timeout Session Persistence, 378-app & wildcard domain rules with Per-WAN Split DNS, built-in China ISP CIDRs, and P2P aggregation at 0% CPU BCM685xx NATC hardware offload."
 msgstr "融合动态滑动超时智能会话保持、378 款应用与泛域名按 WAN 分流解析、内置运营商 CIDR 库及 P2P 多线聚合，全程 0% CPU NATC 硬件加速。"
 
 msgid "Compat Disabled"
@@ -952,8 +951,8 @@ msgstr "双栈（IPv4+IPv6）"
 msgid "Dynamic Domain IP TTL (s)"
 msgstr "动态域名 IP 缓存 TTL（秒）"
 
-msgid "Each physical port carries 1 untagged role plus optional tagged VLANs (e.g. 43:iptv1) on per-service non-VLAN-filtering bridges for full BCM6856 NATC L2B & Runner M2U hardware acceleration."
-msgstr "每个物理口支持 1 个不带标签（Untagged）主角色及多个带标签（Tagged，如 43:iptv1）单线复用业务，并按业务生成独立非 VLAN-filtering 网桥以确保 BCM6856 硬件组播满速加速。"
+msgid "Each physical port carries 1 untagged role plus optional tagged VLANs (e.g. 43:iptv1) on per-service non-VLAN-filtering bridges for full BCM685xx NATC L2B & Runner M2U hardware acceleration."
+msgstr "每个物理口支持 1 个不带标签（Untagged）主角色及多个带标签（Tagged，如 43:iptv1）单线复用业务，并按业务生成独立非 VLAN-filtering 网桥以确保 BCM685xx 硬件组播满速加速。"
 
 msgid "Edit"
 msgstr "编辑"
@@ -1169,8 +1168,8 @@ msgstr "清硬件流"
 msgid "Flush Persistence Table"
 msgstr "清空会话保持表"
 
-msgid "Flush dead conntrack and BCM6856 NATC hardware flows (bcm6856-rnr-ctl flush) during fake-up failover to prevent blackholes."
-msgstr "线路假死切换时定向清理失效连接追踪与 BCM6856 NATC 硬件流表（bcm6856-rnr-ctl flush），防止流量黑洞。"
+msgid "Flush dead conntrack and BCM685xx NATC hardware flows (bcm6856-rnr-ctl flush) during fake-up failover to prevent blackholes."
+msgstr "线路假死切换时定向清理失效连接追踪与 BCM685xx NATC 硬件流表（bcm6856-rnr-ctl flush），防止流量黑洞。"
 
 msgid "Flush failed"
 msgstr "清理失败"
@@ -1737,8 +1736,8 @@ msgstr "当前筛选条件下暂无事件记录。"
 msgid "No line drops or failover switches recorded. Your connection is steady."
 msgstr "近期未发生宽带掉线或主备切换，网络连接非常稳定。"
 
-msgid "No live flows discovered yet (populated from conntrack, BCM6856 NATC hardware flows, and Runner Core 2 L7 DPI)."
-msgstr "暂未发现实时流量（数据来自 conntrack、BCM6856 NATC 硬件流表与 Runner Core 2 L7 DPI）。"
+msgid "No live flows discovered yet (populated from conntrack, BCM685xx NATC hardware flows, and Runner Core 2 L7 DPI)."
+msgstr "暂未发现实时流量（数据来自 conntrack、BCM685xx NATC 硬件流表与 Runner Core 2 L7 DPI）。"
 
 msgid "No matching app found."
 msgstr "未搜到匹配的应用。"
@@ -2077,7 +2076,7 @@ msgid "Pro Mode · Layer 1 & 2 Topology Orchestrator"
 msgstr "专业版 · L1/L2 物理端口与业务拓扑编排器"
 
 msgid "Pro Mode · Optical Gateway Control Plane"
-msgstr "专业版 · BCM6856 光猫业务总控台"
+msgstr "专业版 · BCM685xx 网关业务总控台"
 
 msgid "Pro Mode · Policy Engine & Data Plane"
 msgstr "专业版 · 策略引擎与数据面编排"
@@ -2190,7 +2189,7 @@ msgstr "就绪："
 msgid "Real-Time Multi-WAN Throughput & Latency (2m)"
 msgstr "多线实时吞吐与延迟趋势（近 2 分钟）"
 
-msgid "Real-time multi-line throughput, smart session persistence, P2P aggregation, 8-stage kernel pipeline inspector, 1D-TCN forecasting, and 0% CPU BCM6856 NATC hardware offload."
+msgid "Real-time multi-line throughput, smart session persistence, P2P aggregation, 8-stage kernel pipeline inspector, 1D-TCN forecasting, and 0% CPU BCM685xx NATC hardware offload."
 msgstr "多线实时吞吐、智能会话保持、P2P 聚合、8 阶内核转发流水线透视、1D-TCN 拥塞预测与零 CPU 硬件转发卸载。"
 
 msgid "Reason"
@@ -2777,7 +2776,7 @@ msgstr "权重 / 隔离"
 msgid "Weighted round-robin per new connection: maximizes multi-WAN bandwidth aggregation for P2P, BT/PT, and multi-thread downloads."
 msgstr "按每条新连接权重轮询：可让 P2P、BT/PT 与多线程下载（IDM/迅雷/测速）跑满全部宽带叠加。"
 
-msgid "When targeting a single WAN with Per-WAN Split DNS enabled, dnsmasq resolves these domains directly via that WAN's ISP DNS so Telecom/Unicom/Mobile CDN edge IPs stay physically separated with 0% CPU BCM6856 NATC hardware offload."
+msgid "When targeting a single WAN with Per-WAN Split DNS enabled, dnsmasq resolves these domains directly via that WAN's ISP DNS so Telecom/Unicom/Mobile CDN edge IPs stay physically separated with 0% CPU BCM685xx NATC hardware offload."
 msgstr "当目标为单条宽带并开启「按 WAN 独立 DNS 解析」时，dnsmasq 会直接经该宽带专属运营商 DNS 解析规则域名，从源头物理错开电信/联通/移动共享 CDN 边缘 IP，同时保持 0% CPU NATC 硬件转发。"
 
 msgid "Winner / Gain"
@@ -3010,3 +3009,36 @@ msgstr "不带标签"
 
 msgid "Net Interface"
 msgstr "接口"
+
+msgid "Active"
+msgstr "运行中"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "pkts"
+msgstr "包"
+
+msgid "Target"
+msgstr "目标"
+
+msgid "Reset Counters"
+msgstr "清零计数"
+
+msgid "Remove"
+msgstr "移除"
+
+msgid "Optical PON (%s)"
+msgstr "光纤 PON（%s）"
+
+msgid "Netmask"
+msgstr "子网掩码"
+
+msgid "Service Type"
+msgstr "业务类型"
+
+msgid "MAC"
+msgstr "MAC 地址"
+
+msgid "Connected"
+msgstr "已连接"

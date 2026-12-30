@@ -228,8 +228,9 @@ return view.extend({
 		var defs = facRes.defaults || {};
 		var supportedModes = pon.supportedModesFrom(stRes, facRes);
 		var supportsMode = function(mode) { return supportedModes.indexOf(mode) !== -1; };
-		var bobChip = pon.pick(fac, [ 'bob_chiptype', 'bob_chip_type' ]) ||
-			pon.pick(facRes.runtime || {}, [ 'bob_chip_type' ]) || 'Semtech GN28L97B';
+		var bobChip = pon.pick((stRes && stRes.optical) || {}, [ 'model', 'part' ]) ||
+			pon.pick(fac, [ 'bob_chiptype', 'bob_chip_type' ]) ||
+			pon.pick(facRes.runtime || {}, [ 'bob_chip_type' ]) || _('Optical Transceiver');
 		var wavelength = (stRes && stRes.optical_wavelength) || facRes.optical_wavelength || '1577/1270nm';
 		var concreteModeLabels = supportedModes.filter(function(m) { return m !== 'auto'; }).map(pon.modeLabel);
 
@@ -257,10 +258,11 @@ return view.extend({
 		var o = s.taboption('general', form.Flag, 'enabled', _('Enable Optical Link'));
 		o.default = '1';
 		o.rmempty = false;
-		o.description = _('Master switch for BCM6856 optical PON initialization and OMCI/OAM daemon.');
+		o.description = _('Master switch for BCM685xx optical PON initialization and OMCI/OAM daemon.');
 
 		var MODE_OPTIONS = [
 			[ 'auto', _('Auto Detect') ],
+			[ 'xgspon', _('XGS-PON (10G DS / 10G US)') ],
 			[ 'xgpon', _('XG-PON (10G DS / 2.5G US)') ],
 			[ 'epon-d10g', _('10G EPON (Asymmetric)') ],
 			[ 'gpon', 'GPON' ],
@@ -702,7 +704,7 @@ return view.extend({
 			var ok = !res || res.ok !== false;
 			ui.addNotification(null, E('p', {}, [
 				ok
-					? _('PON configuration saved and applied to BCM6856 driver & OMCI daemon.')
+					? _('PON configuration saved and applied to BCM685xx driver & OMCI daemon.')
 					: _('Configuration saved, but live apply returned: %s').format(res.error || res.message || '')
 			]), ok ? 'info' : 'warning');
 		}).catch(function(err) {

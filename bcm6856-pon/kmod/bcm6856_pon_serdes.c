@@ -595,15 +595,15 @@ static int serdes_bringup_gpon_locked(struct bcm6856_pon_dev *pon)
 	serdes_ensure_rescal_locked(pon);
 
 	/* Quiet non-GPON gearboxes */
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	v = readl(pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 	writel(v & ~WAN_NGPON_RX_CTL_0_RXEN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	       pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
+	v = readl(pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 	writel(v & ~WAN_NGPON_TX_CTL_TXEN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
-	v = readl(pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	       pon->wan_top + wan_top_ngpon_tx_ctl(pon));
+	v = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
 	writel(v & ~WAN_TEN_G_GBOX_CLK_EN,
-	       pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	       pon->wan_top + wan_top_ten_g_gbox(pon));
 
 	v = readl(pon->wan_top + WAN_TOP_GPON_GEARBOX_0);
 	v |= WAN_GPON_GBOX_TXLBE_BIT_ORDER | WAN_GPON_GBOX_RX_16BIT_ORDER |
@@ -615,7 +615,7 @@ static int serdes_bringup_gpon_locked(struct bcm6856_pon_dev *pon)
 	v = (v & ~GENMASK(27, 24)) | (1U << 24);
 	writel(v, pon->wan_top + WAN_TOP_GPON_GEARBOX_2);
 
-	writel(0x00000009U, pon->wan_top + WAN_TOP_SERDES_OVERSAMPLE_CTRL);
+	writel(0x00000009U, pon->wan_top + wan_top_osr_ctrl(pon));
 
 	v = (4U << WAN_MISC_2_RX_OSR_SHIFT) | (7U << WAN_MISC_2_TX_OSR_SHIFT);
 	writel(v, pon->wan_top + WAN_TOP_MISC_2);
@@ -711,43 +711,49 @@ static const struct eagle_pmi_op eagle_xgpon_pre_lock_ops[] = {
 	{ 0x0800U, EAGLE_REG_TX_FED_SUBRATE, 0x0000U, 0x0100U }, /* #35 full-rate */
 	{ 0x0800U, EAGLE_REG_TX_FIR_CTRL,    0x0026U, 0x007fU }, /* #36 TX FIR B1 */
 	{ 0x0800U, EAGLE_REG_TX_DRIVER,      0xa804U, 0xffffU }, /* #37 TX driver */
+};
+
+static const struct eagle_pmi_op eagle_ngpon_pll_rel_ops[] = {
 	{ 0x0800U, EAGLE_REG_CORE_PLL_DP_RST, 0x2000U, 0x2000U }, /* #38 rel PLL0 */
 	{ 0x0900U, EAGLE_REG_CORE_PLL_DP_RST, 0x2000U, 0x2000U }, /* #39 rel PLL1 */
 };
 
 static void reset_ngpon_rx_fifo_locked(struct bcm6856_pon_dev *pon)
 {
+	u32 reg = wan_top_ngpon_rx_ctl_0(pon);
 	u32 v;
 
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	v = readl(pon->wan_top + reg);
 	v = (v & ~GENMASK(27, 24)) | (8U << 24);
 	v |= WAN_NGPON_RX_CTL_0_RSTN | WAN_NGPON_RX_CTL_0_PTR_LD |
 	     WAN_NGPON_RX_CTL_0_SER_FLIP | WAN_NGPON_RX_CTL_0_RXMODE |
 	     WAN_NGPON_RX_CTL_0_RXEN;
-	writel(v, pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	writel(v, pon->wan_top + reg);
 	udelay(5);
 	v &= ~WAN_NGPON_RX_CTL_0_PTR_LD;
-	writel(v, pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	writel(v, pon->wan_top + reg);
 }
 
 static void reset_ngpon_tx_fifo_locked(struct bcm6856_pon_dev *pon)
 {
+	u32 reg = wan_top_ngpon_tx_ctl(pon);
 	u32 v;
 
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	v = readl(pon->wan_top + reg);
 	v = (v & ~(GENMASK(19, 16) | GENMASK(12, 8))) | (8U << 16);
 	v |= WAN_NGPON_TX_CTL_TXEN | WAN_NGPON_TX_CTL_VLD_FLIP |
 	     WAN_NGPON_TX_CTL_SER_FLIP | WAN_NGPON_TX_CTL_VLD_PTR_LD |
 	     WAN_NGPON_TX_CTL_PTR_LD;
-	writel(v, pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	writel(v, pon->wan_top + reg);
 	udelay(5);
 	v &= ~(WAN_NGPON_TX_CTL_VLD_PTR_LD | WAN_NGPON_TX_CTL_PTR_LD);
-	writel(v, pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	writel(v, pon->wan_top + reg);
 }
 
-static int serdes_bringup_xgpon_locked(struct bcm6856_pon_dev *pon)
+static int serdes_bringup_xgpon_locked(struct bcm6856_pon_dev *pon,
+				       bool is_xgspon)
 {
-	u32 v;
+	u32 v, tx_clk = is_xgspon ? 2U : 1U;
 	int ret;
 
 	/* Step B1 — WAN_TOP setup */
@@ -755,27 +761,27 @@ static int serdes_bringup_xgpon_locked(struct bcm6856_pon_dev *pon)
 	serdes_ensure_rescal_locked(pon);
 
 	/* Quiet non-NGPON 10G-EPON gearbox */
-	v = readl(pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	v = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
 	writel(v & ~WAN_TEN_G_GBOX_CLK_EN,
-	       pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	       pon->wan_top + wan_top_ten_g_gbox(pon));
 
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	v = readl(pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 	v &= ~(WAN_NGPON_RX_CTL_0_FRC_HUNT | WAN_NGPON_RX_CTL_0_OUT_FLIP);
-	writel(v, pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	writel(v, pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 
 	/*
 	 * Enable NGPON_GBOX_TX_CTL.TXEN strictly for TX clock/FIFO UBUS safety;
-	 * optical laser emission remains 4-way blocked (GPIO12=0, Soft TX Dis=1,
-	 * FORCE_LBE=0x1, MISC_3.laser_oe=0).
+	 * optical laser emission remains 4-way blocked (tx-power=0, Soft TX Dis=1,
+	 * FORCE_LBE=INACTIVE, MISC_3.laser_oe=0).
 	 */
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	v = readl(pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 	writel(v | WAN_NGPON_TX_CTL_TXEN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	       pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 
-	writel(0x00000006U, pon->wan_top + WAN_TOP_SERDES_OVERSAMPLE_CTRL);
+	writel(0x00000006U, pon->wan_top + wan_top_osr_ctrl(pon));
 
 	v = (2U << WAN_MISC_2_NGPON_RX_CLK_SHIFT) |
-	    (1U << WAN_MISC_2_NGPON_TX_CLK_SHIFT);
+	    (tx_clk << WAN_MISC_2_NGPON_TX_CLK_SHIFT);
 	writel(v, pon->wan_top + WAN_TOP_MISC_2);
 	writel(WAN_SERDES_PLL_CTL_50MHZ, pon->wan_top + WAN_TOP_SERDES_PLL_CTL);
 	serdes_release_misc2_resets_locked(pon, v);
@@ -796,6 +802,19 @@ static int serdes_bringup_xgpon_locked(struct bcm6856_pon_dev *pon)
 	/* Step B2 — Eagle ONU10G Dual-PLL PMI sequence */
 	ret = eagle_pmi_apply_seq_locked(pon, eagle_xgpon_pre_lock_ops,
 					 ARRAY_SIZE(eagle_xgpon_pre_lock_ops));
+	if (ret)
+		return ret;
+
+	/* XGS-PON 10G/10G symmetric uses TX OSR=0 (OSX1 = 9.95328 Gbps) */
+	if (is_xgspon) {
+		ret = pmi_wr_locked(pon, WAN_PMI_LANE_PLL0,
+				    EAGLE_REG_OSR_MODE_CTRL, 0xc000U, 0xffffU);
+		if (ret)
+			return ret;
+	}
+
+	ret = eagle_pmi_apply_seq_locked(pon, eagle_ngpon_pll_rel_ops,
+					 ARRAY_SIZE(eagle_ngpon_pll_rel_ops));
 	if (ret)
 		return ret;
 
@@ -861,15 +880,15 @@ static int serdes_bringup_epon1g_locked(struct bcm6856_pon_dev *pon)
 	serdes_ensure_rescal_locked(pon);
 
 	/* Quiet non-1G-EPON gearboxes */
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	v = readl(pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 	writel(v & ~WAN_NGPON_RX_CTL_0_RXEN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	       pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
+	v = readl(pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 	writel(v & ~WAN_NGPON_TX_CTL_TXEN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
-	v = readl(pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	       pon->wan_top + wan_top_ngpon_tx_ctl(pon));
+	v = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
 	writel(v & ~WAN_TEN_G_GBOX_CLK_EN,
-	       pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	       pon->wan_top + wan_top_ten_g_gbox(pon));
 
 	mem_reb = readl(pon->wan_top + WAN_TOP_MISC_3) & WAN_MISC_3_MEM_REB;
 	writel(0U, pon->wan_top + WAN_TOP_MISC_0);
@@ -897,7 +916,7 @@ static int serdes_bringup_epon1g_locked(struct bcm6856_pon_dev *pon)
 	    (WAN_MISC_3_LASER_MODE_EPON1G << WAN_MISC_3_LASER_MODE_SHIFT);
 	writel(v, pon->wan_top + WAN_TOP_MISC_3);
 
-	writel(0x00000002U, pon->wan_top + WAN_TOP_SERDES_OVERSAMPLE_CTRL);
+	writel(0x00000002U, pon->wan_top + wan_top_osr_ctrl(pon));
 
 	/* Step C2 — Eagle ONU10G PMI sequence */
 	ret = eagle_pmi_apply_seq_locked(pon, eagle_epon1g_pre_lock_ops,
@@ -974,12 +993,12 @@ static int serdes_bringup_epon10g_asym_locked(struct bcm6856_pon_dev *pon)
 	serdes_ensure_rescal_locked(pon);
 
 	/* Quiet NGPON gearboxes */
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	v = readl(pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 	writel(v & ~WAN_NGPON_RX_CTL_0_RXEN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	       pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
+	v = readl(pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 	writel(v & ~WAN_NGPON_TX_CTL_TXEN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	       pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 
 	mem_reb = readl(pon->wan_top + WAN_TOP_MISC_3) & WAN_MISC_3_MEM_REB;
 	writel(0U, pon->wan_top + WAN_TOP_MISC_0);
@@ -1007,14 +1026,14 @@ static int serdes_bringup_epon10g_asym_locked(struct bcm6856_pon_dev *pon)
 	    (WAN_MISC_3_LASER_MODE_EPON10G << WAN_MISC_3_LASER_MODE_SHIFT);
 	writel(v, pon->wan_top + WAN_TOP_MISC_3);
 
-	v = readl(pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	v = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
 	v &= ~GENMASK(10, 5);
 	v |= WAN_TEN_G_GBOX_RX_CGEN_RSTN | WAN_TEN_G_GBOX_TX_CGEN_RSTN |
 	     WAN_TEN_G_GBOX_RX_GBOX_RSTN | WAN_TEN_G_GBOX_TX_GBOX_RSTN |
 	     WAN_TEN_G_GBOX_CLK_EN;
-	writel(v, pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	writel(v, pon->wan_top + wan_top_ten_g_gbox(pon));
 
-	writel(0x00000002U, pon->wan_top + WAN_TOP_SERDES_OVERSAMPLE_CTRL);
+	writel(0x00000002U, pon->wan_top + wan_top_osr_ctrl(pon));
 
 	/* Step D2 — Eagle ONU10G Dual-PLL PMI sequence */
 	ret = eagle_pmi_apply_seq_locked(pon, eagle_epon10g_asym_pre_lock_ops,
@@ -1044,17 +1063,17 @@ static void serdes_park_off_locked(struct bcm6856_pon_dev *pon)
 
 	serdes_set_laser_oe_locked(pon, false);
 
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	v = readl(pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 	writel(v & ~WAN_NGPON_RX_CTL_0_RXEN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	       pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	v = readl(pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 	writel(v & ~WAN_NGPON_TX_CTL_TXEN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+	       pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 
-	v = readl(pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	v = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
 	writel(v & ~WAN_TEN_G_GBOX_CLK_EN,
-	       pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+	       pon->wan_top + wan_top_ten_g_gbox(pon));
 
 	v = readl(pon->wan_top + WAN_TOP_GPON_GEARBOX_0);
 	writel(v | WAN_GPON_GBOX_SW_RST_TXFIFO,
@@ -1114,12 +1133,12 @@ static void serdes_refresh_locked(struct bcm6856_pon_dev *pon)
 		s->gpon_gearbox_status =
 			readl(pon->wan_top + WAN_TOP_GPON_GEARBOX_STATUS);
 		s->ngpon_rx_ctl_0 =
-			readl(pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+			readl(pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 		s->ngpon_tx_ctl =
-			readl(pon->wan_top + WAN_TOP_NGPON_GBOX_TX_CTL);
+			readl(pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 		s->ngpon_status =
-			readl(pon->wan_top + WAN_TOP_NGPON_GBOX_STATUS);
-		s->ten_g_gearbox = readl(pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+			readl(pon->wan_top + wan_top_ngpon_status(pon));
+		s->ten_g_gearbox = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
 		s->serdes_status_0 =
 			readl(pon->wan_top + WAN_TOP_SERDES_STATUS);
 		s->serdes_status_1 = s->gpon_gearbox_status;
@@ -1169,7 +1188,8 @@ static void serdes_refresh_locked(struct bcm6856_pon_dev *pon)
 		s->cdr_locked = !!(s->pmi_cdr_sts & BIT(0)) ||
 				!!(s->serdes_status_0 & WAN_SERDES_STS_RX_LOCK);
 
-		mode_active = (s->auto_probe_mode == BCM6856_PON_MODE_XGPON ||
+		mode_active = (s->auto_probe_mode == BCM6856_PON_MODE_XGSPON ||
+			       s->auto_probe_mode == BCM6856_PON_MODE_XGPON ||
 			       s->auto_probe_mode == BCM6856_PON_MODE_GPON ||
 			       s->auto_probe_mode == BCM6856_PON_MODE_EPON_D10G ||
 			       s->auto_probe_mode == BCM6856_PON_MODE_EPON);
@@ -1193,7 +1213,7 @@ static void serdes_refresh_locked(struct bcm6856_pon_dev *pon)
 		s->bbh_wan_ok = false;
 	}
 
-	if (!bcm6856_xrdp_bpcm_read(BCM6856_BPCM_DEV_WAN,
+	if (!bcm6856_xrdp_bpcm_read(pon_bpcm_dev_wan(pon),
 				    BCM6856_BPCM_WAN_CFG_REG, &bpcm_val))
 		s->bpcm_wan_cfg = bpcm_val;
 }
@@ -1209,10 +1229,11 @@ void bcm6856_pon_serdes_refresh(struct bcm6856_pon_dev *pon)
 }
 
 /* -------------------------------------------------------------------------
- * Mode Configuration Entry Point (xgpon / gpon / epon-d10g / epon / auto / off)
+ * Mode Configuration Entry Point (xgspon / xgpon / gpon / epon-d10g / epon / auto / off)
  * ------------------------------------------------------------------------- */
 
 static const enum bcm6856_pon_mode bcm6856_auto_probe_order[] = {
+	BCM6856_PON_MODE_XGSPON,
 	BCM6856_PON_MODE_XGPON,
 	BCM6856_PON_MODE_EPON_D10G,
 	BCM6856_PON_MODE_GPON,
@@ -1234,7 +1255,10 @@ static int serdes_program_hw_mode_locked(struct bcm6856_pon_dev *pon,
 		ret = serdes_bringup_gpon_locked(pon);
 		break;
 	case BCM6856_PON_MODE_XGPON:
-		ret = serdes_bringup_xgpon_locked(pon);
+		ret = serdes_bringup_xgpon_locked(pon, false);
+		break;
+	case BCM6856_PON_MODE_XGSPON:
+		ret = serdes_bringup_xgpon_locked(pon, true);
 		break;
 	case BCM6856_PON_MODE_EPON:
 		ret = serdes_bringup_epon1g_locked(pon);
@@ -1265,8 +1289,9 @@ int bcm6856_pon_serdes_configure_mode(struct bcm6856_pon_dev *pon,
 	/* Always disarm laser_oe & force LBE inactive before changing PON mode */
 	bcm6856_pon_serdes_set_laser_oe(pon, false);
 
-	/* GN28L97B TX burst driver is 2.5G max: hard-reject XGS-PON 10G US */
-	if (mode == BCM6856_PON_MODE_XGSPON) {
+	/* GN28L97B TX burst driver is 2.5G max: hard-reject XGS-PON on non-XGS SoCs */
+	if (mode == BCM6856_PON_MODE_XGSPON &&
+	    (!pon->soc || !pon->soc->supports_xgspon)) {
 		pon->mac.laser_inhibit_mask |= PON_LASER_INH_HW_MODE_BLOCK;
 		return -EOPNOTSUPP;
 	}
@@ -1355,12 +1380,12 @@ void bcm6856_pon_serdes_lof_fixup(struct bcm6856_pon_dev *pon)
 			    0x0000U, 0x0080U);
 
 	/* 2. Pulse NGPON_GBOX_RX_CTL_0[0] (cfNGponGboxRstN) */
-	v = readl(pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	v = readl(pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 	writel(v & ~WAN_NGPON_RX_CTL_0_RSTN,
-	       pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	       pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 	udelay(5);
 	v |= WAN_NGPON_RX_CTL_0_RSTN;
-	writel(v, pon->wan_top + WAN_TOP_NGPON_GBOX_RX_CTL_0);
+	writel(v, pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
 	pon->serdes.ngpon_rx_ctl_0 = v;
 
 	mutex_unlock(&pon->serdes_lock);
@@ -1376,9 +1401,9 @@ void bcm6856_pon_serdes_lof_fixup(struct bcm6856_pon_dev *pon)
  * and, for EPON sub-blocks, verified EPON_TOP_RESET release bits.
  * ------------------------------------------------------------------------- */
 
-static bool wantypedet_probe_xgpon(struct bcm6856_pon_dev *pon)
+static bool wantypedet_probe_xgpon(struct bcm6856_pon_dev *pon, bool is_xgspon)
 {
-	static const u32 mac_modes[2] = { 0x00U, 0x0cU }; /* XG-PON1 (0), NGPON2 (3) */
+	const u32 mac_modes[2] = { is_xgspon ? 0x04U : 0x00U, 0x0cU }; /* XG-PON1/XGS-PON, NGPON2 */
 	void __iomem *ng = pon->ngpon;
 	bool synced = false;
 	size_t pass;
@@ -1435,12 +1460,17 @@ static bool wantypedet_probe_epon10g_asym(struct bcm6856_pon_dev *pon)
 		return false;
 
 	/* Hold EPON sub-blocks in reset, select 10G DS, then release XPCSRXRST_N */
-	writel(0U, et + EPON_TOP_RESET);
-	msleep(20);
-	writel(0x1U, et + EPON_TOP_CONTROL);
-	writel(EPON_TOP_RST_XPCSRX_N, et + EPON_TOP_RESET);
-	if (!(readl(et + EPON_TOP_RESET) & EPON_TOP_RST_XPCSRX_N))
-		return false;
+	{
+		u32 xpcsrx_rst = pon->soc ? pon->soc->epon_rst_xpcsrx :
+				 EPON_TOP_RST_XPCSRX_N;
+
+		writel(0U, et + EPON_TOP_RESET);
+		msleep(20);
+		writel(0x1U, et + EPON_TOP_CONTROL);
+		writel(xpcsrx_rst, et + EPON_TOP_RESET);
+		if (!(readl(et + EPON_TOP_RESET) & xpcsrx_rst))
+			return false;
+	}
 	msleep(50);
 
 	/* Pass 1: 10G-EPON uncoded (RS-FEC bypassed) */
@@ -1638,8 +1668,11 @@ void bcm6856_pon_serdes_auto_probe_step(struct bcm6856_pon_dev *pon)
 	/* Strict UBUS gate: NEVER touch PON MAC MMIO unless PLL locked & clocked */
 	if (!ret && pon->serdes.mac_clocked && pon->serdes.serdes_pll_lock) {
 		switch (cand) {
+		case BCM6856_PON_MODE_XGSPON:
+			detected = wantypedet_probe_xgpon(pon, true);
+			break;
 		case BCM6856_PON_MODE_XGPON:
-			detected = wantypedet_probe_xgpon(pon);
+			detected = wantypedet_probe_xgpon(pon, false);
 			break;
 		case BCM6856_PON_MODE_EPON_D10G:
 			detected = wantypedet_probe_epon10g_asym(pon);
@@ -1696,21 +1729,34 @@ int bcm6856_pon_serdes_init(struct bcm6856_pon_dev *pon)
 		return -ENODEV;
 
 	/*
-	 * Verify BPCM PMB_ADDR_WAN (0x1013) word 0x10 via shared spinlock.
-	 * NEVER power off 0x1013, leave zones 0..5 untouched, and ALWAYS
-	 * preserve BIT(5) (SGMIIPLUS2 for eth0 2.5G)!
+	 * Verify BPCM PMB_ADDR_WAN (0x1013 on 6856 / 0x010b on 6858) word 0x10.
+	 * On BCM68560: NEVER power off 0x1013 and ALWAYS preserve BIT(5)
+	 * (SGMIIPLUS2 for eth0 2.5G)!
 	 */
-	ret = bcm6856_xrdp_bpcm_read(BCM6856_BPCM_DEV_WAN,
+	ret = bcm6856_xrdp_bpcm_read(pon_bpcm_dev_wan(pon),
 				     BCM6856_BPCM_WAN_CFG_REG, &val);
 	if (!ret) {
 		pon->serdes.bpcm_wan_cfg = val;
-		if (!(val & BCM6856_BPCM_WAN_SGMII_BIT)) {
+		if (pon->soc && pon->soc->soc_id == BCM685XX_PON_SOC_6858 &&
+		    !(val & BIT(26))) {
+			dev_warn(pon->dev,
+				 "BPCM WAN (0x%04x) zone 0 powered OFF (0x%08x); skipping WAN_TOP init\n",
+				 pon_bpcm_dev_wan(pon), val);
+			return -EHOSTDOWN;
+		}
+		if ((!pon->soc || pon->soc->bpcm_wan_has_sgmii) &&
+		    !(val & BCM6856_BPCM_WAN_SGMII_BIT)) {
 			val |= BCM6856_BPCM_WAN_SGMII_BIT;
-			(void)bcm6856_xrdp_bpcm_write(BCM6856_BPCM_DEV_WAN,
+			(void)bcm6856_xrdp_bpcm_write(pon_bpcm_dev_wan(pon),
 						      BCM6856_BPCM_WAN_CFG_REG,
 						      val);
 			pon->serdes.bpcm_wan_cfg = val;
 		}
+	} else if (pon->soc && pon->soc->soc_id == BCM685XX_PON_SOC_6858) {
+		dev_warn(pon->dev,
+			 "BPCM WAN (0x%04x) read failed (%d); skipping WAN_TOP init\n",
+			 pon_bpcm_dev_wan(pon), ret);
+		return -EHOSTDOWN;
 	}
 
 	/* Ensure laser_oe = 0 and FORCE_LBE = INACTIVE before bringing up SerDes */

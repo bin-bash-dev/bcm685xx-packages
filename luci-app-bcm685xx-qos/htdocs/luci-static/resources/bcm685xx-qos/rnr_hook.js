@@ -100,10 +100,13 @@ return baseclass.extend({
 					return _(w.label) + pkts;
 				}).join(' + ');
 
+				var soc = (st && st.soc) || {};
+				var socName = soc.soc_name || 'BCM685xx';
+				var totalCores = Number(soc.num_cores) || (cores.length > 8 ? cores.length : 8);
 				var activeCnt = showSummary
 					? cores.filter(function(c) { return c && c.online && c.clock_on; }).length
 					: -1;
-				var sig = (enabled ? '1' : '0') + '|' + summaryText + '|' + activeCnt;
+				var sig = (enabled ? '1' : '0') + '|' + summaryText + '|' + activeCnt + '|' + totalCores + '|' + socName;
 				if (sig === lastSig)
 					return;
 				lastSig = sig;
@@ -111,7 +114,7 @@ return baseclass.extend({
 				var extraText = null;
 				if (showSummary) {
 					extraText = E('div', { class: 'bcm-qos-note', style: 'margin:4px 0 0' }, [
-						_('BCM68560_B1 XRDP Runner · %d / 8 cores active · NATC + CNPL + QM + L7 DPI + DoS Shield').format(activeCnt)
+						_('%s XRDP Runner · %d / %d cores active · NATC + CNPL + QM + L7 DPI + DoS Shield').format(socName, activeCnt, totalCores)
 					]);
 				}
 
@@ -123,10 +126,10 @@ return baseclass.extend({
 						}, [
 							E('div', { style: 'min-width:0;flex:1 1 280px' }, [
 								E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' }, [
-									E('h3', { class: 'bcm-qos-title', style: 'margin:0' }, [title || _('BCM6856 Hardware Runner Engine')]),
+									E('h3', { class: 'bcm-qos-title', style: 'margin:0' }, [title || _('BCM685xx Hardware Runner Engine')]),
 									badge(enabled ? _('Runner Active') : _('Engine Standby'), enabled ? 'good' : 'warn')
 								]),
-								E('div', { class: 'bcm-qos-note', style: 'margin:4px 0 0;color:var(--bcm-qos-text-2)' }, [summaryText || _('8-Core XRDP Runner Dataplane')]),
+								E('div', { class: 'bcm-qos-note', style: 'margin:4px 0 0;color:var(--bcm-qos-text-2)' }, [summaryText || _('%d-Core XRDP Runner Dataplane').format(totalCores)]),
 								extraText
 							]),
 							E('a', {

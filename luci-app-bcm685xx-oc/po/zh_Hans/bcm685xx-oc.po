@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-bcm685xx-oc\n"
@@ -130,16 +129,16 @@ msgid "Restored stock dynamic 500–1500 MHz (schedutil, boost off) and auto AVS
 msgstr "已恢复原厂动态调频 500–1500 MHz（schedutil，关闭睿频超频）与自动 AVS 电压。"
 
 msgid "Running 128 MiB dual-core SHA-256 bit-exact stability & Turbo Boost verification…"
-msgstr "正在运行 128 MiB 双核 SHA-256 逐位校验与智能睿频触发压测…"
+msgstr "正在运行 128 MiB 多核 SHA-256 逐位校验与睿频稳定性压测…"
 
 msgid "Stability test failed to run"
 msgstr "稳定性压测执行失败"
 
 msgid "Dual-core 128 MiB bit-exact test PASSED at %d MHz (%.1f MB/s, peak %.1f °C)."
-msgstr "双核 128 MiB 逐位校验压测通过：%d MHz · 吞吐 %.1f MB/s · 峰值结温 %.1f °C。"
+msgstr "128 MiB 逐位校验压测通过：%d MHz · 吞吐 %.1f MB/s · 峰值结温 %.1f °C。"
 
 msgid "Dual-core stress test FAILED — digest mismatch or non-zero exit! Lower clock or raise Vcore."
-msgstr "双核压测失败 — 校验摘要不一致或异常退出！请降低上限频率或提高核心电压。"
+msgstr "稳定性压测失败 — 校验摘要不一致或异常退出！请降低上限频率或提高核心电压。"
 
 msgid "CPU %d MHz"
 msgstr "CPU %d MHz"
@@ -190,7 +189,7 @@ msgid "VCO %d MHz · CCI %s MHz · ndiv %s"
 msgstr "VCO %dM · CCI %sM · ndiv %s"
 
 msgid "CPU Load & Turbo Engine"
-msgstr "双核负载与睿频"
+msgstr "CPU 负载与调频引擎"
 
 msgid "Engaged"
 msgstr "睿频已触发"
@@ -340,7 +339,7 @@ msgid "Testing…"
 msgstr "压测中…"
 
 msgid "Run 128 MiB Stress Test"
-msgstr "运行 128 MiB 双核压测"
+msgstr "运行 128 MiB 压测"
 
 msgid "Verdict & Clock"
 msgstr "校验与主频"
@@ -352,7 +351,7 @@ msgid "FAIL"
 msgstr "失败"
 
 msgid "Throughput"
-msgstr "双核吞吐"
+msgstr "多核吞吐"
 
 msgid "%.1f MB/s (%d ms)"
 msgstr "%.1f MB/s（%d ms）"
@@ -379,7 +378,7 @@ msgid "Hard Caps: 1700 MHz / 1034 mV · Isolated: Runner 1400 MHz & 50 MHz timer
 msgstr "硬上限：1700 MHz / 1034 mV · 独立隔离：Runner 1400 MHz 与 50 MHz 晶振定时器"
 
 msgid "Stability Test & Residency Telemetry"
-msgstr "双核压测与主频驻留遥测"
+msgstr "稳定性压测与主频驻留遥测"
 
 msgid "Last Test: PASS"
 msgstr "上次压测：通过"
@@ -391,7 +390,7 @@ msgid "128 MiB Bit-Exact"
 msgstr "128 MiB 逐位校验"
 
 msgid "Validate stability and observe real cpufreq residency distribution"
-msgstr "校验双核稳定性并观察真实 cpufreq 频率驻留占比"
+msgstr "校验多核稳定性并观察真实 cpufreq 频率驻留占比"
 
 msgid "Boot AVS %d mV · Headroom +%d mV · Rec Max %d MHz"
 msgstr "开机 AVS 基准 %d mV · 加压余量 +%d mV · 推荐上限 %d MHz"
@@ -512,3 +511,288 @@ msgstr "PMB 0x0026 · 已锁定"
 
 msgid "Target Voltage"
 msgstr "目标电压"
+
+msgid "CPU Dynamic Scaling & PMC AVS"
+msgstr "CPU 动态调频与 PMC AVS"
+
+msgid "Linux cpufreq (schedutil) BIU N/32 duty-cycle scaling, PMC v2 closed-loop AVS & thermal efficiency analytics"
+msgstr "Linux cpufreq（schedutil）BIU N/32 占空比无毛刺调频、PMC v2 闭环 AVS 与温控能效分析"
+
+msgid "%s · %dC"
+msgstr "%s · %d 核"
+
+msgid "VCO %dM · CCI %sM · Duty %s"
+msgstr "VCO %dM · CCI %sM · 占空比 %s"
+
+msgid "Quad-Core Load & cpufreq"
+msgstr "四核负载与调频"
+
+msgid "Avg %d%%"
+msgstr "平均 %d%%"
+
+msgid "%s · %d transitions · %d–%d MHz"
+msgstr "%s · 切换 %d 次 · %d–%d MHz"
+
+msgid "PVT ADC Rail 1.0D"
+msgstr "PVT ADC 1.0D 核心轨"
+
+msgid "PMC v2 Closed-Loop AVS"
+msgstr "PMC v2 闭环 AVS"
+
+msgid "Thermal Cap: 96°->750 · 102°->375 MHz"
+msgstr "温控限频：96°→750 · 102°→375 MHz"
+
+msgid "Dynamic Frequency & Power Policy"
+msgstr "动态调频与功耗策略"
+
+msgid "Glitch-free BIU N/32 duty-cycle scaling (187–1500 MHz) · Hardware closed-loop PMC v2 AVS"
+msgstr "BIU N/32 占空比无毛刺瞬切（187–1500 MHz）· PMC v2 硬件闭环 AVS"
+
+msgid "Dynamic Scaling (Recommended)"
+msgstr "智能动态调频（推荐）"
+
+msgid "Fixed Frequency"
+msgstr "手动锁定主频"
+
+msgid "Dynamic Turbo Boost Ceiling (Up to %d MHz Hard Cap)"
+msgstr "动态 Turbo 睿频上限（硬上限 %d MHz）"
+
+msgid "Dynamic Scaling Ceiling (%d–%d MHz Stock Steps)"
+msgstr "动态调频最高上限（%d–%d MHz 原厂频点）"
+
+msgid "Quiet Eco Ceiling (Runner Hardware Offload Unaffected)"
+msgstr "节能最高主频（Runner 硬件转发不受影响）"
+
+msgid "Fixed Clock Frequency (%d–%d MHz)"
+msgstr "手动锁定主频（%d–%d MHz）"
+
+msgid "Snapped to hardware clock step: %d MHz"
+msgstr "已对齐硬件频点：%d MHz"
+
+msgid "Range %d–%d MHz (kernel sysfs bounds)"
+msgstr "可用范围 %d–%d MHz（内核 sysfs 约束）"
+
+msgid "Leave off while testing; reboot falls back to stock %d–%d MHz."
+msgstr "调试阶段建议关闭，断电重启即可回到原厂 %d–%d MHz。"
+
+msgid "Skips persisted scaling profile automatically if last reset was HW_WDT."
+msgstr "若上次重启为 HW_WDT 触发，下次开机自动跳过持久化调频配置。"
+
+msgid "PMC v2 AVS %d mV"
+msgstr "PMC v2 AVS %d mV"
+
+msgid "Fixed %d MHz · BIU Duty %s · VCO 3000 MHz · CCI 750 MHz · %s"
+msgstr "锁定 %d MHz · BIU 占空比 %s · VCO 3000 MHz · CCI 750 MHz · %s"
+
+msgid "Dynamic %d–%d MHz (%s) · PMC v2 AVS %d mV · Glitch-Free N/32 Scaling"
+msgstr "动态 %d–%d MHz（%s）· PMC v2 AVS %d mV · BIU N/32 无毛刺调频"
+
+msgid "Quad-Core Stress Test & Residency Telemetry"
+msgstr "四核压测与主频驻留遥测"
+
+msgid "Validate 4-core stability and observe real cpufreq residency distribution"
+msgstr "校验四核稳定性并观察真实 cpufreq 频率驻留占比"
+
+msgid "Parallel %d×64 MiB (%d MiB) SHA-256 bit-exact test across all %d Brahma-B53 cores to verify CPU/L2/CCI-400 integrity."
+msgstr "全核并行 %d×64 MiB（共 %d MiB）SHA-256 逐位校验，满载检测 %d 核 Brahma-B53 与 L2/CCI-400 完整性。"
+
+msgid "Run %d MiB Stress Test"
+msgstr "运行 %d MiB 全核压测"
+
+msgid "%d MiB Bit-Exact"
+msgstr "%d MiB 逐位校验"
+
+msgid "All-Core Throughput"
+msgstr "全核吞吐"
+
+msgid "Thermal Ladder & Hardware Guards"
+msgstr "温控阶梯与硬件护盾"
+
+msgid "Thermal Step-Down: 82°->1650 · 86°->1600 · 90°->1500 · 96°->750 · 102°->500 MHz"
+msgstr "温控阶梯：82°→1650 · 86°→1600 · 90°→1500 · 96°→750 · 102°→500 MHz"
+
+msgid "Thermal Step-Down: 96°->750 · 102°->375 MHz (auto-recovers on cooldown)"
+msgstr "温控阶梯：96°→750 · 102°→375 MHz（降温后自动恢复满频）"
+
+msgid "Isolated: Runner packet engine & 50 MHz arch timer unaffected by CPU scaling"
+msgstr "时钟隔离：Runner 硬件转发引擎与 50 MHz 晶振定时器不受 CPU 调频影响"
+
+msgid "Closed-Loop Hardware AVS"
+msgstr "硬件闭环 AVS"
+
+msgid "Hardware Closed-Loop AVS"
+msgstr "PMC v2 硬件闭环 AVS"
+
+msgid "Stock AVS Duty-Cycle Scaling"
+msgstr "原厂闭环 AVS · BIU 占空比调频"
+
+msgid "Stock AVS · %d OPPs (<= %d MHz)"
+msgstr "原厂 AVS · %d 频点 (<= %d MHz)"
+
+msgid "PVT 1.0D %d mV · %d-step N/32 Duty-Cycle Scaling · Max %d MHz"
+msgstr "PVT 1.0D %d mV · %d 档 N/32 占空比调频 · 最高 %d MHz"
+
+msgid "PMC v2 Closed-Loop AVS, N/32 Scaling & Power Curve"
+msgstr "PMC v2 闭环 AVS、N/32 频率表与功耗曲线"
+
+msgid "Managed autonomously by PMC v2 closed-loop AVS and BIU N/32 duty-cycle steps · Relative power & efficiency normalized to stock 1500 MHz"
+msgstr "由 PMC v2 硬件闭环 AVS 与 BIU N/32 占空比自主调度 · 相对功耗与能效比以标称 1500 MHz 归一化为 1.00x / 100%"
+
+msgid "Closed-Loop AVS & Relative Power Curve"
+msgstr "闭环 AVS 电压与相对功耗曲线"
+
+msgid "187–1500 MHz runs under hardware closed-loop PMC v2 AVS (~100% CPU energy efficiency); BIU N/32 duty-cycle scaling drops idle power and SoC temperature without PLL relock."
+msgstr "187–1500 MHz 全频段由 PMC v2 硬件闭环 AVS 维持最佳电压（CPU 满能效）；通过 BIU N/32 占空比瞬时降频，无需重锁 PLL 即可显著降低空闲功耗与结温。"
+
+msgid "Hardware N/32 Scaling & Power Table (%d OPPs)"
+msgstr "硬件 N/32 调频与功耗表（%d 频点）"
+
+msgid "Hardware V/F & Efficiency Table (%d OPPs)"
+msgstr "硬件 V/F 压频与能效表（%d 频点）"
+
+msgid "Duty (N/32)"
+msgstr "占空比"
+
+msgid "AVS Vcore"
+msgstr "AVS 电压"
+
+msgid "Low-Level BIU_PLL, PMC & PVT Hardware Telemetry"
+msgstr "底层 BIU_PLL、PMC 与 PVT 硬件遥测"
+
+msgid "BIU Duty-Cycle Pattern (PMB 0x001f)"
+msgstr "BIU 占空比控制（PMB 0x001f）"
+
+msgid "PMC v2 DQM Firmware"
+msgstr "PMC v2 DQM 固件"
+
+msgid "DQM Online · Rev %s"
+msgstr "DQM 邮箱在线 · 版本 %s"
+
+msgid "DQM Offline"
+msgstr "DQM 离线"
+
+msgid "BIU_PLL (PMB %s) & PMC v2 DQM"
+msgstr "BIU_PLL（PMB %s）与 PMC v2 DQM"
+
+msgid "BIU_PLL (PMB %s) & Maestro PMC"
+msgstr "BIU_PLL（PMB %s）与 Maestro PMC"
+
+msgid "PVT ADC Voltage Rails"
+msgstr "PVT ADC 电源轨遥测"
+
+msgid "PMB %s · Locked"
+msgstr "PMB %s · 已锁定"
+
+msgid "Running %d MiB %d-core SHA-256 bit-exact stability verification…"
+msgstr "正在运行 %d MiB（%d 核）SHA-256 逐位校验稳定性压测…"
+
+msgid "%d-core %d MiB bit-exact test PASSED at %d MHz (%.1f MB/s, peak %.1f °C)."
+msgstr "%d 核 %d MiB 逐位校验压测通过：%d MHz · 吞吐 %.1f MB/s · 峰值结温 %.1f °C。"
+
+msgid "Multi-core stress test FAILED — digest mismatch or non-zero exit! Lower clock or raise Vcore."
+msgstr "多核压测失败 — 校验摘要不一致或异常退出！请降低频率上限或检查供电散热。"
+
+msgid "Applying CPU cpufreq scaling profile…"
+msgstr "正在应用 CPU 动态调频配置…"
+
+msgid "Restoring stock dynamic %d–1500 MHz (schedutil) and auto AVS…"
+msgstr "正在恢复原厂动态调频 %d–1500 MHz（schedutil）与自动 AVS 电压…"
+
+msgid "Restored stock dynamic %d–1500 MHz (schedutil) and auto AVS voltage."
+msgstr "已恢复原厂动态调频 %d–1500 MHz（schedutil）与自动 AVS 电压。"
+
+msgid "Linux cpufreq (schedutil) frequency scaling, dynamic Turbo Boost, PMC AVS & V/F efficiency analytics"
+msgstr "Linux 标准 cpufreq（schedutil）无毛刺调频、动态睿频、PMC 闭环 AVS 与 V/F 能效分析"
+
+msgid "Manual"
+msgstr "手动"
+
+msgid "Last reboot was caused by HW_WDT. Persisted Turbo/overclock was automatically skipped and CPU stayed safely at stock %d–1500 MHz."
+msgstr "上次重启由硬件看门狗（HW_WDT）触发，开机已自动跳过持久化的睿频/超频配置，安全回退至原厂 %d–1500 MHz。"
+
+msgid "Dismiss"
+msgstr "忽略"
+
+msgid "Fixed Clock Frequency"
+msgstr "固定主频"
+
+msgid "Leave off while testing; reboot falls back to stock scaling."
+msgstr "测试阶段建议关闭；重启后将自动回退至原厂动态调频。"
+
+msgid "Parallel multi-core 64 MiB/core SHA-256 bit-exact test to verify CPU/L2/CCI-400 stability under full load."
+msgstr "多核并行每核 64 MiB SHA-256 逐位校验压测，用于验证满载下 CPU / L2 / CCI-400 数据完整性与稳定性。"
+
+msgid "Thermal Step-Down: 82°->1650 · 86°->1600 · 90°->1500 · 96°->750 · 102°->min"
+msgstr "高温阶梯降频：82°→1650 · 86°→1600 · 90°→1500 · 96°→750 · 102°→最低档"
+
+msgid "Hardware V/F & Efficiency Table"
+msgstr "硬件 V/F 压频与能效表"
+
+msgid "Persist up to %d MHz across reboots? Run the multi-core stability test first. If a hardware watchdog reset occurs, the anti-bootloop guard will automatically fall back to stock %d–1500 MHz."
+msgstr "确定要在每次开机时自动启用最高 %d MHz 的睿频/超频吗？建议先通过多核稳定性压测。如发生硬件看门狗复位，防变砖护盾将在下次开机自动回退至原厂 %d–1500 MHz。"
+
+msgid "Failed to dismiss watchdog notice"
+msgstr "关闭看门狗提醒失败"
+
+msgid "External Fixed 1.0D Buck"
+msgstr "外部固定 1.0D 供电"
+
+msgid "Base N/32 (0-dip)"
+msgstr "基础 N/32 占空比区（零停顿）"
+
+msgid "Linux cpufreq (schedutil) BIU N/32 base scaling, 1.7 GHz BIU_PLL PL2 Dynamic Turbo & external 1.0D power telemetry"
+msgstr "Linux cpufreq（schedutil）BIU N/32 无毛刺基础调频、1.7 GHz BIU_PLL PL2 智能睿频与外部 1.0D 供电遥测"
+
+msgid "Fixed Ext Buck"
+msgstr "外部固定 Buck"
+
+msgid "AVS Strap Off"
+msgstr "AVS 硬件关闭"
+
+msgid "External Fixed Buck · AVS Strap Off"
+msgstr "外部固定 1.0D Buck · AVS 硬件关闭"
+
+msgid "BIU N/32 glitch-free scaling (187–1500 MHz) · Hysteresis-gated BIU_PLL PL2 Turbo up to 1700 MHz"
+msgstr "基础区 BIU N/32 瞬切（187–1500 MHz）· 重载 BIU_PLL PL2 睿频最高 1700 MHz"
+
+msgid "Fixed 1.0D %d mV"
+msgstr "外部固定 1.0D %d mV"
+
+msgid "Dynamic %d–%d MHz (%s) · %s · Glitch-Free N/32 Scaling"
+msgstr "动态 %d–%d MHz（%s）· %s · BIU N/32 无毛刺调频"
+
+msgid "Thermal Step-Down: 82°->1650 · 86°->1600 · 90°->1500 · 96°->750 · 102°->375 MHz"
+msgstr "温控阶梯：82°→1650 · 86°→1600 · 90°→1500 · 96°→750 · 102°→375 MHz"
+
+msgid "Hardware BIU N/32 & PL2 Turbo Table (%d OPPs)"
+msgstr "硬件 BIU N/32 与 PL2 睿频表（%d 频点）"
+
+msgid "Duty / ndiv"
+msgstr "占空比 / ndiv"
+
+msgid "1.0D Vcore"
+msgstr "1.0D 核心电压"
+
+msgid "BIU_PLL PL2 Turbo, N/32 Scaling & External 1.0D Power Curve"
+msgstr "BIU_PLL PL2 睿频、N/32 调频与外部 1.0D 功耗曲线"
+
+msgid "187–1500 MHz BIU N/32 base scaling + 1525–1700 MHz BIU_PLL PL2 Turbo on external fixed 1.0D buck · Normalized to 1500 MHz"
+msgstr "187–1500 MHz BIU N/32 基础调频 + 1525–1700 MHz BIU_PLL PL2 睿频（外部固定 1.0D 供电）· 以 1500 MHz 归一化"
+
+msgid "Fixed 1.0D Voltage & Relative Power Curve"
+msgstr "外部固定 1.0D 电压与相对功耗曲线"
+
+msgid "187–1500 MHz uses glitch-free BIU N/32 scaling; 1525–1700 MHz steps BIU_PLL VCO at fixed ~966 mV (linear power scaling, ~100% CMOS efficiency)."
+msgstr "187–1500 MHz 采用无毛刺 BIU N/32 占空比调频；1525–1700 MHz 在外部固定约 966 mV 下平滑步进 BIU_PLL VCO（功耗随频率线性变化，CMOS 能效保持约 100%）。"
+
+msgid "Fixed 1.0D · %d OPPs (<= %d MHz)"
+msgstr "固定 1.0D · %d 频点 (<= %d MHz)"
+
+msgid "External 1.0D %d mV · 9× N/32 Base + 8× PL2 Turbo · Max %d MHz"
+msgstr "外部 1.0D %d mV · 9 档 N/32 基础 + 8 档 PL2 睿频 · 最高 %d MHz"
+
+msgid "External Fixed 1.0D Buck (AVS Strap Off)"
+msgstr "外部固定 1.0D Buck（AVS 硬件关闭）"
+
+msgid "DQM Online · Rev %s · AVS Strap Off"
+msgstr "DQM 邮箱在线 · 版本 %s · AVS 硬件关闭"

@@ -604,7 +604,7 @@ return view.extend({
 				kpi3Val, kpi3Sub1, kpi3Sub2
 			]),
 			E('div', { 'class': 'mw-kpi' }, [
-				E('div', { 'class': 'mw-kpi-label' }, _('BCM6856 NATC Hardware Offload (0% CPU)')),
+				E('div', { 'class': 'mw-kpi-label' }, _('BCM685xx NATC Hardware Offload (0% CPU)')),
 				kpi4Val, kpi4Sub, kpi4Badges
 			])
 		]);
@@ -1483,7 +1483,7 @@ return view.extend({
 		});
 		var synergyCard = E('div', { 'class': 'mw-card' }, [
 			E('div', { 'class': 'mw-card-head' }, [
-				E('h3', { 'class': 'mw-card-title' }, _('BCM6856 Ecosystem & Transparent Proxy Synergy')),
+				E('h3', { 'class': 'mw-card-title' }, _('BCM685xx Ecosystem & Transparent Proxy Synergy')),
 				E('div', { 'class': 'mw-actions' }, [
 					E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/network/bcm685xx_multiwan/services') }, _('Configure Services')),
 					hasAccelUi ? E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/network/bcm6856_accel/offload') }, _('HW Offload')) : '',
@@ -1848,7 +1848,7 @@ return view.extend({
 						]);
 					}))
 				])
-			]) : E('div', { 'class': 'mw-empty' }, _('No live flows discovered yet (populated from conntrack, BCM6856 NATC hardware flows, and Runner Core 2 L7 DPI).'));
+			]) : E('div', { 'class': 'mw-empty' }, _('No live flows discovered yet (populated from conntrack, BCM685xx NATC hardware flows, and Runner Core 2 L7 DPI).'));
 		}
 
 		var learnCard = E('div', { 'class': 'mw-card' }, [
@@ -1891,7 +1891,7 @@ return view.extend({
 				{ id: 'rules', label: _('ip -4/-6 rule'), cmd: '$ ip -4 rule show && ip -6 rule show' },
 				{ id: 'tables', label: _('Policy Tables (120–149)'), cmd: '$ ip route show table 120..149' },
 				{ id: 'nft', label: _('Live nftables Table'), cmd: '$ nft list table inet bcm685xx_mwan' },
-				{ id: 'natc', label: _('BCM6856 NATC / TCAM'), cmd: '$ cat /sys/kernel/bcm6856_rnr/{natc_status,tcam_rules} /sys/kernel/debug/bcm6856_rnr/natc_ctrs' }
+				{ id: 'natc', label: _('BCM685xx NATC / TCAM'), cmd: '$ cat /sys/kernel/bcm6856_rnr/{natc_status,tcam_rules} /sys/kernel/debug/bcm6856_rnr/natc_ctrs' }
 			];
 			var pipeWrap;
 			var termPane;
@@ -2280,7 +2280,7 @@ return view.extend({
 						E('div', { 'class': 'mw-eyebrow' }, isPro ? _('Pro Mode · Optical Gateway Control Plane') : _('Consumer Scene Mode · Multi-Broadband Overview')),
 						E('h2', {}, isPro ? _('Multi-WAN Visual Dashboard & Hardware Cockpit') : _('Multi-Broadband Live Status & Smart Auto-Pilot')),
 						E('p', { 'class': 'mw-subtitle' }, isPro
-							? _('Real-time multi-line throughput, smart session persistence, P2P aggregation, 8-stage kernel pipeline inspector, 1D-TCN forecasting, and 0% CPU BCM6856 NATC hardware offload.')
+							? _('Real-time multi-line throughput, smart session persistence, P2P aggregation, 8-stage kernel pipeline inspector, 1D-TCN forecasting, and 0% CPU BCM685xx NATC hardware offload.')
 							: _('Live broadband speeds, visual traffic flow, automatic app trial optimization, and zero-CPU ASIC hardware acceleration at a glance.'))
 					]),
 					E('div', { 'class': 'mw-header-pin' }, [ modeSwitch ])

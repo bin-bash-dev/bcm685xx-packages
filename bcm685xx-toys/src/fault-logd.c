@@ -56,7 +56,7 @@
 #define KMSG_RING_CAP           48
 #define KMSG_SNAP_LINES         20
 #define KMSG_LINE_MAX           320
-#define MAX_RNR_CORES           8
+#define MAX_RNR_CORES           16
 
 enum fault_cat {
 	CAT_NONE = 0,
@@ -133,6 +133,7 @@ struct pon_sysfs_snap {
 	int rx_power_mdbm;
 	int tx_power_mdbm;
 	char alarm_flags[16];
+	char trx_part[32];
 };
 
 struct xrdp_rnr_snap {
@@ -689,6 +690,8 @@ static void read_pon_sysfs_snap(struct pon_sysfs_snap *out)
 
 			if (strcmp(tok, "present") == 0)
 				present_flag = (strcmp(eq, "1") == 0);
+			else if (strcmp(tok, "part") == 0)
+				snprintf(out->trx_part, sizeof(out->trx_part), "%s", eq);
 			else if (strcmp(tok, "temperature_mc") == 0 && parse_i32_str(eq, &temp_mc))
 				got_temp = true;
 			else if (strcmp(tok, "rx_power_mdbm") == 0)
@@ -748,18 +751,25 @@ static void read_xrdp_rnr_snap(struct xrdp_rnr_snap *out)
 		}
 	}
 
-	/* 2. /sys/kernel/bcm6856_rnr/cores_detail */
+	/* 2. /sys/kernel/debug/bcm6856_rnr/cores_detail (fallback sysfs) */
 	{
-		FILE *fp = fopen(SYS_RNR_DIR "/cores_detail", "r");
+		FILE *fp = fopen(DBG_RNR_DIR "/cores_detail", "r");
 		char line[1024];
 
+		if (!fp)
+			fp = fopen(SYS_RNR_DIR "/cores_detail", "r");
 		if (fp) {
 			while (fgets(line, sizeof(line), fp)) {
-				if (strncmp(line, "core", 4) != 0 ||
-				    line[4] < '0' || line[4] > '7')
-					continue;
-				int cid = line[4] - '0';
+				char *endp = NULL;
+				unsigned long cid;
 				char *save = NULL;
+
+				if (strncmp(line, "core", 4) != 0)
+					continue;
+				cid = strtoul(line + 4, &endp, 10);
+				if (endp == line + 4 || (*endp != ' ' && *endp != '\t') ||
+				    cid >= MAX_RNR_CORES)
+					continue;
 
 				out->cores_present = true;
 				for (char *tok = strtok_r(line, " \t\r\n", &save);
@@ -1056,7 +1066,8 @@ static void read_thermal_snap(struct thermal_snap *out,
 			} else {
 				snprintf(nbuf, sizeof(nbuf), "hwmon");
 			}
-			if (!out->has_soc_mc && strstr(nbuf, "bcm6856") != NULL &&
+			if (!out->has_soc_mc &&
+			    (strstr(nbuf, "bcm6856") != NULL || strstr(nbuf, "bcm6858") != NULL) &&
 			    mc > -50000 && mc < 150000) {
 				out->has_soc_mc = true;
 				out->soc_mc = mc;
@@ -1073,11 +1084,12 @@ static void read_thermal_snap(struct thermal_snap *out,
 		thermal_consider(out, sys_in->pvt_die_mc, "bcm6856_pvt");
 	}
 
-	/* 4. Optical BOSA transceiver (GN28L97B) temperature */
+	/* 4. Optical transceiver (BOSA / SFP+) temperature */
 	if (pon_in && pon_in->has_bosa_temp) {
 		out->has_bosa_mc = true;
 		out->bosa_mc = pon_in->bosa_temp_mc;
-		thermal_consider(out, pon_in->bosa_temp_mc, "GN28L97B");
+		thermal_consider(out, pon_in->bosa_temp_mc,
+				 pon_in->trx_part[0] ? pon_in->trx_part : "Optical");
 	}
 }
 
@@ -1141,7 +1153,8 @@ static bool classify_kmsg(int level, const char *msg,
 	    has_ci(msg, "HW LAN LED offload active") ||
 	    has_ci(msg, "Dying Gasp armed") ||
 	    has_ci(msg, "BPCM domain ") ||
-	    has_ci(msg, "verified GN28L97B NVMEM calibration"))
+	    has_ci(msg, "verified GN28L97B NVMEM calibration") ||
+	    (has_ci(msg, "good PEBs:") && has_ci(msg, "corrupted PEBs: 0")))
 		return false;
 
 	/* Hard kernel faults (any subsystem). */
@@ -1170,8 +1183,9 @@ static bool classify_kmsg(int level, const char *msg,
 		return true;
 	}
 
-	/* BCM6856 PON / BOSA / SerDes anomalies. */
+	/* BCM685xx PON / Optical / SerDes anomalies. */
 	if (has_ci(msg, "bcm6856_pon") || has_ci(msg, "bcm6856-pon") ||
+	    has_ci(msg, "bcm6858_pon") || has_ci(msg, "bcm6858-pon") ||
 	    has_ci(msg, "gn28l97b") || has_ci(msg, "bosa_calibration") ||
 	    has_ci(msg, "laser_tx_allow") || has_ci(msg, "pon0:")) {
 		if (has_ci(msg, "rogue") || has_ci(msg, "tx_fault") ||
@@ -1191,9 +1205,11 @@ static bool classify_kmsg(int level, const char *msg,
 		}
 	}
 
-	/* BCM6856 XRDP / Runner / NATC / FPM / SBPM anomalies. */
+	/* BCM685xx XRDP / Runner / NATC / FPM / SBPM anomalies. */
 	if (has_ci(msg, "bcm6856_xrdp") || has_ci(msg, "bcm6856_natc") ||
-	    has_ci(msg, "bcm6856_rnr") || has_ci(msg, "xrdp")) {
+	    has_ci(msg, "bcm6856_rnr") || has_ci(msg, "bcm6858_rnr") ||
+	    has_ci(msg, "bcm6856-rnr-offload") || has_ci(msg, "bcm6858_xrdp") ||
+	    has_ci(msg, "bcm6858_natc") || has_ci(msg, "xrdp")) {
 		if (has_ci(msg, "sbpm") || has_ci(msg, "fpm")) {
 			if (has_ci(msg, "fail") || has_ci(msg, "err") ||
 			    has_ci(msg, "empty") || has_ci(msg, "ovrfl") ||
@@ -1215,9 +1231,11 @@ static bool classify_kmsg(int level, const char *msg,
 		}
 	}
 
-	/* BCM6856 Platform / PVT Thermal / CCI-400 / BPCM anomalies. */
+	/* BCM685xx Platform / PVT Thermal / CCI-400 / BPCM anomalies. */
 	if (has_ci(msg, "bcm6856_sys") || has_ci(msg, "bcm6856-soc") ||
-	    has_ci(msg, "bcm6856_pvt") || has_ci(msg, "thermal_zone")) {
+	    has_ci(msg, "bcm6856_pvt") || has_ci(msg, "bcm6858_sys") ||
+	    has_ci(msg, "bcm6858-soc") || has_ci(msg, "bcm6858_pvt") ||
+	    has_ci(msg, "bcm6858_pmc") || has_ci(msg, "thermal_zone")) {
 		if (has_ci(msg, "critical temperature") || has_ci(msg, "shutting down") ||
 		    has_ci(msg, "overheat") || has_ci(msg, "thermal trip")) {
 			*out_cat = CAT_THERMAL;
@@ -1247,14 +1265,19 @@ static bool classify_kmsg(int level, const char *msg,
 	/* NAND / UBI / UBIFS / ECC storage anomalies. */
 	if (has_ci(msg, "ubi") || has_ci(msg, "ubifs") ||
 	    has_ci(msg, "brcmnand") || has_ci(msg, "mtd")) {
+		bool real_corrupt = has_ci(msg, "corrupt") && !has_ci(msg, "corrupted PEBs: 0");
+		bool benign_ro = has_ci(msg, "attach in read-only") ||
+				 has_ci(msg, "read-only ubi device") ||
+				 has_ci(msg, "write-protected");
+		bool real_ro = has_ci(msg, "read-only") && !benign_ro;
 		if (has_ci(msg, "uncorrectable") || has_ci(msg, "ecc error") ||
-		    has_ci(msg, "ecc fail") || has_ci(msg, "corrupt") ||
-		    has_ci(msg, "read-only") || has_ci(msg, "i/o error") ||
+		    has_ci(msg, "ecc fail") || real_corrupt ||
+		    real_ro || has_ci(msg, "i/o error") ||
 		    has_ci(msg, "bad block") || has_ci(msg, "scrub fail") ||
 		    (has_ci(msg, "error") && level <= 3)) {
 			*out_cat = CAT_FLASH_UBI;
-			*out_sev = (has_ci(msg, "uncorrectable") || has_ci(msg, "corrupt") ||
-				    has_ci(msg, "read-only") || level <= 3) ? SEV_ERR : SEV_WARN;
+			*out_sev = (has_ci(msg, "uncorrectable") || real_corrupt ||
+				    real_ro || level <= 3) ? SEV_ERR : SEV_WARN;
 			return true;
 		}
 	}
@@ -1545,7 +1568,7 @@ static char *build_incident_json(struct daemon_state *st, uint64_t id,
 			fsum += xrdp.core_faults[i];
 		if (!first) fputc(',', fp);
 		first = 0;
-		fprintf(fp, "\"cores_online_mask\":\"0x%02x\",\"cores_powered_mask\":\"0x%02x\","
+		fprintf(fp, "\"cores_online_mask\":\"0x%04x\",\"cores_powered_mask\":\"0x%04x\","
 			"\"rnr_faults_total\":%" PRIu64,
 			xrdp.cores_online_mask, xrdp.cores_powered_mask, fsum);
 	}
@@ -1919,8 +1942,11 @@ static void poll_sysfs_anomalies(struct daemon_state *st, bool baseline_only)
 				pending_add_delta(&st->pend, "pon_safety_trips", d, NULL);
 			}
 			if (pon.tx_fault && !st->prev_pon.tx_fault) {
-				pending_raise(st, CAT_PON_OPTICAL, SEV_CRIT, "pon_tx_fault",
-					      "GN28L97B optical TX fault asserted");
+				char msg[160];
+				snprintf(msg, sizeof(msg),
+					 "%s optical TX fault asserted",
+					 pon.trx_part[0] ? pon.trx_part : "Optical");
+				pending_raise(st, CAT_PON_OPTICAL, SEV_CRIT, "pon_tx_fault", msg);
 				pending_add_delta(&st->pend, "pon_tx_fault", 1, NULL);
 			}
 			if (pon.rogue_alarm && !st->prev_pon.rogue_alarm) {
@@ -1936,7 +1962,8 @@ static void poll_sysfs_anomalies(struct daemon_state *st, bool baseline_only)
 			if (pon.critical_alarm && !st->prev_pon.critical_alarm) {
 				char msg[160];
 				snprintf(msg, sizeof(msg),
-					 "GN28L97B SFF-8472 critical alarm (flags=%.15s)",
+					 "%s SFF-8472 critical alarm (flags=%.15s)",
+					 pon.trx_part[0] ? pon.trx_part : "Optical",
 					 pon.alarm_flags[0] ? pon.alarm_flags : "n/a");
 				pending_raise(st, CAT_PON_OPTICAL, SEV_ERR, "pon_critical_alarm", msg);
 				pending_add_delta(&st->pend, "pon_critical_alarm", 1, NULL);
@@ -2064,7 +2091,7 @@ static void poll_sysfs_anomalies(struct daemon_state *st, bool baseline_only)
 		st->prev_sys = sysp;
 	}
 
-	/* 4. Thermal trip guard (PVT SoC Die + GN28L97B BOSA, 5 C hysteresis) */
+	/* 4. Thermal trip guard (PVT SoC Die + Optical Transceiver, 5 C hysteresis) */
 	if (st->cfg.thermal_warn_mc > 0) {
 		read_thermal_snap(&th, &sysp, &pon);
 		if (th.present) {

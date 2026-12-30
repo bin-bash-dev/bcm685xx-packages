@@ -521,8 +521,8 @@ return view.extend({
 
 		return [
 			pon.rows([
-				[ _('GPIO 12 (TX_EN)'), gpioStr ],
-				[ _('GN28L97B Soft TX Disable'), softDisStr ],
+				[ _('TX Enable GPIO'), gpioStr ],
+				[ _('Optical Soft TX Disable'), softDisStr ],
 				[ _('WAN_TOP laser_oe'), oeStr ],
 				[ _('Rogue ONU Alarm'), pon.badge(pon.flag(st.rogue_alarm) ? _('Active') : _('Alarm Clear'), pon.flag(st.rogue_alarm) ? 'danger' : 'good') ],
 				[ _('TX Block Reason'), pon.fmtBlockReason(lsr.blockReason) ],
@@ -564,11 +564,14 @@ return view.extend({
 			? _('ubi_factory primary · DDMI available')
 			: _('ubi_factory NVMEM calibration status');
 
+		var rnrCluster = rnr.cluster || {};
+		var rnrCores = Number(rnrCluster.cores_total || 0) || (/6858/.test(String(st.soc_name || rnrCluster.soc || '')) ? 16 : 8);
+		var is6858 = rnrCores >= 16 || /6858/.test(String(st.soc_name || rnrCluster.soc || ''));
 		var rnrLoaded = !!rnr.driver_loaded;
 		var rnrActive = rnrLoaded && !!rnr.enabled && (!!fp.enabled || !!natc.tables_ready);
 		var rnrVal = !rnrLoaded ? _('Unavailable') : (rnrActive ? _('NATC Fastpath') : _('Disabled'));
 		var rnrHint = rnrLoaded
-			? _('8-Core GEN4 · %s hits / %s flows').format(pon.fmtCompactNum(fp.hits || 0), pon.value(natc.active_flows || 0))
+			? _('%d-Core GEN4 · %s hits / %s flows').format(rnrCores, pon.fmtCompactNum(fp.hits || 0), pon.value(natc.active_flows || 0))
 			: _('bcm6856-rnr-offload not loaded');
 
 		var rxTxStr = pon.fmtDbm(opt.rx_power_dbm) + ' / ' + pon.fmtDbm(opt.tx_power_dbm);
@@ -583,7 +586,7 @@ return view.extend({
 			pon.tile(_('Active Protocol'), protoTileVal, protoTileHint),
 			pon.tile(_('Optical Temperature'), pon.fmtTemp(opt.temperature_c), _('From A2h 0x60/0x61')),
 			pon.tile(_('Rx / Tx Power'), rxTxStr, 'A2h 0x66~0x69'),
-			pon.tile(_('Optical TX'), lsr.emitting ? _('Allowed') : _('Shut Off'), 'GPIO 12 · A2h 0x6E · laser_oe'),
+			pon.tile(_('Optical TX'), lsr.emitting ? _('Allowed') : _('Shut Off'), is6858 ? 'GPIO 52 · A2h 0x6E · laser_oe' : 'GPIO 12 · A2h 0x6E · laser_oe'),
 			pon.tile(_('Optical Calibration'), calStatus, calHint),
 			pon.tile(_('Runner Hardware Offload'), rnrVal, rnrHint)
 		]);

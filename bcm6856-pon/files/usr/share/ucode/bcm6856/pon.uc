@@ -15,8 +15,18 @@ export const OMCI_STATUS_PATH = '/var/run/bcm6856-pon-omci.json';
 export const MIB_DUMP_PATH = '/var/run/bcm6856-pon-mib-dump.json';
 export const EVENT_LOG_PATH = '/var/run/bcm6856-pon-events.log';
 export const EVENT_LOCK_PATH = '/var/lock/bcm6856-pon-events.lock';
-export const LED_PON_PATH = '/sys/class/leds/green:pon';
-export const LED_LOS_PATH = '/sys/class/leds/red:los';
+function detect_led_path(candidates) {
+	for (let p in candidates) {
+		let st = fs.stat(p);
+		if (st && st.type == 'directory')
+			return p;
+	}
+	return candidates[0];
+}
+
+export const LED_PON_PATH = detect_led_path([ '/sys/class/leds/green:pon', '/sys/class/leds/green:line' ]);
+export const LED_LOS_PATH = detect_led_path([ '/sys/class/leds/red:los', '/sys/class/leds/red:alarm' ]);
+export const LED_WAN_PATH = '/sys/class/leds/green:wan';
 export const OMCID_BIN = '/usr/sbin/bcm6856-omcid';
 export const RUN_DIR = '/var/run/bcm6856-pon';
 export const SUPPORT_BUNDLE_PATH = RUN_DIR + '/bcm6856-pon-support.json';
@@ -499,12 +509,25 @@ export function optical() {
 		(kv.tx_disabled != null ? to_bool(kv.tx_disabled) :
 			(kv.soft_tx_disable != null ? to_bool(kv.soft_tx_disable) : true));
 
+	let trx_part = kv.part ? trim('' + kv.part) : '';
+	let trx_vendor = kv.trx_vendor ? trim('' + kv.trx_vendor) : '';
+	let trx_type = kv.trx_type ? trim('' + kv.trx_type) : '';
+	let trx_rev = kv.trx_rev ? trim('' + kv.trx_rev) : '';
+	let trx_sn = kv.trx_sn ? trim('' + kv.trx_sn) : '';
+	let trx_model = (trx_vendor != '' && trx_part != '' && index(lc(trx_part), lc(trx_vendor)) < 0)
+		? sprintf('%s %s', trx_vendor, trx_part)
+		: (trx_part || 'Optical Transceiver');
+
 	return {
 		ok: true,
 		available: raw != null,
 		present,
-		part: kv.part || 'GN28L97B',
-		model: kv.part || 'Semtech GN28L97B',
+		part: trx_part || 'Optical Transceiver',
+		model: trx_model,
+		trx_type,
+		trx_vendor,
+		trx_rev,
+		trx_sn,
 		i2c_addr: type(kv.i2c_addr) == 'int' ? sprintf('0x%02x', kv.i2c_addr) : (kv.i2c_addr || '0x51'),
 		temperature_mc: temp_mc,
 		temperature_c: temp_mc != null ? round_dec(temp_mc / 1000.0, 10.0) : null,
@@ -538,7 +561,7 @@ function parse_supported_modes(raw) {
 	let out = [];
 	for (let tok in split(raw, /[, \t]+/)) {
 		let m = lc(trim(tok));
-		if (m == 'auto' || m == 'xgpon' || m == 'epon-d10g' || m == 'gpon' || m == 'epon') {
+		if (m == 'auto' || m == 'xgspon' || m == 'xgpon' || m == 'epon-d10g' || m == 'gpon' || m == 'epon') {
 			if (index(out, m) == -1)
 				push(out, m);
 		}
@@ -577,9 +600,14 @@ function detect_optical_caps(chip, kv) {
 			if (tx_cap == '') tx_cap = '2.5g_asym_combo';
 		}
 	} else {
-		let has10g = (index(modes, 'xgpon') != -1 || index(modes, 'epon-d10g') != -1);
+		let has_xgs = (index(modes, 'xgspon') != -1);
+		let has10g = (has_xgs || index(modes, 'xgpon') != -1 || index(modes, 'epon-d10g') != -1);
 		let has1g = (index(modes, 'gpon') != -1 || index(modes, 'epon') != -1);
-		if (has10g && has1g) {
+		if (has_xgs) {
+			opt_class = has1g ? 'combo_xgs' : '10g_sym_1577_1270';
+			if (wavelength == '') wavelength = has1g ? '1577/1270+1490/1310nm' : '1577/1270nm';
+			if (tx_cap == '') tx_cap = '10g_sym_1577_1270nm';
+		} else if (has10g && has1g) {
 			opt_class = 'combo';
 			if (wavelength == '') wavelength = '1577/1270+1490/1310nm';
 			if (tx_cap == '') tx_cap = '2.5g_asym_combo';
@@ -666,7 +694,7 @@ export function factory_identity(cfg_in) {
 		software_version_1: cfg.software_version_1 != '' ? cfg.software_version_1 : eff_swver,
 		operator_id: eff_op,
 		omcc_version: eff_omcc,
-		bob_chip_type: chip || 'Semtech GN28L97B',
+		bob_chip_type: chip || 'Optical Transceiver',
 		bob_fcsn: fcsn
 	};
 
@@ -1162,9 +1190,16 @@ export function status() {
 		tx_block_reason: block_reason
 	};
 
+	let soc_name = '' + (st_kv.soc_name || 'BCM685xx');
+	let trx_type = '' + (st_kv.trx_type || opt.trx_type || '');
+	let trx_label = (opt.model && opt.model != 'Optical Transceiver') ? opt.model :
+		((fac.runtime && fac.runtime.bob_chip_type) || 'Optical Transceiver');
+
 	return {
 		ok: true,
 		driver_loaded: drv,
+		soc_name,
+		trx_type,
 		enabled,
 		mode: '' + (st_kv.mode || cfg.mode || 'auto'),
 		active_mode,
@@ -1196,7 +1231,7 @@ export function status() {
 		laser_tx_allow: laser_allow,
 		laser_tx_enabled: laser_enabled,
 		tx_block_reason: block_reason,
-		hardware: sprintf('BCM68560_B1 + %s (%s)', (fac.runtime && fac.runtime.bob_chip_type) || 'Optical BoB', caps.optical_wavelength),
+		hardware: sprintf('%s + %s (%s)', soc_name, trx_label, caps.optical_wavelength),
 		kernel_status: st_kv,
 		laser,
 		calibration: fac.calibration,
@@ -1221,21 +1256,30 @@ export function status() {
 function apply_led_pattern(led_path, mode) {
 	if (!is_dir(led_path))
 		return false;
+	/* BCM63138-style PWM LEDs use brightness 1..9 (max 9); brightness 1
+	 * is dim enough to look off. Always light at max_brightness. */
+	let max_b = parse_num(read_str(led_path + '/max_brightness')) || 1;
 	if (mode == 'off') {
 		write_str(led_path + '/trigger', 'none');
 		write_str(led_path + '/brightness', '0');
 	} else if (mode == 'on') {
 		write_str(led_path + '/trigger', 'none');
-		write_str(led_path + '/brightness', '1');
+		write_str(led_path + '/brightness', '' + max_b);
 	} else if (mode == 'blink_500') {
+		write_str(led_path + '/trigger', 'none');
+		write_str(led_path + '/brightness', '' + max_b);
 		write_str(led_path + '/trigger', 'timer');
 		write_str(led_path + '/delay_on', '500');
 		write_str(led_path + '/delay_off', '500');
 	} else if (mode == 'blink_250') {
+		write_str(led_path + '/trigger', 'none');
+		write_str(led_path + '/brightness', '' + max_b);
 		write_str(led_path + '/trigger', 'timer');
 		write_str(led_path + '/delay_on', '250');
 		write_str(led_path + '/delay_off', '250');
 	} else if (mode == 'blink_125') {
+		write_str(led_path + '/trigger', 'none');
+		write_str(led_path + '/brightness', '' + max_b);
 		write_str(led_path + '/trigger', 'timer');
 		write_str(led_path + '/delay_on', '125');
 		write_str(led_path + '/delay_off', '125');
@@ -1251,31 +1295,75 @@ export function compute_led_patterns(st) {
 			critical = true;
 	}
 	if (!st.enabled)
-		return { pon: 'off', los: 'off', reason: 'disabled' };
-	if (st.o7_emergency_stop || st.rogue_alarm || st.tx_fault || critical)
-		return { pon: 'off', los: 'on', reason: st.o7_emergency_stop ? 'o7_emergency_stop' : 'fault_or_rogue' };
+		return { pon: 'off', los: 'off', wan: 'off', reason: 'disabled' };
+	/* Optical LOS (no downstream signal) blinks LOS red; hard safety faults
+	 * (O7/rogue/TX fault) hold LOS solid on. DDM A/D thresholds from an
+	 * uncalibrated BOSA are advisory only and must not mask optical LOS. */
+	if (st.o7_emergency_stop || st.rogue_alarm || st.tx_fault)
+		return { pon: 'off', los: 'on', wan: 'off',
+			 reason: st.o7_emergency_stop ? 'o7_emergency_stop' : 'fault_or_rogue' };
 	if (st.los)
-		return { pon: 'off', los: 'blink_500', reason: 'dark_fiber' };
+		return { pon: 'off', los: 'blink_500', wan: 'off', reason: 'dark_fiber' };
+	if (critical)
+		return { pon: 'off', los: 'on', wan: 'off', reason: 'optical_alarm' };
 	let s = uc('' + (st.onu_state || ''));
 	if (st.link_up || st.registered || s == 'O5' || s == 'E3')
-		return { pon: 'on', los: 'off', reason: 'registered' };
+		return { pon: 'on', los: 'off', wan: 'on', reason: 'registered' };
 	if (match(s, /^(O[2346]|O23|E[12]|RANGING|DISCOVERY)$/))
-		return { pon: 'blink_250', los: 'off', reason: 'ranging' };
-	return { pon: 'off', los: 'off', reason: 'standby' };
+		return { pon: 'blink_250', los: 'off', wan: 'off', reason: 'ranging' };
+	return { pon: 'off', los: 'off', wan: 'off', reason: 'standby' };
 };
+
+function led_is_externally_managed(led_path) {
+	if (!is_dir(led_path))
+		return true;
+	let trig = read_str(led_path + '/trigger');
+	if (trig == null)
+		return false;
+	return index(trig, '[netdev]') >= 0 || index(trig, '[usbport]') >= 0 ||
+	       index(trig, '[heartbeat]') >= 0 || index(trig, '[phy') >= 0;
+}
+
+function led_pattern_matches(led_path, mode) {
+	if (!is_dir(led_path))
+		return true;
+	let trig = read_str(led_path + '/trigger');
+	let bright = read_str(led_path + '/brightness');
+	if (trig == null || bright == null)
+		return true;
+	if (mode == 'off')
+		return index(trig, '[none]') >= 0 && int(bright) == 0;
+	if (mode == 'on')
+		return index(trig, '[none]') >= 0 && int(bright) > 0;
+	/* blink_*: verify active [timer] trigger and matching period (brightness
+	 * legitimately toggles to 0 during the off half-cycle). */
+	if (index(trig, '[timer]') < 0)
+		return false;
+	let want_ms = (mode == 'blink_500') ? '500' : ((mode == 'blink_250') ? '250' : '125');
+	let cur_on = read_str(led_path + '/delay_on');
+	return cur_on == null || cur_on == want_ms;
+}
 
 export function sync_leds(cache) {
 	let st = status();
 	let want = compute_led_patterns(st);
-	if (!cache || cache.pon != want.pon)
+	/* Verify live sysfs state so /etc/init.d/led re-init cannot leave PON/LOS stuck dark. */
+	if (!cache || cache.pon != want.pon || !led_pattern_matches(LED_PON_PATH, want.pon))
 		apply_led_pattern(LED_PON_PATH, want.pon);
-	if (!cache || cache.los != want.los)
+	if (!cache || cache.los != want.los || !led_pattern_matches(LED_LOS_PATH, want.los))
 		apply_led_pattern(LED_LOS_PATH, want.los);
+	/* Drive green:wan only when not already bound to netdev/etc. by board 01_leds
+	 * (preserves TEWA-1108V pon0 traffic blink while driving HG5382A3 WAN LED). */
+	if (is_dir(LED_WAN_PATH) && !led_is_externally_managed(LED_WAN_PATH)) {
+		if (!cache || cache.wan != want.wan || !led_pattern_matches(LED_WAN_PATH, want.wan))
+			apply_led_pattern(LED_WAN_PATH, want.wan);
+	}
 	if (cache) {
 		cache.pon = want.pon;
 		cache.los = want.los;
+		cache.wan = want.wan;
 	}
-	return { ok: true, pon: want.pon, los: want.los, reason: want.reason };
+	return { ok: true, pon: want.pon, los: want.los, wan: want.wan, reason: want.reason };
 };
 
 function reload_omcid() {
@@ -1529,7 +1617,9 @@ export function diagnose() {
 	} else if (!st.bob_present) {
 		l0_status = 'FAIL';
 		l0_code = 'bob_not_present';
-		l0_hint = 'Semtech GN28L97B BOSA transceiver not detected on I2C.';
+		l0_hint = (st.trx_type == 'sfp_sff8472')
+			? 'PON optical transceiver module not detected (MOD_DEF0 / I2C).'
+			: sprintf('%s optical transceiver not detected on I2C.', (opt && opt.model) || 'BOSA');
 	} else if (st.bob_calibrated === false) {
 		l0_status = 'FAIL';
 		l0_code = 'bob_not_calibrated';
@@ -1591,10 +1681,10 @@ export function diagnose() {
 	let l1_hint = sprintf('WAN SerDes locked (active_mode=%s, tx_hw_cap=%s).', st.active_mode, st.tx_hw_cap);
 	let sup_modes = type(st.supported_modes) == 'array' ? st.supported_modes : [ 'auto', 'xgpon', 'epon-d10g' ];
 	let cfg_mode_lc = lc(cfg.mode || st.mode || 'auto');
-	if (cfg_mode_lc == 'xgspon' || lc(st.mode) == 'xgspon') {
+	if ((cfg_mode_lc == 'xgspon' || lc(st.mode) == 'xgspon') && index(sup_modes, 'xgspon') == -1) {
 		l1_status = 'FAIL';
 		l1_code = 'xgspon_unsupported_hw';
-		l1_hint = 'XGS-PON (10G/10G) is unsupported by installed optical transceiver (max 2.5G upstream burst TX).';
+		l1_hint = 'XGS-PON (10G/10G) is unsupported by installed optical transceiver / SoC (max 2.5G upstream burst TX).';
 	} else if (cfg_mode_lc != 'off' && index(sup_modes, cfg_mode_lc) == -1) {
 		l1_status = 'FAIL';
 		l1_code = 'mode_unsupported_by_optics';
@@ -1624,7 +1714,7 @@ export function diagnose() {
 		l1_status = 'WARN';
 		l1_code = 'active_mode_none';
 		l1_hint = 'Active PON PHY mode has not locked onto downstream framing yet.';
-	} else if (st.optical_class == '10g_asym_1577_1270' && (eff_mode == 'gpon' || eff_mode == 'epon')) {
+	} else if ((st.optical_class == '10g_asym_1577_1270' || st.optical_class == '10g_sym_1577_1270') && (eff_mode == 'gpon' || eff_mode == 'epon')) {
 		l1_status = 'WARN';
 		l1_code = 'wavelength_limited';
 		l1_hint = 'Legacy 1490/1310 nm mode selected on 1577/1270 nm 10G PON optics.';
@@ -2008,26 +2098,33 @@ function push_omci_subcheck(checks, name, category, sub) {
 
 export function run_hw_selftest(mode) {
 	let target = (mode != null && trim('' + mode) != '') ? lc(trim('' + mode)) : 'run';
-	if (target == 'xgspon' || target == 'xgs-pon') {
-		return {
-			ok: false,
-			passed: false,
-			executed: false,
-			mode: target,
-			result: 'FAIL',
-			detail: 'XGS-PON (10G/10G) is hardware-blocked on Semtech GN28L97B (2.5G upstream max)',
-			error: 'XGS-PON is unsupported by board optics',
-			timestamp: time()
-		};
+	if (target == 'xgs-pon')
+		target = 'xgspon';
+	if (target == 'xgspon') {
+		let cur_st = status();
+		let sup = (cur_st && type(cur_st.supported_modes) == 'array') ? cur_st.supported_modes : [];
+		if (index(sup, 'xgspon') == -1) {
+			return {
+				ok: false,
+				passed: false,
+				executed: false,
+				mode: target,
+				result: 'FAIL',
+				detail: sprintf('XGS-PON (10G/10G) is hardware-blocked on %s (2.5G upstream max)',
+					(cur_st && cur_st.optical && cur_st.optical.model) || 'installed optical transceiver'),
+				error: 'XGS-PON is unsupported by board optics',
+				timestamp: time()
+			};
+		}
 	}
-	if (!match(target, /^(1|run|xgpon|gpon|epon-d10g|epon)$/)) {
+	if (!match(target, /^(1|run|xgspon|xgpon|gpon|epon-d10g|epon)$/)) {
 		return {
 			ok: false,
 			passed: false,
 			executed: false,
 			mode: target,
 			result: 'FAIL',
-			detail: 'Invalid hardware selftest mode (expected run|xgpon|gpon|epon-d10g|epon)',
+			detail: 'Invalid hardware selftest mode (expected run|xgspon|xgpon|gpon|epon-d10g|epon)',
 			error: 'Invalid mode',
 			timestamp: time()
 		};

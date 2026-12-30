@@ -1,6 +1,6 @@
 {
 	"luci-app-bcm6856-rnr": {
-		"description": "Grant access to BCM6856 Runner & NATC transparent offload dashboard",
+		"description": "Grant access to BCM685xx Runner & NATC transparent offload dashboard",
 		"read": {
 			"ubus": {
 				"system": [ "board" ],

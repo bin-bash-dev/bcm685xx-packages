@@ -70,6 +70,16 @@
 #define EPON_RST_XPCSTX_N		BIT(6)
 #define EPON_RST_XPCSRX_N		BIT(7)
 
+static inline u32 epon_rst_xpcstx_bit(const struct bcm6856_pon_dev *pon)
+{
+	return pon->soc ? pon->soc->epon_rst_xpcstx : EPON_RST_XPCSTX_N;
+}
+
+static inline u32 epon_rst_xpcsrx_bit(const struct bcm6856_pon_dev *pon)
+{
+	return pon->soc ? pon->soc->epon_rst_xpcsrx : EPON_RST_XPCSRX_N;
+}
+
 #define EPON_TOP_CTL_10G_DS		BIT(0)
 #define EPON_TOP_CTL_10G_US		BIT(1)
 #define EPON_TOP_CTL_2G_DS		BIT(2)
@@ -322,7 +332,7 @@ static void epon_xif_set_rx_fec(struct bcm6856_pon_dev *pon, bool enable)
 {
 	u32 xif_ctl, rx_rst, frmr;
 
-	if (!epon_subblock_ready(pon, EPON_RST_XIF_N | EPON_RST_XPCSRX_N))
+	if (!epon_subblock_ready(pon, EPON_RST_XIF_N | epon_rst_xpcsrx_bit(pon)))
 		return;
 
 	/* Quiesce XIF RX & XPCSRX reset cleanly before toggling 10G RS-FEC */
@@ -607,7 +617,7 @@ static void epon_init_xif_xpcsrx(struct bcm6856_pon_dev *pon)
 
 	/* Release XIF reset while keeping XPCSTX strictly in reset! */
 	rst = readl(pon->epon_top + EPON_TOP_RESET);
-	rst &= ~EPON_RST_XPCSTX_N;
+	rst &= ~epon_rst_xpcstx_bit(pon);
 	rst |= EPON_RST_XIF_N;
 	writel(rst, pon->epon_top + EPON_TOP_RESET);
 	msleep(20);
@@ -636,7 +646,7 @@ static void epon_init_xif_xpcsrx(struct bcm6856_pon_dev *pon)
 
 	/* Release XPCSRX reset and wait for Idle RAM initialization */
 	rst = readl(pon->epon_top + EPON_TOP_RESET);
-	writel(rst | EPON_RST_XPCSRX_N, pon->epon_top + EPON_TOP_RESET);
+	writel(rst | epon_rst_xpcsrx_bit(pon), pon->epon_top + EPON_TOP_RESET);
 	msleep(20);
 
 	writel(1U, pon->epon_top + XPCSRX_RX_RST);
@@ -1031,7 +1041,7 @@ void bcm6856_pon_epon_read_counters(struct bcm6856_pon_dev *pon)
 
 	/* 10G XPCSRX RS-FEC(255,223) & 64b/66b counters */
 	if (pon->mac.hw_mode == BCM6856_PON_MODE_EPON_D10G &&
-	    epon_subblock_ready(pon, EPON_RST_XPCSRX_N)) {
+	    epon_subblock_ready(pon, epon_rst_xpcsrx_bit(pon))) {
 		/* Read LOWER first to latch 40-bit UPPER atomically */
 		u32 lo = readl(pon->epon_top + XPCSRX_FEC_COR_LOWER);
 		u32 hi = readl(pon->epon_top + XPCSRX_FEC_COR_UPPER) & 0xffU;
@@ -1069,7 +1079,7 @@ void bcm6856_pon_epon_poll(struct bcm6856_pon_dev *pon)
 	prev_gates = pon->mac.epon_mpcp_gates;
 
 	if (pon->mac.hw_mode == BCM6856_PON_MODE_EPON_D10G) {
-		if (epon_subblock_ready(pon, EPON_RST_XPCSRX_N)) {
+		if (epon_subblock_ready(pon, epon_rst_xpcsrx_bit(pon))) {
 			u32 ist = readl(pon->epon_top + XPCSRX_RX_INT_STAT);
 			u32 sts = readl(pon->epon_top + XPCSRX_RX_STATUS);
 
@@ -1433,12 +1443,12 @@ int bcm6856_pon_epon_set_loopback(struct bcm6856_pon_dev *pon, bool enable)
 			u32 gbox;
 
 			mutex_lock(&pon->serdes_lock);
-			gbox = readl(pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+			gbox = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
 			if (enable)
 				gbox |= WAN_TEN_G_GBOX_TX2RX_LPBK;
 			else
 				gbox &= ~WAN_TEN_G_GBOX_TX2RX_LPBK;
-			writel(gbox, pon->wan_top + WAN_TOP_TEN_G_GEARBOX);
+			writel(gbox, pon->wan_top + wan_top_ten_g_gbox(pon));
 			pon->serdes.ten_g_gearbox = gbox;
 			mutex_unlock(&pon->serdes_lock);
 		}

@@ -39,12 +39,7 @@ var callSetM2uSubscriber = rpc.declare({
 	params: ['action', 'port', 'ip', 'mac']
 });
 
-var PORT_OPTIONS = [
-	{ port: 5, label: 'eth0 (port 5 · 2.5G HSGMII)' },
-	{ port: 2, label: 'eth1 (port 2 · 1G EGPHY)' },
-	{ port: 1, label: 'eth2 (port 1 · 1G EGPHY)' },
-	{ port: 0, label: 'eth3 (port 0 · 1G EGPHY)' }
-];
+var PORT_OPTIONS = [];
 
 function isNum(v) { return typeof v === 'number' && isFinite(v); }
 function fmtInt(v) { return isNum(v) ? Math.round(v).toLocaleString() : '-'; }
@@ -73,7 +68,7 @@ function validMac(s) {
 	return /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(s) && s.toLowerCase() !== '00:00:00:00:00:00';
 }
 
-var IPTV_OV_CACHE_KEY = 'bcm_iptv_ov_v1';
+var IPTV_OV_CACHE_KEY = 'bcm_iptv_ov_v2';
 
 function createSyncSwitch(initialOn, onToggle, label, disabled) {
 	var isOn = !!initialOn;
@@ -178,6 +173,7 @@ return view.extend({
 		var inJoinRejoin = E('input', { type: 'number', min: '0', max: '3600', value: '60' });
 		var inNewGroup = E('input', { type: 'text', 'class': 'bcm-mono', placeholder: '239.45.3.1' });
 
+		var subPortSig = '';
 		var inSubPort = E('select', {}, PORT_OPTIONS.map(function(p) {
 			return E('option', { value: String(p.port) }, p.label);
 		}));
@@ -265,6 +261,18 @@ return view.extend({
 
 		function renderLive() {
 			var res = lastData || {};
+			if (Array.isArray(res.port_map) && res.port_map.length) {
+				var pSig = res.port_map.map(function(p) { return p.port + ':' + p.ifname; }).join(',');
+				if (pSig !== subPortSig) {
+					subPortSig = pSig;
+					var curPort = inSubPort.value;
+					dom.content(inSubPort, res.port_map.map(function(p) {
+						return E('option', { value: String(p.port) }, p.ifname + ' (port ' + p.port + (p.role ? (' · ' + p.role) : '') + ')');
+					}));
+					if (curPort && Array.prototype.some.call(inSubPort.options, function(o) { return o.value === curPort; }))
+						inSubPort.value = curPort;
+				}
+			}
 			var eng = (res.engines && res.engines['bcm685xx-iptv-m2u-joiner']) || {};
 			var runner = res.runner || {};
 			var core6 = runner.core6 || null;
@@ -293,7 +301,7 @@ return view.extend({
 				headerMounted = true;
 				dom.content(headerHost, [ui.header(_('M2U Offload'), {
 					icon: 'cpu',
-					subtitle: _('BCM6856 Runner Core 6 (m2u_tunnel) hardware multicast-to-unicast offload, IGMP group keeper, and XRDP dataplane health.'),
+					subtitle: _('BCM685xx Runner Core 6 (m2u_tunnel) hardware multicast-to-unicast offload, IGMP group keeper, and XRDP dataplane health.'),
 					badges: [headerBadgesHost],
 					actions: [updatedBadge, openRunnerLink, refreshBtn]
 				})]);
@@ -371,7 +379,7 @@ return view.extend({
 					rnrBusy = false;
 					if (r && r.ok) {
 						dom.content(rnrMsg, [ui.pill(checked ? _('Core 6 m2u_tunnel started') : _('Core 6 halted & power-gated'), 'ok')]);
-						luciUi.addNotification(null, E('p', checked ? _('BCM6856 Runner Core 6 (m2u_tunnel) enabled.') : _('BCM6856 Runner Core 6 halted and BPCM power-gated.')), 'info');
+						luciUi.addNotification(null, E('p', checked ? _('BCM685xx Runner Core 6 (m2u_tunnel) enabled.') : _('BCM685xx Runner Core 6 halted and BPCM power-gated.')), 'info');
 						refreshLive();
 					}
 					else {
@@ -391,7 +399,7 @@ return view.extend({
 				core6Switch = createSyncSwitch(
 					core6Active,
 					function(on) { toggleCore6(on); },
-					_('Enable BCM6856 Runner Core 6 (m2u_tunnel hardware offload)'),
+					_('Enable BCM685xx Runner Core 6 (m2u_tunnel hardware offload)'),
 					!L.hasViewPermission() || !curDriverLoaded
 				);
 				wakeSleepBtn = ui.button('', {
@@ -455,7 +463,7 @@ return view.extend({
 					badge: ui.pill((fdb && fdb.active) ? _('Active') : _('Idle'), (fdb && fdb.active) ? 'ok' : ''),
 					sub: (fdb && fdb.active)
 						? (_('Learned %s · Moves %s · CAM %d/48').format(fmtInt(fdb.learned || 0), fmtInt(fdb.moves || 0), fdb.cam_used || 0))
-						: _('BCM6856 Core 4 hardware FDB')
+						: _('BCM685xx Core 4 hardware FDB')
 				})
 			], 4)]);
 		}
@@ -604,11 +612,11 @@ return view.extend({
 			headerHost,
 			alertHost,
 			kpiHost,
-			ui.card(_('BCM6856 Runner Core 6 (m2u_tunnel)'), [
+			ui.card(_('BCM685xx Runner Core 6 (m2u_tunnel)'), [
 				runnerCtrlHost,
 				runnerStatsHost,
 				E('div', { 'class': 'bcm-form-grid bcm-form-grid-3', style: 'padding-top:8px;border-top:1px solid var(--bcm-line)' }, [
-					ui.field(_('Egress UNIMAC Port'), inSubPort),
+					ui.field(_('Egress Ethernet Port'), inSubPort),
 					ui.field(_('Subscriber IPv4'), inSubIp),
 					ui.field(_('Subscriber MAC'), inSubMac)
 				]),

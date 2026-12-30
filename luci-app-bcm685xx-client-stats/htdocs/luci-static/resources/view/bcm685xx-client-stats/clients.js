@@ -282,7 +282,7 @@ return view.extend({
 				var natcBadgeWrap = E('span', {});
 				dom.content(natcBadgeWrap, [ui.pill(natc.enabled ? _('Active') : _('NATC Standby'), natc.enabled ? 'ok' : '')]);
 				var c4 = ui.kpiCard({
-					label: _('BCM6856 NATC Offload'),
+					label: _('BCM685xx NATC Offload'),
 					value: ui.fmtNum(natcActive),
 					unit: _('flows'),
 					icon: 'zap',
@@ -393,7 +393,7 @@ return view.extend({
 			var contentKids = [];
 			if (stats.mode === 'unavailable') {
 				contentKids.push(ui.notice(
-					_('Conntrack accounting (/proc/net/nf_conntrack) and BCM6856 NATC flow debugfs are unavailable. Verify net.netfilter.nf_conntrack_acct=1.'),
+					_('Conntrack accounting (/proc/net/nf_conntrack) and BCM685xx NATC flow debugfs are unavailable. Verify net.netfilter.nf_conntrack_acct=1.'),
 					'warn'
 				));
 			}
@@ -452,7 +452,7 @@ return view.extend({
 		var root = ui.page([
 			ui.header(_('Client Traffic & Hardware Offload'), {
 				icon: 'activity',
-				subtitle: _('Real-time per-client throughput, session traffic, active flows, and Broadcom BCM6856 NATC hardware offload status.'),
+				subtitle: _('Real-time per-client throughput, session traffic, active flows, and Broadcom BCM685xx NATC hardware offload status.'),
 				badges: [badgeSlot],
 				actions: btnReset ? [btnReset] : []
 			}),

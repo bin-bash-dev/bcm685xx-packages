@@ -9,7 +9,7 @@
 'require bcm6856-rnr.ui as rui';
 
 var POLL_SECONDS = 3;
-var CACHE_KEY = 'bcm6856_accel_offload_v2';
+var CACHE_KEY = 'bcm6856_accel_offload_v3';
 var FLOWS_PER_PAGE = 50;
 
 var FEATURE_I18N = {
@@ -142,7 +142,7 @@ return view.extend({
 		var flushBtn = rui.button(_('Flush Flows'), { small: true, icon: 'trash', kind: 'danger', disabled: true, onClick: doFlush });
 		var headerEl = rui.header(_('Forwarding & Host Offload'), {
 			icon: 'zap',
-			subtitle: _('BCM68560_B1 NATC hardware flow offload & Phase A zero-PSRAM host datapath (32 MiB FPM DDR TX + GIC_SPI 128 IRQ)'),
+			subtitle: _('BCM685xx NATC hardware flow offload & zero-PSRAM host datapath (FPM DDR TX + GIC_SPI 128/129 IRQ)'),
 			badges: [hdrPillMode, hdrPillTx, hdrPillIrq],
 			actions: [
 				E('div', { 'class': 'rnr-row', style: 'gap:8px;padding:0 6px' }, [
@@ -153,6 +153,7 @@ return view.extend({
 				rui.button(_('Refresh'), { small: true, icon: 'refresh', onClick: refresh })
 			]
 		});
+		var hdrSubEl = headerEl.querySelector('.rnr-subtitle');
 
 		/* Persistent Proxy Policy Card (switches stay intact across 3s polls) */
 		var pxRatioPill = rui.pill(_('Fake-IP 198.18.0.0/15'), 'accent');
@@ -166,7 +167,7 @@ return view.extend({
 		var pillAes = rui.pill(_('SW Crypto'), 'warn');
 		var pillTproxy = rui.pill(_('nft TPROXY Missing'), 'warn');
 		var pillCc = rui.pill('TCP CUBIC', '');
-		var pillAff = rui.pill(_('RX IRQ Affinity: CPU 0-1'), '');
+		var pillAff = rui.pill(_('RX IRQ Affinity: CPU %s').format('—'), '');
 		var pillVlanPpp = rui.pill(_('VLAN 0 · PPPoE 0'), 'ok');
 		var pillPolHex = rui.pill(_('Policy 0x5'), '', { dot: false });
 
@@ -210,7 +211,7 @@ return view.extend({
 			compact: true,
 			icon: 'shield',
 			badge: pxRatioPill,
-			subtitle: _('Phase B heterogenous split: direct IPv4/IPv6 at 2.5G wire-speed in Runner NATC, Fake-IP proxy traffic to Brahma-B53 ARMv8 AES-CE')
+			subtitle: _('Phase B heterogenous split: direct IPv4/IPv6 at wire-speed in Runner NATC, Fake-IP proxy traffic to Brahma-B53 ARMv8 AES-CE')
 		});
 
 		/* Persistent Hardware Feature Switches (built once per feature list, updated in-place) */
@@ -244,8 +245,13 @@ return view.extend({
 			var fp = (res && res.fastpath) || {};
 			var hp = (res && res.host_path) || {};
 			var driverLoaded = !!(res && res.driver_loaded);
+			var fpmMb = hp.fpm_size_mb || 32;
+			if (hdrSubEl && res && res.soc) {
+				hdrSubEl.textContent = _('%s NATC hardware flow offload & zero-PSRAM host datapath (%d MiB FPM DDR TX + GIC_SPI 128/129 IRQ)')
+					.format(res.soc, fpmMb);
+			}
 			rui.updatePill(hdrPillMode, fp.enabled ? _('NATC Fastpath') : (en ? _('Host Bridge') : _('Disabled')), fp.enabled ? 'ok' : 'warn');
-			rui.updatePill(hdrPillTx, hp.fpm_tx_ready ? _('FPM 32 MiB DDR TX') : _('SBPM TX'), hp.fpm_tx_ready ? 'accent' : '');
+			rui.updatePill(hdrPillTx, hp.fpm_tx_ready ? _('FPM %d MiB DDR TX').format(fpmMb) : _('SBPM TX'), hp.fpm_tx_ready ? 'accent' : '');
 			rui.updatePill(hdrPillIrq, hp.use_rx_irq ? _('IRQ %d NAPI').format(hp.rx_irq || 18) : _('hrtimer Poll'), hp.use_rx_irq ? 'ok' : 'warn');
 			rui.updateToggleSwitch(globalSwitch, en, !driverLoaded || busy);
 			flushBtn.disabled = !driverLoaded || busy;
@@ -258,8 +264,9 @@ return view.extend({
 			var ctrs = (res && res.natc_ctrs_tbl0) || {};
 			var ft = (res && res.ft) || {};
 
+			var fpmMb = hp.fpm_size_mb || 32;
 			var fpmAvail = hp.fpm_tokens_avail || 0;
-			var fpmCap = 64576;
+			var fpmCap = (fpmMb >= 64) ? 65536 : 64576;
 			var fpmUsed = Math.max(0, fpmCap - fpmAvail);
 			var hits = Number(fp.hits || 0);
 			var miss = Number(fp.miss || 0);
@@ -267,7 +274,7 @@ return view.extend({
 
 			dom.content(hostKpiSlot, rui.kpiGrid([
 				rui.kpiCard({
-					label: _('FPM 32 MiB DDR TX'),
+					label: _('FPM %d MiB DDR TX').format(fpmMb),
 					value: rui.fmtNum(hp.fpm_pkts || 0),
 					unit: _('pkts'),
 					badge: rui.pill(hp.fpm_tx_ready ? _('Auto-Free ON') : _('Inactive'), hp.fpm_tx_ready ? 'ok' : 'warn'),
@@ -324,10 +331,11 @@ return view.extend({
 			rui.updatePill(pillGuardedFlows, _('Guarded %s flows').format(rui.fmtNum(px.bypassed_flows || 0)), '');
 			rui.updatePill(pillQuic, px.drop_quic ? _('Active · %s dropped').format(rui.fmtNum(px.quic_dropped || 0)) : _('Off (QUIC Allowed)'), px.drop_quic ? 'accent' : '');
 			rui.updatePill(pillV6, _('v6 Hits %s · Miss %s').format(rui.fmtNum(fp.v6_hits || 0), rui.fmtNum(fp.v6_miss || 0)), px.ipv6_fastpath ? 'ok' : '');
-			rui.updatePill(pillAes, px.arm_aes_ce ? _('Brahma-B53 ARMv8 AES-CE · 6.5 Gbps') : _('SW Crypto'), px.arm_aes_ce ? 'ok' : 'warn');
+			rui.updatePill(pillAes, px.arm_aes_ce ? _('Brahma-B53 ARMv8 AES-CE') : _('SW Crypto'), px.arm_aes_ce ? 'ok' : 'warn');
 			rui.updatePill(pillTproxy, px.tproxy_kmod ? _('nft TPROXY Ready') : _('nft TPROXY Missing'), px.tproxy_kmod ? 'ok' : 'warn');
 			rui.updatePill(pillCc, 'TCP ' + String(px.tcp_cc || 'cubic').toUpperCase(), px.tcp_cc === 'bbr' ? 'ok' : '');
-			rui.updatePill(pillAff, _('RX IRQ Affinity: CPU %s').format(px.rx_irq_affinity || '0-1'), px.rx_irq_affinity === '0' ? 'accent' : '');
+			var defAff = (res && res.cpu_cores >= 4) ? '0-3' : '0-1';
+			rui.updatePill(pillAff, _('RX IRQ Affinity: CPU %s').format(px.rx_irq_affinity || defAff), px.rx_irq_affinity === '0' ? 'accent' : '');
 			rui.updatePill(pillVlanPpp, _('VLAN %s · PPPoE %s').format(rui.fmtNum(fp.vlan || 0), rui.fmtNum(fp.pppoe || 0)), 'ok');
 			rui.updatePill(pillPolHex, _('Policy %s').format(fp.policy_hex || '0x5'), '');
 		}

@@ -83,7 +83,7 @@ stop_service() {
 			printf '0\n' > /sys/kernel/bcm6856_pon/laser_tx_allow 2>/dev/null || true
 		fi
 	) 9>"$LASER_LOCK"
-	for led in green:pon red:los; do
+	for led in green:pon red:los green:line red:alarm; do
 		if [ -d "/sys/class/leds/$led" ]; then
 			printf 'none\n' > "/sys/class/leds/$led/trigger" 2>/dev/null || true
 			printf '0\n' > "/sys/class/leds/$led/brightness" 2>/dev/null || true

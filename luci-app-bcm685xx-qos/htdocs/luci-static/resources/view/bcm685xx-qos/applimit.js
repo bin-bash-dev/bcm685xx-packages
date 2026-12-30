@@ -788,7 +788,7 @@ return view.extend({
 
 				var actionSection = isBlk
 					? E('div', { class: 'bcm-qos-applim-block-note' }, [
-						E('strong', {}, [_('BCM6856 Hardware + nftables Blocking: ')]),
+						E('strong', {}, [_('BCM685xx Hardware + nftables Blocking: ')]),
 						_('Enforced via nftables + dnsmasq nftset + Runner Core 2 16-slot HW DPI (TLS/QUIC SNI & HTTP Host), with single-port blocks auto-offloaded to Core 0 TCAM hw_drop (0% CPU wire-speed). Existing offloaded sessions are cut off on apply without consuming the 14 custom meter slots.')
 					])
 					: E('div', {}, [
@@ -885,7 +885,7 @@ return view.extend({
 
 			var kmodBlockWarnBanner = (activeBlockedCnt > 0 && dpiAvail && !d.block_supported) ? E('div', { class: 'bcm-qos-cat-result is-error', style: 'margin-bottom:14px' }, [
 				E('strong', {}, [_('Kernel DPI Module Upgrade Needed: ')]),
-				_('Active block rules require BCM6856 Runner Core 2 L7 DPI (DPI block build). Please upgrade the package or firmware so DPI blocking takes effect.')
+				_('Active block rules require BCM685xx Runner Core 2 L7 DPI (DPI block build). Please upgrade the package or firmware so DPI blocking takes effect.')
 			]) : null;
 
 			/* KPI Row */
@@ -926,7 +926,7 @@ return view.extend({
 							luciUi.addNotification(null, E('p', {}, [_('Clear failed: %s').format(res.error ? _(res.error) : _('unknown error'))]), 'error');
 							return;
 						}
-						luciUi.addNotification(null, E('p', {}, [_('Cleared BCM6856 Runner Core 2 L7 DPI group traffic, drop, and block counters.')]), 'info');
+						luciUi.addNotification(null, E('p', {}, [_('Cleared BCM685xx Runner Core 2 L7 DPI group traffic, drop, and block counters.')]), 'info');
 						if (triggerRefresh) triggerRefresh();
 					}).catch(function(err) {
 						luciUi.addNotification(null, E('p', {}, [_('Clear failed: %s').format(err && err.message ? err.message : String(err))]), 'error');

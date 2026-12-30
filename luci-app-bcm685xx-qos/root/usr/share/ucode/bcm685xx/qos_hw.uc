@@ -2375,17 +2375,35 @@ export function match_port_tc_live(qdisc_out, plan) {
 };
 
 /* =========================================================================
- * Broadcom BCM68560_B1 (BCM685xx) Hardware Runner / CNPL / QM / DPI / DoS
+ * Broadcom BCM685xx (BCM68560_B1 / BCM68580_B0) Hardware Runner / CNPL / QM
  * & ARMv8 Crypto / nftables Native Telemetry Parsers
  * ========================================================================= */
 
-export const BCM6856_UNIMAC_PORTS = [
+function detect_is_bcm6858() {
+	let compat = readfile('/proc/device-tree/compatible') || '';
+	if (index(compat, 'bcm6858') >= 0)
+		return true;
+	let sn = readfile('/sys/kernel/bcm6856_rnr/soc_name') || readfile('/sys/kernel/bcm6856_sys/soc_name') || '';
+	return index(sn, '6858') >= 0;
+}
+
+export const IS_BCM6858 = detect_is_bcm6858();
+
+export const BCM6856_UNIMAC_PORTS = IS_BCM6858 ? [
+	{ port: 0, ifname: 'eth0', label: 'LAN1 (QEGPHY 1G)', role: 'lan' },
+	{ port: 1, ifname: 'eth1', label: 'LAN2 (QEGPHY 1G)', role: 'lan' },
+	{ port: 2, ifname: 'eth2', label: 'LAN3 (QEGPHY 1G)', role: 'lan' },
+	{ port: 3, ifname: 'port3', label: 'LPORT Port 3', role: 'internal' },
+	{ port: 4, ifname: 'eth3', label: 'WAN / 10G XFI', role: 'wan' },
+	{ port: 5, ifname: 'port5', label: 'LPORT Port 5', role: 'internal' },
+	{ port: 6, ifname: 'pon0', label: 'PON / Optical (WAN)', role: 'pon' }
+] : [
 	{ port: 0, ifname: 'eth3', label: 'LAN1 (EGPHY 1G)', role: 'lan' },
 	{ port: 1, ifname: 'eth2', label: 'LAN2 (EGPHY 1G)', role: 'lan' },
 	{ port: 2, ifname: 'eth1', label: 'LAN3 (EGPHY 1G)', role: 'lan' },
 	{ port: 3, ifname: 'port3', label: 'UNIMAC Port 3', role: 'internal' },
 	{ port: 4, ifname: 'port4', label: 'UNIMAC Port 4', role: 'internal' },
-	{ port: 5, ifname: 'eth0', label: 'WAN / 2.5G YT8821C', role: 'wan' },
+	{ port: 5, ifname: 'eth0', label: 'WAN / 2.5G HSGMII', role: 'wan' },
 	{ port: 6, ifname: 'pon0', label: 'PON / Optical (WAN)', role: 'pon' }
 ];
 
@@ -3009,7 +3027,9 @@ export function parse_rnr_tcam_rules(text) {
 	return out;
 };
 
-const NATC_PORT_IFACE = { '0': 'eth3', '1': 'eth2', '2': 'eth1', '5': 'eth0', '6': 'pon0' };
+const NATC_PORT_IFACE = IS_BCM6858
+	? { '0': 'eth0', '1': 'eth1', '2': 'eth2', '4': 'eth3', '6': 'pon0' }
+	: { '0': 'eth3', '1': 'eth2', '2': 'eth1', '5': 'eth0', '6': 'pon0' };
 
 export function parse_rnr_natc_flows(text) {
 	let out = { available: text != null, total: 0, v4: 0, v6: 0, items: [], by_tuple: {} };

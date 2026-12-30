@@ -140,14 +140,14 @@ function apply_bridge_guard(g, up, devs) {
 	if (devs.mcast_port != '')
 		push(mports, devs.mcast_port);
 	if (g.mcast_vlan && match('' + g.mcast_vlan, /^[0-9]+$/)) {
-		for (let cand in ['pon0.' + g.mcast_vlan, 'eth0.' + g.mcast_vlan])
+		for (let cand in ['pon0.' + g.mcast_vlan, 'eth3.' + g.mcast_vlan, 'eth0.' + g.mcast_vlan])
 			if (access('/sys/class/net/' + cand + '/brport', 'r') && index(mports, cand) < 0)
 				push(mports, cand);
 	}
 
 	let svc_port = devs.svc_port;
 	if (svc_port == '' && g.service_vlan && match('' + g.service_vlan, /^[0-9]+$/)) {
-		for (let cand in ['pon0.' + g.service_vlan, 'eth0.' + g.service_vlan]) {
+		for (let cand in ['pon0.' + g.service_vlan, 'eth3.' + g.service_vlan, 'eth0.' + g.service_vlan]) {
 			if (access('/sys/class/net/' + cand + '/brport', 'r')) {
 				svc_port = cand;
 				break;

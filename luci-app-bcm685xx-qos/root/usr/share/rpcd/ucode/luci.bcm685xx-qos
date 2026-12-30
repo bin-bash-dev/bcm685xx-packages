@@ -1929,7 +1929,7 @@ const methods = {
 	reclassify_flow: {
 		args: { family: 4, proto: 6, src: '', sport: 0, dst: '', dport: 0, cos: '' },
 		call: function() {
-			return { ok: false, error: 'Not supported on BCM6856 hardware NATC' };
+			return { ok: false, error: 'Not supported on BCM685xx hardware NATC' };
 		}
 	},
 
@@ -3998,7 +3998,10 @@ const methods = {
 		args: { port: 0, cir_kbps: 0, pir_kbps: 0, burst_kb: 64, clear: false },
 		call: function(req) {
 			let ppath = '/sys/kernel/bcm6856_rnr/qos_policer';
-			const PORT_TO_IF = { '0': 'eth3', '1': 'eth2', '2': 'eth1', '5': 'eth0', '6': 'pon0' };
+			const is6858 = index(readfile('/proc/device-tree/compatible') || '', 'bcm6858') >= 0;
+			const PORT_TO_IF = is6858
+				? { '0': 'eth0', '1': 'eth1', '2': 'eth2', '4': 'eth3', '6': 'pon0' }
+				: { '0': 'eth3', '1': 'eth2', '2': 'eth1', '5': 'eth0', '6': 'pon0' };
 			if (qos.is_truthy(req.args.clear ?? '0')) {
 				let ok = write_debugfs_cmd(ppath, 'clear');
 				if (ok) {
@@ -4054,7 +4057,7 @@ const methods = {
 			}
 			return {
 				ok,
-				error: ok ? null : (last_debugfs_error || 'BCM6856 CNPL qos_policer sysfs unavailable'),
+				error: ok ? null : (last_debugfs_error || 'BCM685xx CNPL qos_policer sysfs unavailable'),
 				rnr_qos: read_rnr_qos_policer()
 			};
 		}

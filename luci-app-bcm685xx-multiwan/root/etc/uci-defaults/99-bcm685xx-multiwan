@@ -13,6 +13,10 @@ detect_uplink_dev() {
 		echo "$wdev"
 		return
 	fi
+	if [ -r /proc/device-tree/compatible ] && tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | grep -q bcm6858 && [ -d /sys/class/net/eth3 ]; then
+		echo "eth3"
+		return
+	fi
 	echo "eth0"
 }
 

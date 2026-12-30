@@ -148,7 +148,7 @@ function renderLiveVpn(container, data, canWrite, onToggleCore6) {
 	dom.content(container, [
 		E('div', { class: 'bcm-qos-grid' }, [
 			q.card(
-				_('ARMv8 Crypto Extensions · Broadcom Brahma-B53 (2× 1.50 GHz ARMv8-A)'),
+				_('ARMv8 Crypto Extensions · Broadcom Brahma-B53 (ARMv8-A)'),
 				q.badge(crypto.available ? _('CE Active') : _('NEON / SW'), crypto.available ? 'good' : 'warn'),
 				[
 					E('div', { class: 'bcm-qos-note', style: 'margin:0;color:var(--bcm-qos-text-2);font-weight:500' }, [
@@ -271,14 +271,14 @@ return view.extend({
 	handleReset: null,
 
 	render: function() {
-		var guideEl = q.guideCard(_('BCM6856 ARMv8 Crypto Extensions, TRNG & Runner Core 6 Tunnels'), [
-			_('1. Broadcom Brahma-B53 (2× 1.50 GHz ARMv8-A) provides hardware ARMv8 AES-CE, PMULL, SHA2-CE, SHA1-CE, CRC32, and ASIMD / NEON ChaCha20-Poly1305 acceleration for WireGuard, IPsec, OpenVPN, and kTLS.'),
+		var guideEl = q.guideCard(_('BCM685xx ARMv8 Crypto Extensions, TRNG & Runner Core 6 Tunnels'), [
+			_('1. Broadcom Brahma-B53 (ARMv8-A) provides hardware ARMv8 AES-CE, PMULL, SHA2-CE, SHA1-CE, CRC32, and ASIMD / NEON ChaCha20-Poly1305 acceleration for WireGuard, IPsec, OpenVPN, and kTLS.'),
 			_('2. Broadcom iproc-rng200 hardware TRNG feeds /dev/hwrng directly into the Linux kernel entropy pool; userspace urngd is optional/redundant while iproc-rng200 is active.'),
 			_('3. Runner Core 6 (m2u_tunnel) accelerates VXLAN, GRE, MAP-T/6in4, and IPv4/IPv6 multicast-to-unicast offload counters and can be armed or slept directly below.')
 		]);
 		var liveMount = E('div');
 		var rnrMount = E('div');
-		var refreshRnr = rnrHook.mount(rnrMount, ['m2u', 'natc'], _('BCM6856 Runner Core 6 Tunnel & Multicast Offload'), false);
+		var refreshRnr = rnrHook.mount(rnrMount, ['m2u', 'natc'], _('BCM685xx Runner Core 6 Tunnel & Multicast Offload'), false);
 		var combinedLive = E('div', {}, [guideEl, liveMount, rnrMount]);
 		var lastRefresh = null;
 		var canWrite = L.hasViewPermission();
@@ -307,7 +307,7 @@ return view.extend({
 
 		return q.setupLivePage(
 			_('ARMv8 Crypto, VPN & Tunnel Acceleration'),
-			_('Live Broadcom Brahma-B53 (2× 1.50 GHz ARMv8-A) AES-CE/PMULL/SHA2/CRC32, ChaCha20-Poly1305 NEON, iproc-rng200 TRNG, Runner Core 6 VXLAN/GRE/MAP-T/M2U, and VPN interfaces.'),
+			_('Live Broadcom Brahma-B53 (ARMv8-A) AES-CE/PMULL/SHA2/CRC32, ChaCha20-Poly1305 NEON, iproc-rng200 TRNG, Runner Core 6 VXLAN/GRE/MAP-T/M2U, and VPN interfaces.'),
 			combinedLive,
 			function(next) {
 				renderLiveVpn(liveMount, next, canWrite, toggleCore6);
@@ -317,7 +317,7 @@ return view.extend({
 			{
 				hideApply: true,
 				statusScope: 'vpn',
-				eyebrow: _('Broadcom BCM68560_B1 Network Security · Brahma-B53 ARMv8 Crypto + iproc-rng200 TRNG + Runner Core 6'),
+				eyebrow: _('Broadcom BCM685xx Network Security · Brahma-B53 ARMv8 Crypto + iproc-rng200 TRNG + Runner Core 6'),
 				extraControls: [
 					function(refreshFn) { lastRefresh = refreshFn; return null; }
 				]

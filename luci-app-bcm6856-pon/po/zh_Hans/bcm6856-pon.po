@@ -864,8 +864,8 @@ msgstr "时钟门控中"
 msgid "General & Mode"
 msgstr "常规与模式"
 
-msgid "Grant access to BCM6856 Optical PON status, identity, configuration, and diagnostics"
-msgstr "授予访问 BCM6856 光纤 PON 状态、硬件身份、配置与诊断功能的权限"
+msgid "Grant access to BCM685xx Optical PON status, identity, configuration, and diagnostics"
+msgstr "授予访问 BCM685xx 光纤 PON 状态、硬件身份、配置与诊断功能的权限"
 
 msgid "HALT"
 msgstr "停机"
@@ -1212,8 +1212,8 @@ msgstr "受管实体数 / MIB 同步计数"
 msgid "Managed Entity ID for Virtual Ethernet Interface Point (ME 329). Use 0xff01 for Nokia ALCL 7360 ISAM HGU templates."
 msgstr "虚拟以太网接口点（ME 329 VEIP）实体 ID。诺基亚 ALCL 7360 ISAM HGU 模板请使用 0xff01。"
 
-msgid "Master switch for BCM6856 optical PON initialization and OMCI/OAM daemon."
-msgstr "BCM6856 光口 PON 初始化与 OMCI/OAM 守护进程总开关。"
+msgid "Master switch for BCM685xx optical PON initialization and OMCI/OAM daemon."
+msgstr "BCM685xx 光纤 PON 初始化与 OMCI/OAM 守护进程总开关。"
 
 msgid "Maximum %d bytes allowed."
 msgstr "最多允许 %d 字节。"
@@ -1569,8 +1569,8 @@ msgstr "PON 熄灭"
 msgid "PON Standard"
 msgstr "PON 标准"
 
-msgid "PON configuration saved and applied to BCM6856 driver & OMCI daemon."
-msgstr "PON 配置已保存并应用至 BCM6856 驱动与 OMCI 守护进程。"
+msgid "PON configuration saved and applied to BCM685xx driver & OMCI daemon."
+msgstr "PON 配置已保存并下发至 BCM685xx 驱动与 OMCI 守护进程。"
 
 msgid "PON · BBH_WAN"
 msgstr "PON · BBH_WAN"
@@ -2246,3 +2246,132 @@ msgstr "已断开"
 
 msgid "Not Bound"
 msgstr "无"
+
+msgid "XGS-PON (10G/10G)"
+msgstr "XGS-PON（对称 10G/10G）"
+
+msgid "1577/1270 nm · 10G DS / 10G US (XGS-PON Symmetric)"
+msgstr "1577/1270 nm · 下行 10G / 上行 10G（XGS-PON 对称）"
+
+msgid "Enabling optical TX energizes the 1270 nm upstream burst laser in the installed optical transceiver. Invisible infrared radiation can cause permanent eye injury. NEVER inspect an unterminated fiber end-face or open SC/APC receptacle with the naked eye or optical magnifiers."
+msgstr "开启光发射将激励当前光模块中的 1270 nm 上行突发激光器。不可见红外激光可能造成永久性视力损伤，切勿直视未接光纤的端面或敞开的 SC/APC 光口。"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "%d× Runner GEN4 @ %s GHz · 16 HW threads/core = %d threads"
+msgstr "%d 核 Runner GEN4 @ %s GHz · 16 硬件线程/核 = %d 线程"
+
+msgid "%d-Core Runner GEN4 Programmable Cluster (%d/%d Online · %s GHz)"
+msgstr "%d 核 Runner GEN4 可编程集群（%d/%d 在线 · %s GHz）"
+
+msgid "Cores 1–%d Programmable Pool"
+msgstr "核心 1–%d 可编程工作池"
+
+msgid "%d HW Threads"
+msgstr "%d 硬件线程"
+
+msgid "100% pure-source assembled microcode · 16 HW threads/core (%d total)"
+msgstr "100% 纯源码汇编微码 · 16 硬件线程/核（共 %d 线程）"
+
+msgid "Showing %d–%d of %d (%d total)"
+msgstr "显示第 %d–%d 项，共 %d 项（总计 %d）"
+
+msgid "← Prev"
+msgstr "← 上一页"
+
+msgid "Page %d / %d"
+msgstr "第 %d / %d 页"
+
+msgid "Next →"
+msgstr "下一页 →"
+
+msgid "LAN · LPORT P0/1/2/4"
+msgstr "LAN · LPORT 端口 0/1/2/4"
+
+msgid "CPU · Brahma-B53 ×%d (1.5 GHz) · Linux Netfilter / Control Plane"
+msgstr "CPU · Brahma-B53 ×%d (1.5 GHz) · Linux Netfilter / 控制面"
+
+msgid "BBH_RX_LAN (VIQ 0–4) · BBH_RX_WAN (VIQ 8) → Runner Thread Wakeup · BBH_TX Egress"
+msgstr "BBH_RX_LAN (VIQ 0–4) · BBH_RX_WAN (VIQ 8) → Runner 线程唤醒 · BBH_TX 发送"
+
+msgid "CPU (Brahma-B53 ×%d): TC_SETUP_FT → NATC/Runner IMEM · Slow-path RX/TX"
+msgstr "CPU (Brahma-B53 ×%d)：TC_SETUP_FT → NATC/Runner IMEM · 慢路径收发"
+
+msgid "%d-Core Runner GEN4"
+msgstr "%d 核 Runner GEN4"
+
+msgid "%d/%d Online · Core 0 PC %s · Hits %s / Freed %s (%s) · Miss %s · Non-IP %s · TX-Full %s"
+msgstr "%d/%d 在线 · 核心 0 PC %s · 命中 %s / 释放 %s (%s) · 未命中 %s · 非 IP %s · TX 满 %s"
+
+msgid "SBPM BAC %s/%s (%s) · QM WRED %s · FPM %s tok · TCAM %d/8 Banks (%s) · CNPL %s err"
+msgstr "SBPM BAC %s/%s (%s) · QM WRED %s · FPM %s 令牌 · TCAM %d/8 Bank (%s) · CNPL %s 异常"
+
+msgid "Optical Transceiver"
+msgstr "光模块收发器"
+
+msgid "Authentication"
+msgstr "认证与鉴权"
+
+msgid "XGS-PON (10G DS / 10G US)"
+msgstr "XGS-PON（下行 10G / 上行 10G）"
+
+msgid "Optional"
+msgstr "可选"
+
+msgid "Active"
+msgstr "运行中"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "On"
+msgstr "开启"
+
+msgid "Inspect 5-layer L0–L4 registration verdicts, BCM685xx WAN_TOP RESCAL / PMI registers, OMCI / EPON OAM stack telemetry, non-intrusive hardware self-tests, and event logs."
+msgstr "检查 L0–L4 五层注册诊断、BCM685xx WAN_TOP RESCAL / PMI 寄存器、OMCI / EPON OAM 协议栈遥测、无损硬件自检与事件日志。"
+
+msgid "Transceiver Model"
+msgstr "光模块型号"
+
+msgid "Temperature, voltage, and optical power come from SFF-8472 A2h DDM (%s); — is shown when TX/RX is off or absent."
+msgstr "温度、供电电压与光功率来自 SFF-8472 A2h DDM（%s）；未发光或无光时显示 —。"
+
+msgid "Native burst-mode 2.5G upstream driver on detected 1577/1270 nm optics + %s WAN SerDes."
+msgstr "由当前检测到的 1577/1270 nm 光模块原生 2.5G 上行突发驱动与 %s WAN SerDes 支持。"
+
+msgid "%s MAC supports XG-PON1; installed optical transceiver is filtered for 1490/1310 nm."
+msgstr "%s MAC 支持 XG-PON1，但当前光模块滤波片仅限 1490/1310 nm。"
+
+msgid "%s MAC supports 10G-EPON; installed optical transceiver is filtered for 1490/1310 nm."
+msgstr "%s MAC 支持 10G-EPON，但当前光模块滤波片仅限 1490/1310 nm。"
+
+msgid "Supported by detected 1490/1310 nm optical transceiver and %s GPON MAC."
+msgstr "由当前检测到的 1490/1310 nm 光模块与 %s GPON MAC 支持。"
+
+msgid "%s MAC supports GPON; installed optics are filtered for 1577/1270 nm 10G PON (hidden in configuration)."
+msgstr "%s MAC 支持 GPON，但当前光模块滤波片仅限 1577/1270 nm 10G PON（已在配置中隐藏）。"
+
+msgid "Supported by detected 1490/1310 nm optical transceiver and %s 1G EPON MAC."
+msgstr "由当前检测到的 1490/1310 nm 光模块与 %s 1G EPON MAC 支持。"
+
+msgid "%s MAC supports 1G EPON; installed optics are filtered for 1577/1270 nm 10G PON (hidden in configuration)."
+msgstr "%s MAC 支持 1G EPON，但当前光模块滤波片仅限 1577/1270 nm 10G PON（已在配置中隐藏）。"
+
+msgid "Supported by detected 10G/10G symmetric optics and %s XGS-PON MAC + Eagle ONU10G SerDes."
+msgstr "由当前检测到的 10G/10G 对称光模块与 %s XGS-PON MAC + Eagle ONU10G SerDes 支持。"
+
+msgid "Unsupported by installed hardware: TX burst laser driver or SoC is rated up to 2.5G US only (not 10G US)."
+msgstr "当前硬件不支持：发射突发激光驱动或芯片仅支持最高 2.5G 上行（不支持 10G 上行）。"
+
+msgid "TX Enable GPIO"
+msgstr "激光使能 GPIO"
+
+msgid "Optical Soft TX Disable"
+msgstr "光模块软关断 (Soft TX Disable)"
+
+msgid "%d-Core GEN4 · %s hits / %s flows"
+msgstr "%d 核 GEN4 · %s 次命中 / %s 条流"
+
+msgid "Cached · refreshing…"
+msgstr "已载入缓存 · 后台刷新中…"

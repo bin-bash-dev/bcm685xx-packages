@@ -459,11 +459,11 @@ export function analyze_qos_probe(ctx) {
 		let en = !!rnr_status.enabled;
 		let flows = +(rnr_status.active_flows || 0);
 		let hits = +(rnr_status.natc_hits || 0);
-		add_check('rnr_natc', en ? 'pass' : 'warn', 'BCM6856 Runner Core 0 NATC',
+		add_check('rnr_natc', en ? 'pass' : 'warn', 'BCM685xx Runner Core 0 NATC',
 			`enabled=${en ? 1 : 0} active_flows=${flows} natc_hits=${hits} fakeip_bypass=${rnr_status.fakeip_bypass ? 1 : 0}`,
 			en ? '' : 'Enable bcm6856-rnr-offload to accelerate forwarded flows in Runner Core 0.');
 	} else {
-		add_check('rnr_natc', 'warn', 'BCM6856 Runner Core 0 NATC',
+		add_check('rnr_natc', 'warn', 'BCM685xx Runner Core 0 NATC',
 			'Runner sysfs unavailable (/sys/kernel/bcm6856_rnr/natc_status)',
 			'Ensure kmod-bcm6856-natc and bcm6856-rnr-offload are loaded.');
 	}
@@ -693,7 +693,7 @@ export function format_probe_report(rep, opts) {
 	}
 
 	push(lines, '');
-	push(lines, '-- BCM6856 Runner Hardware Pipeline --');
+	push(lines, '-- BCM685xx Runner Hardware Pipeline --');
 	if (rep.rnr_status && rep.rnr_status.available) {
 		push(lines, `  Core 0 (NATC): enabled=${rep.rnr_status.enabled ? 1 : 0} active_flows=${rep.rnr_status.active_flows || 0} hits=${rep.rnr_status.natc_hits || 0}`);
 	}

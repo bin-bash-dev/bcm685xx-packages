@@ -64,7 +64,7 @@ export const ISP_META = {
 /* Compact built-in fallback catalog used only when bcm685xx-qos is not installed. */
 const FALLBACK_CATALOG = {
 	version: 'builtin-compact-v1',
-	source: 'BCM6856 Multi-WAN built-in compact catalog',
+	source: 'BCM685xx Multi-WAN built-in compact catalog',
 	categories: [
 		{ id: 'mobile_game', name: 'Mobile Games', desc: 'Honor of Kings, Peacekeeper Elite, Genshin Impact, etc.' },
 		{ id: 'pc_game', name: 'PC Games', desc: 'Steam, League of Legends, WeGame, Battle.net, etc.' },

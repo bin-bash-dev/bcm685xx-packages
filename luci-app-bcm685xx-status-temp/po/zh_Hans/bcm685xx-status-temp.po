@@ -15,8 +15,17 @@ msgstr ""
 msgid "Architecture"
 msgstr "架构"
 
+msgid "10G PHY"
+msgstr "10G 电口 PHY"
+
+msgid "Optical"
+msgstr "光模块"
+
 msgid "Optical BOSA"
 msgstr "光模块 BOSA"
+
+msgid "Optical PON"
+msgstr "PON 光模块"
 
 msgid "PHY"
 msgstr "PHY 芯片"

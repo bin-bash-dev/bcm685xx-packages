@@ -640,7 +640,7 @@ return view.extend({
 				])
 			]),
 			E('div', { 'class': 'mw-kpi-sub', 'style': 'margin-top:0' },
-				_('When targeting a single WAN with Per-WAN Split DNS enabled, dnsmasq resolves these domains directly via that WAN\'s ISP DNS so Telecom/Unicom/Mobile CDN edge IPs stay physically separated with 0% CPU BCM6856 NATC hardware offload.'))
+				_('When targeting a single WAN with Per-WAN Split DNS enabled, dnsmasq resolves these domains directly via that WAN\'s ISP DNS so Telecom/Unicom/Mobile CDN edge IPs stay physically separated with 0% CPU BCM685xx NATC hardware offload.'))
 		]);
 
 		luciUi.showModal(isEdit ? _('Edit Policy Steering Rule') : _('Add Policy Steering Rule'), [
@@ -1773,7 +1773,7 @@ return view.extend({
 						E('div', { 'class': 'mw-eyebrow' }, _('Pro Mode · Policy Engine & Data Plane')),
 						E('h2', {}, _('Multi-WAN Pools, App/Domain Rules & ISP Databases')),
 						E('p', { 'class': 'mw-subtitle' },
-							_('Combine dynamic sliding-timeout Session Persistence, 378-app & wildcard domain rules with Per-WAN Split DNS, built-in China ISP CIDRs, and P2P aggregation at 0% CPU BCM6856 NATC hardware offload.'))
+							_('Combine dynamic sliding-timeout Session Persistence, 378-app & wildcard domain rules with Per-WAN Split DNS, built-in China ISP CIDRs, and P2P aggregation at 0% CPU BCM685xx NATC hardware offload.'))
 					]),
 					E('div', { 'class': 'mw-header-pin' }, [ mw.buildModeToggle('pro', renderAll) ])
 				]),

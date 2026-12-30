@@ -83,7 +83,8 @@ return view.extend({
 		var eponMacFac = pon.pick(fac, [ 'epon_mac', 'onu_mac', 'base_mac', 'pon_mac', 'mac' ]);
 		var eponMacAct = pon.pick(rt, [ 'onu_mac', 'epon_mac', 'pon_mac', 'mac' ]) || eponMacFac;
 		var bobChipFac = pon.pick(fac, [ 'bob_chiptype', 'bob_chip_type', 'bob_chip', 'chip_type', 'transceiver' ]);
-		var bobChipAct = pon.pick(oRes, [ 'part', 'chip_type', 'model' ]) || bobChipFac || 'Semtech GN28L97B';
+		var socName = (sRes && sRes.soc_name) || 'BCM685xx';
+		var bobChipAct = pon.pick(oRes, [ 'model', 'part', 'chip_type' ]) || bobChipFac || _('Optical Transceiver');
 		var bobFcsnFac = pon.pick(fac, [ 'bob_fcsn', 'fcsn' ]);
 		var bobFcsnAct = pon.pick(rt, [ 'bob_fcsn', 'fcsn' ]) || bobFcsnFac;
 
@@ -119,7 +120,7 @@ return view.extend({
 		var topCards = pon.grid([
 			pon.card(_('Device Info'), null, pon.rows([
 				[ _('Model'), board.model || 'Broadcom BCM685xx' ],
-				[ _('SoC'), 'Broadcom BCM68560_B1 (XRDP GEN4)' ],
+				[ _('SoC'), 'Broadcom ' + socName + ' (XRDP GEN4)' ],
 				[ _('System'), board.system || 'ARMv8 Cortex-A53' ],
 				[ _('Kernel'), pon.value(board.kernel) ],
 				[ _('Firmware'), (board.release && board.release.description) || _('Not provided') ]
@@ -144,14 +145,14 @@ return view.extend({
 			pon.card(_('Optical Calibration / Telemetry'), null, [
 				pon.rows([
 					[ _('Config Status'), priValid === true ? _('Configured') : (priValid === false ? _('Unconfigured') : _('Not provided')) ],
-					[ _('BOSA Model'), pon.value(bobChipAct) ],
+					[ _('Transceiver Model'), pon.value(bobChipAct) ],
 					[ _('Temperature'), pon.fmtTemp(oRes.temperature_c) ],
 					[ _('Voltage'), pon.fmtVolt(oRes.voltage_v) ],
 					[ _('Tx Bias'), pon.fmtMa(oRes.tx_bias_ma) ],
 					[ _('Tx Optical Power'), pon.fmtDbm(oRes.tx_power_dbm) ],
 					[ _('Rx Optical Power'), pon.fmtDbm(oRes.rx_power_dbm) ]
 				]),
-				pon.note(_('Temperature, voltage, and optical power come from Semtech GN28L97B A2h; — is shown when TX/RX is off or absent.'))
+				pon.note(_('Temperature, voltage, and optical power come from SFF-8472 A2h DDM (%s); — is shown when TX/RX is off or absent.').format(bobChipAct))
 			])
 		]);
 
@@ -283,8 +284,8 @@ return view.extend({
 				'1577 nm / 1270 nm',
 				supportsMode('xgpon') ? pon.badge(_('Supported'), 'good') : pon.badge(_('Wavelength Limited'), 'warn'),
 				supportsMode('xgpon')
-					? _('Native burst-mode 2.5G upstream driver on detected 1577/1270 nm optics + BCM68560 WAN SerDes.')
-					: _('BCM68560 MAC supports XG-PON1; installed optical transceiver is filtered for 1490/1310 nm.')
+					? _('Native burst-mode 2.5G upstream driver on detected 1577/1270 nm optics + %s WAN SerDes.').format(socName)
+					: _('%s MAC supports XG-PON1; installed optical transceiver is filtered for 1490/1310 nm.').format(socName)
 			],
 			[
 				'10G-EPON Asymmetric (802.3av)',
@@ -293,7 +294,7 @@ return view.extend({
 				supportsMode('epon-d10g') ? pon.badge(_('Supported'), 'good') : pon.badge(_('Wavelength Limited'), 'warn'),
 				supportsMode('epon-d10g')
 					? _('Supported by detected 1577/1270 nm dual-rate receiver and 1.25G/2.5G upstream burst TX driver.')
-					: _('BCM68560 MAC supports 10G-EPON; installed optical transceiver is filtered for 1490/1310 nm.')
+					: _('%s MAC supports 10G-EPON; installed optical transceiver is filtered for 1490/1310 nm.').format(socName)
 			],
 			[
 				'GPON (ITU-T G.984)',
@@ -301,8 +302,8 @@ return view.extend({
 				'1490 nm / 1310 nm',
 				supportsMode('gpon') ? pon.badge(_('Supported'), 'good') : pon.badge(_('Wavelength Limited'), 'warn'),
 				supportsMode('gpon')
-					? _('Supported by detected 1490/1310 nm optical transceiver and BCM68560 GPON MAC.')
-					: _('BCM68560 MAC supports GPON; installed BOSA optics are filtered for 1577/1270 nm 10G PON (hidden in configuration).')
+					? _('Supported by detected 1490/1310 nm optical transceiver and %s GPON MAC.').format(socName)
+					: _('%s MAC supports GPON; installed optics are filtered for 1577/1270 nm 10G PON (hidden in configuration).').format(socName)
 			],
 			[
 				'EPON (IEEE 802.3ah)',
@@ -310,15 +311,17 @@ return view.extend({
 				'1490 nm / 1310 nm',
 				supportsMode('epon') ? pon.badge(_('Supported'), 'good') : pon.badge(_('Wavelength Limited'), 'warn'),
 				supportsMode('epon')
-					? _('Supported by detected 1490/1310 nm optical transceiver and BCM68560 1G EPON MAC.')
-					: _('BCM68560 MAC supports 1G EPON; installed BOSA optics are filtered for 1577/1270 nm 10G PON (hidden in configuration).')
+					? _('Supported by detected 1490/1310 nm optical transceiver and %s 1G EPON MAC.').format(socName)
+					: _('%s MAC supports 1G EPON; installed optics are filtered for 1577/1270 nm 10G PON (hidden in configuration).').format(socName)
 			],
 			[
 				'XGS-PON (ITU-T G.9807.1)',
 				'10 Gbps DS / 10 Gbps US',
 				'1577 nm / 1270 nm',
-				pon.badge(_('Unsupported'), 'danger'),
-				_('Unsupported by installed hardware: TX burst laser driver is rated up to 2.5G US only (not 10G US).')
+				supportsMode('xgspon') ? pon.badge(_('Supported'), 'good') : pon.badge(_('Unsupported'), 'danger'),
+				supportsMode('xgspon')
+					? _('Supported by detected 10G/10G symmetric optics and %s XGS-PON MAC + Eagle ONU10G SerDes.').format(socName)
+					: _('Unsupported by installed hardware: TX burst laser driver or SoC is rated up to 2.5G US only (not 10G US).')
 			]
 		];
 

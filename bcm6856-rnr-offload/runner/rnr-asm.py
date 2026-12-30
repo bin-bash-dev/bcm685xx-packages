@@ -23,15 +23,118 @@ from typing import Dict, List, Optional, Set, Tuple
 RNR_NOP = 0xFC000000
 RNR_MAX_WORDS = 8192  # RNR_INST_MEM_ENTRY_REG_RAM_CNT + 1 (32 KiB)
 
-# Proven Broadbus destination IDs (BB_ID_*)
-BB_IDS = {
+# Proven Broadbus destination IDs (BB_ID_*) per SoC architecture
+BB_IDS_BCM6856 = {
+    "BB_ID_RNR0": 0,
+    "BB_ID_RNR1": 1,
+    "BB_ID_RNR2": 2,
+    "BB_ID_RNR3": 3,
+    "BB_ID_RNR4": 4,
+    "BB_ID_RNR5": 5,
+    "BB_ID_RNR6": 6,
+    "BB_ID_RNR7": 7,
+    "BB_ID_CNPL": 17,
     "BB_ID_DISPATCHER_REORDER": 18,
+    "BB_ID_DMA0": 19,
+    "BB_ID_DMA1": 20,
+    "BB_ID_SDMA0": 21,
+    "BB_ID_SDMA1": 22,
     "BB_ID_FPM": 23,
+    "BB_ID_HASH": 24,
     "BB_ID_NATC": 25,
     "BB_ID_QM_RNR_GRID": 27,
+    "BB_ID_RX_BBH_0": 31,
     "BB_ID_TX_LAN": 32,
+    "BB_ID_TX_BBH_0": 32,
+    "BB_ID_RX_PON": 45,
+    "BB_ID_TX_PON_ETH_PD": 46,
+    "BB_ID_TX_PON_ETH_STAT": 47,
     "BB_ID_SBPM": 48,
+    "BB_ID_TCAM": 49,
 }
+
+# Verified BCM68580 B0 Broadbus destination IDs (16 Runner cores, 8 LAN BBHs,
+# EMAC0 <-> BBH4 and EMAC4 <-> BBH0 swap verified in rdpa_emac_to_bb_id_{rx,tx})
+BB_IDS_BCM6858 = {
+    "BB_ID_RNR0": 0,
+    "BB_ID_RNR1": 1,
+    "BB_ID_RNR2": 2,
+    "BB_ID_RNR3": 3,
+    "BB_ID_RNR4": 4,
+    "BB_ID_RNR5": 5,
+    "BB_ID_RNR6": 6,
+    "BB_ID_RNR7": 7,
+    "BB_ID_RNR8": 8,
+    "BB_ID_RNR9": 9,
+    "BB_ID_RNR10": 10,
+    "BB_ID_RNR11": 11,
+    "BB_ID_RNR12": 12,
+    "BB_ID_RNR13": 13,
+    "BB_ID_RNR14": 14,
+    "BB_ID_RNR15": 15,
+    "BB_ID_CNPL": 17,
+    "BB_ID_DISPATCHER_REORDER": 18,
+    "BB_ID_DMA0": 19,
+    "BB_ID_DMA1": 20,
+    "BB_ID_SDMA0": 21,
+    "BB_ID_SDMA1": 22,
+    "BB_ID_FPM": 23,
+    "BB_ID_HASH": 24,
+    "BB_ID_NATC": 25,
+    "BB_ID_QM_RNR_GRID": 27,
+    "BB_ID_RX_BBH_0": 31,
+    "BB_ID_TX_BBH_0": 32,
+    "BB_ID_TX_LAN": 32,
+    "BB_ID_RX_BBH_1": 33,
+    "BB_ID_TX_BBH_1": 34,
+    "BB_ID_RX_BBH_2": 35,
+    "BB_ID_TX_BBH_2": 36,
+    "BB_ID_RX_BBH_3": 37,
+    "BB_ID_TX_BBH_3": 38,
+    "BB_ID_RX_BBH_4": 39,
+    "BB_ID_TX_BBH_4": 40,
+    "BB_ID_RX_BBH_5": 41,
+    "BB_ID_TX_BBH_5": 42,
+    "BB_ID_RX_BBH_6": 43,
+    "BB_ID_TX_BBH_6": 44,
+    "BB_ID_RX_PON": 45,
+    "BB_ID_TX_PON_ETH_PD": 46,
+    "BB_ID_TX_PON_ETH_STAT": 47,
+    "BB_ID_SBPM": 48,
+    "BB_ID_TCAM": 49,
+    "BB_ID_RX_BBH_7": 51,
+    "BB_ID_TX_BBH_7": 52,
+    # EMAC <-> BBH swap aliases (EMAC0 <-> BBH4, EMAC4 <-> BBH0)
+    "BB_ID_RX_EMAC0": 39,
+    "BB_ID_TX_EMAC0": 40,
+    "BB_ID_RX_EMAC1": 33,
+    "BB_ID_TX_EMAC1": 34,
+    "BB_ID_RX_EMAC2": 35,
+    "BB_ID_TX_EMAC2": 36,
+    "BB_ID_RX_EMAC3": 37,
+    "BB_ID_TX_EMAC3": 38,
+    "BB_ID_RX_EMAC4": 31,
+    "BB_ID_TX_EMAC4": 32,
+    "BB_ID_RX_EMAC5": 41,
+    "BB_ID_TX_EMAC5": 42,
+    "BB_ID_RX_EMAC6": 43,
+    "BB_ID_TX_EMAC6": 44,
+    "BB_ID_RX_EMAC7": 51,
+    "BB_ID_TX_EMAC7": 52,
+}
+
+ARCH_BB_IDS = {
+    "bcm6856": BB_IDS_BCM6856,
+    "bcm6858": BB_IDS_BCM6858,
+}
+
+BB_IDS: Dict[str, int] = dict(BB_IDS_BCM6856)
+
+
+def get_bb_ids(arch: str = "bcm6856") -> Dict[str, int]:
+    if arch not in ARCH_BB_IDS:
+        raise ValueError(f"Unsupported arch '{arch}' (expected bcm6856 or bcm6858)")
+    return ARCH_BB_IDS[arch]
 
 # Proven ALU fn = bits [28:26]
 ALU_FN_TO_NAME = {
@@ -984,9 +1087,10 @@ def encode_insn(mnem: str, ops: List[str], syms: Dict[str, int], pc: int) -> int
 
 
 def assemble(
-    src: str, check_delay_slots: bool = True
+    src: str, check_delay_slots: bool = True, arch: str = "bcm6856"
 ) -> Tuple[Dict[int, int], Dict[str, int], List[str]]:
-    syms: Dict[str, int] = dict(BB_IDS)
+    arch_bb = get_bb_ids(arch)
+    syms: Dict[str, int] = dict(arch_bb)
     label_addrs: Set[int] = set()
     items: List[Tuple[int, int, str, List[str]]] = []
     warnings: List[str] = []
@@ -1002,7 +1106,7 @@ def assemble(
             head, tail = line.split(":", 1)
             lbl = head.strip()
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", lbl):
-                if lbl in syms and lbl not in BB_IDS:
+                if lbl in syms and lbl not in arch_bb:
                     raise ValueError(f"Line {lineno}: duplicate label '{lbl}'")
                 syms[lbl] = pc
                 label_addrs.add(pc)
@@ -1224,7 +1328,7 @@ def check_trace(path: str, dump: bool = False) -> int:
 # Self-test suite (round-trip assemble + disassemble every proven family)
 # ---------------------------------------------------------------------------
 
-def run_selftest(fw_path: Optional[str] = None) -> int:
+def run_selftest(fw_path: Optional[str] = None, arch: str = "bcm6856") -> int:
     # 1. Exact bit-level encoding + disassembly round-trip for every proven family
     vectors = [
         # NOP
@@ -1421,7 +1525,7 @@ def run_selftest(fw_path: Optional[str] = None) -> int:
     if fw_path:
         with open(fw_path, "r", encoding="utf-8") as f:
             fw_src = f.read()
-        fw_words, fw_syms, fw_warns = assemble(fw_src)
+        fw_words, fw_syms, fw_warns = assemble(fw_src, arch=arch)
         if fw_warns:
             print("FAIL firmware delay-slot warnings:", fw_warns)
             return 1
@@ -1430,12 +1534,12 @@ def run_selftest(fw_path: Optional[str] = None) -> int:
             print(f"FAIL firmware exceeds IMEM: {span} > {RNR_MAX_WORDS}")
             return 1
         print(
-            f"PASS firmware '{fw_path}': {len(fw_words)} active words, "
+            f"PASS firmware '{fw_path}' ({arch}): {len(fw_words)} active words, "
             f"span {span} ({span * 4} B), {len(fw_syms)} symbols"
         )
 
     print(
-        f"PASS self-test: {len(vectors)} round-trip vectors, "
+        f"PASS self-test ({arch}): {len(vectors)} round-trip vectors, "
         f"17 LD/ST XOR checks, endianness, labels & ctx_sleep"
     )
     return 0
@@ -1443,7 +1547,13 @@ def run_selftest(fw_path: Optional[str] = None) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Clean-room BCM6856 Runner GEN4 (v41) assembler/disassembler"
+        description="Clean-room BCM685xx (BCM68560/BCM68580) Runner GEN4 assembler/disassembler"
+    )
+    ap.add_argument(
+        "--arch",
+        choices=["bcm6856", "bcm6858"],
+        default="bcm6856",
+        help="Target SoC Runner BB_ID architecture (default: bcm6856)",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -1451,6 +1561,13 @@ def main() -> int:
     p_asm.add_argument("input", help="Input .S assembly file")
     p_asm.add_argument("-o", "--output", required=True, help="Output file")
     p_asm.add_argument("-f", "--format", choices=["bin", "hex", "c"], default="bin")
+    p_asm.add_argument(
+        "--arch",
+        dest="sub_arch",
+        choices=["bcm6856", "bcm6858"],
+        default=None,
+        help="Override target SoC architecture (default: bcm6856)",
+    )
     p_asm.add_argument(
         "--le-mmio",
         action="store_true",
@@ -1486,13 +1603,23 @@ def main() -> int:
 
     p_tst = sub.add_parser("test", help="Run built-in ISA round-trip self-test")
     p_tst.add_argument("--firmware", help="Also assemble and verify a .S firmware file")
+    p_tst.add_argument(
+        "--arch",
+        dest="sub_arch",
+        choices=["bcm6856", "bcm6858"],
+        default=None,
+        help="Override target SoC architecture (default: bcm6856)",
+    )
 
     args = ap.parse_args()
+    arch = getattr(args, "sub_arch", None) or args.arch or "bcm6856"
+    BB_IDS.clear()
+    BB_IDS.update(get_bb_ids(arch))
 
     if args.cmd == "asm":
         with open(args.input, "r", encoding="utf-8") as f:
             src = f.read()
-        words, syms, warns = assemble(src)
+        words, syms, warns = assemble(src, arch=arch)
         for w in warns:
             print(f"WARN: {w}", file=sys.stderr)
         data = emit_output(words, args.format, args.le_mmio, args.pad_words, args.symbol)
@@ -1501,7 +1628,7 @@ def main() -> int:
             f.write(data)
         span = (max(words) + 1) if words else 0
         print(
-            f"Assembled {args.input} -> {args.output}: "
+            f"Assembled {args.input} [{arch}] -> {args.output}: "
             f"{len(words)} active words, span {span} ({span * 4} B), {len(syms)} symbols"
         )
         return 0
@@ -1526,7 +1653,7 @@ def main() -> int:
         return check_trace(args.trace, dump=args.dump)
 
     if args.cmd == "test":
-        return run_selftest(args.firmware)
+        return run_selftest(args.firmware, arch=arch)
 
     return 1
 

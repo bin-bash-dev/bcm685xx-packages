@@ -734,7 +734,7 @@ return view.extend({
 			pon.pageHeader(
 				boardModel,
 				_('Optical Diagnostics'),
-				_('Inspect 5-layer L0–L4 registration verdicts, BCM68560 WAN_TOP RESCAL / PMI registers, OMCI / EPON OAM stack telemetry, non-intrusive hardware self-tests, and event logs.'),
+				_('Inspect 5-layer L0–L4 registration verdicts, BCM685xx WAN_TOP RESCAL / PMI registers, OMCI / EPON OAM stack telemetry, non-intrusive hardware self-tests, and event logs.'),
 				updatedEl,
 				ui.createHandlerFn(self, refresh)
 			),

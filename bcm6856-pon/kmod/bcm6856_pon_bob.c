@@ -63,8 +63,8 @@ s32 bcm6856_pon_uw01_to_mdbm(u16 raw_0p1uw)
  * Raw I2C0 helpers (uses i2c_transfer directly; CONFIG_I2C_SMBUS not required)
  * ------------------------------------------------------------------------- */
 
-static int bob_i2c_read_chunk(struct bcm6856_pon_dev *pon, u8 reg,
-			      u8 *buf, size_t len)
+static int bob_i2c_read_addr_chunk(struct bcm6856_pon_dev *pon, u16 i2c_addr,
+				   u8 reg, u8 *buf, size_t len)
 {
 	struct i2c_msg msgs[2];
 	int ret;
@@ -72,12 +72,12 @@ static int bob_i2c_read_chunk(struct bcm6856_pon_dev *pon, u8 reg,
 	if (!pon->bob.adap || !len)
 		return -ENODEV;
 
-	msgs[0].addr = pon->bob.addr;
+	msgs[0].addr = i2c_addr;
 	msgs[0].flags = 0;
 	msgs[0].len = 1;
 	msgs[0].buf = &reg;
 
-	msgs[1].addr = pon->bob.addr;
+	msgs[1].addr = i2c_addr;
 	msgs[1].flags = I2C_M_RD;
 	msgs[1].len = len;
 	msgs[1].buf = buf;
@@ -88,7 +88,8 @@ static int bob_i2c_read_chunk(struct bcm6856_pon_dev *pon, u8 reg,
 	return (ret == 2) ? 0 : -EIO;
 }
 
-static int bob_i2c_read(struct bcm6856_pon_dev *pon, u8 reg, u8 *buf, size_t len)
+static int bob_i2c_read_addr(struct bcm6856_pon_dev *pon, u16 i2c_addr,
+			     u8 reg, u8 *buf, size_t len)
 {
 	size_t off = 0;
 	int ret;
@@ -97,11 +98,79 @@ static int bob_i2c_read(struct bcm6856_pon_dev *pon, u8 reg, u8 *buf, size_t len
 	while (off < len) {
 		size_t chunk = min_t(size_t, len - off, 8);
 
-		ret = bob_i2c_read_chunk(pon, (u8)(reg + off), buf + off, chunk);
+		ret = bob_i2c_read_addr_chunk(pon, i2c_addr, (u8)(reg + off),
+					      buf + off, chunk);
 		if (ret)
 			return ret;
 		off += chunk;
 	}
+	return 0;
+}
+
+static int bob_i2c_read_chunk(struct bcm6856_pon_dev *pon, u8 reg,
+			      u8 *buf, size_t len)
+{
+	return bob_i2c_read_addr_chunk(pon, pon->bob.addr, reg, buf, len);
+}
+
+static int bob_i2c_read(struct bcm6856_pon_dev *pon, u8 reg, u8 *buf, size_t len)
+{
+	return bob_i2c_read_addr(pon, pon->bob.addr, reg, buf, len);
+}
+
+static void sfp_copy_ascii_field(char *dst, size_t dst_sz,
+				 const u8 *src, size_t len)
+{
+	size_t i, out = 0;
+
+	for (i = 0; i < len && out + 1 < dst_sz; i++) {
+		if (src[i] == 0x00 || src[i] == 0xff)
+			break;
+		dst[out++] = isprint(src[i]) ? (char)src[i] : ' ';
+	}
+	dst[out] = '\0';
+	while (out > 0 && isspace((unsigned char)dst[out - 1]))
+		dst[--out] = '\0';
+	{
+		char *trimmed = strim(dst);
+
+		if (trimmed != dst)
+			memmove(dst, trimmed, strlen(trimmed) + 1);
+	}
+}
+
+static int sfp_read_a0_eeprom(struct bcm6856_pon_dev *pon)
+{
+	struct bcm6856_bob_state *bob = &pon->bob;
+	u8 a0[96] = {};
+	int ret;
+
+	if (!bob->adap)
+		return -ENODEV;
+
+	ret = bob_i2c_read_addr(pon, bob->sfp_a0_addr, 0x00, a0, sizeof(a0));
+	if (ret) {
+		bob->sfp_a0_valid = false;
+		return ret;
+	}
+
+	/* SFF-8472 Identifier: 0x03 = SFP/SFP+, 0x02 = SFF soldered */
+	if (a0[0] != 0x03 && a0[0] != 0x02) {
+		bob->sfp_a0_valid = false;
+		return -ENODEV;
+	}
+
+	sfp_copy_ascii_field(bob->sfp_vendor, sizeof(bob->sfp_vendor), &a0[0x14], 16);
+	sfp_copy_ascii_field(bob->sfp_part, sizeof(bob->sfp_part), &a0[0x28], 16);
+	sfp_copy_ascii_field(bob->sfp_rev, sizeof(bob->sfp_rev), &a0[0x38], 4);
+	sfp_copy_ascii_field(bob->sfp_sn, sizeof(bob->sfp_sn), &a0[0x44], 16);
+	bob->sfp_wavelength_nm = ((u16)a0[0x3c] << 8) | a0[0x3d];
+	bob->sfp_has_ddm = !!(a0[0x5c] & BIT(6));
+	bob->sfp_a0_valid = true;
+	bob->present = true;
+	bob->calibrated = true;
+	bob->cal.valid = true;
+	strscpy(bob->cal.source, "sfp_internal", sizeof(bob->cal.source));
 	return 0;
 }
 
@@ -444,40 +513,56 @@ void bcm6856_pon_bob_force_laser_off(struct bcm6856_pon_dev *pon)
 	if (pon->serdes.dig_lpbk || pon->mac.loopback_active)
 		pon->mac.laser_inhibit_mask |= PON_LASER_INH_LOOPBACK;
 
-	/* 1. Hardware TX power rail GPIO 12 = LOW immediately */
+	/* 1. Hardware TX power/enable GPIO = 0 (TX disabled) immediately */
 	if (pon->tx_power_gpio)
 		gpiod_set_value_cansleep(pon->tx_power_gpio, 0);
 	pon->bob.tx_power_gpio_val = false;
 
-	/* 2. GN28L97B I2C Soft TX Disable (A2h[0x6E] |= 0x40) + Rogue Inhibit (0x80:0x82 |= 0x04) */
+	/* 2. I2C Soft TX Disable (A2h[0x6E] |= 0x40); GN28L97B also sets Page 0x80 Rogue Inhibit */
 	if (pon->bob.adap) {
-		(void)bob_write_runtime_password(pon);
+		if (pon_is_sfp(pon)) {
+			if (pon->bob.present && pon->bob.sfp_has_ddm &&
+			    !bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v)) {
+				if (!(v & GN28L97B_STATUS_SOFT_TX_DIS)) {
+					u8 nv = v | GN28L97B_STATUS_SOFT_TX_DIS;
 
-		if (!bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00) &&
-		    !bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v)) {
-			if (!(v & GN28L97B_STATUS_SOFT_TX_DIS)) {
-				u8 nv = v | GN28L97B_STATUS_SOFT_TX_DIS;
-
-				if (!bob_i2c_write_u8(pon, GN28L97B_REG_STATUS, nv))
-					v = nv;
+					if (!bob_i2c_write_u8(pon, GN28L97B_REG_STATUS, nv))
+						v = nv;
+				}
+				pon->bob.status_reg = v;
+				pon->bob.soft_tx_disable = !!(v & GN28L97B_STATUS_SOFT_TX_DIS);
+			} else {
+				pon->bob.soft_tx_disable = true;
 			}
-			pon->bob.status_reg = v;
-			pon->bob.soft_tx_disable = !!(v & GN28L97B_STATUS_SOFT_TX_DIS);
-		}
+		} else {
+			(void)bob_write_runtime_password(pon);
 
-		if (!bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80) &&
-		    !bob_i2c_read_u8(pon, GN28L97B_P80_REG_CTRL, &v)) {
-			if (!(v & GN28L97B_P80_ROGUE_INHIBIT)) {
-				u8 nv = v | GN28L97B_P80_ROGUE_INHIBIT;
+			if (!bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00) &&
+			    !bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v)) {
+				if (!(v & GN28L97B_STATUS_SOFT_TX_DIS)) {
+					u8 nv = v | GN28L97B_STATUS_SOFT_TX_DIS;
 
-				if (!bob_i2c_write_u8(pon, GN28L97B_P80_REG_CTRL, nv))
-					v = nv;
+					if (!bob_i2c_write_u8(pon, GN28L97B_REG_STATUS, nv))
+						v = nv;
+				}
+				pon->bob.status_reg = v;
+				pon->bob.soft_tx_disable = !!(v & GN28L97B_STATUS_SOFT_TX_DIS);
 			}
-			pon->bob.p80_ctrl_reg = v;
-			pon->bob.rogue_latch_inhibit = !!(v & GN28L97B_P80_ROGUE_INHIBIT);
-		}
 
-		(void)bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
+			if (!bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80) &&
+			    !bob_i2c_read_u8(pon, GN28L97B_P80_REG_CTRL, &v)) {
+				if (!(v & GN28L97B_P80_ROGUE_INHIBIT)) {
+					u8 nv = v | GN28L97B_P80_ROGUE_INHIBIT;
+
+					if (!bob_i2c_write_u8(pon, GN28L97B_P80_REG_CTRL, nv))
+						v = nv;
+				}
+				pon->bob.p80_ctrl_reg = v;
+				pon->bob.rogue_latch_inhibit = !!(v & GN28L97B_P80_ROGUE_INHIBIT);
+			}
+
+			(void)bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
+		}
 	}
 
 	/* 3. WAN_TOP_MISC_3 BIT(7) laser_oe = 0 & FORCE_LBE_CONTROL = INACTIVE */
@@ -504,10 +589,14 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 	int ret;
 
 	/* Always sample hardware GPIOs & WAN_TOP laser_oe even if I2C fails */
-	if (pon->los_gpio)
-		bob->los_gpio = !!gpiod_get_value_cansleep(pon->los_gpio);
-	else
+	if (pon->los_gpio) {
+		bool raw_val = !!gpiod_get_value_cansleep(pon->los_gpio);
+
+		bob->los_gpio = (pon->soc && pon->soc->los_gpio_is_sd) ?
+				!raw_val : raw_val;
+	} else {
 		bob->los_gpio = true;
+	}
 
 	if (pon->tx_power_gpio)
 		bob->tx_power_gpio_val = !!gpiod_get_value_cansleep(pon->tx_power_gpio);
@@ -515,6 +604,27 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 		bob->tx_power_gpio_val = false;
 
 	bob->laser_oe = bcm6856_pon_serdes_get_laser_oe(pon);
+
+	if (pon_is_sfp(pon) && pon->mod_def0_gpio) {
+		bob->sfp_mod_present = !!gpiod_get_value_cansleep(pon->mod_def0_gpio);
+		if (!bob->sfp_mod_present) {
+			bob->present = false;
+			bob->sfp_a0_valid = false;
+			bob->ddm_valid = false;
+			bob->calibrated = false;
+			bob->cal.valid = false;
+			bob->los = true;
+			bob->sfp_vendor[0] = '\0';
+			bob->sfp_part[0] = '\0';
+			bob->sfp_rev[0] = '\0';
+			bob->sfp_sn[0] = '\0';
+			strscpy(bob->cal.source, "sfp_absent", sizeof(bob->cal.source));
+			pon->mac.laser_inhibit_mask |= PON_LASER_INH_BAD_CAL |
+						       PON_LASER_INH_NO_RX_TDMA;
+			bob->laser_tx_enabled = false;
+			return -ENODEV;
+		}
+	}
 
 	if (!bob->adap) {
 		bob->present = false;
@@ -526,27 +636,48 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 		return -ENODEV;
 	}
 
-	/* Select page 0x00 and read A2h[0x60..0x7F] (preserve cached raw on err) */
-	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
-	if (ret) {
-		bob->present = false;
-		bob->ddm_valid = false;
-		bob->los = true;
-		pon->mac.laser_inhibit_mask |= PON_LASER_INH_BAD_CAL |
-					       PON_LASER_INH_NO_RX_TDMA;
-		bob->laser_tx_enabled = false;
-		return ret;
-	}
+	if (pon_is_sfp(pon)) {
+		/* Standard SFF-8472 SFP+: refresh A0h (0x50) EEPROM on hot-plug */
+		if (!bob->sfp_a0_valid)
+			(void)sfp_read_a0_eeprom(pon);
 
-	ret = bob_i2c_read(pon, GN28L97B_REG_DDM_START, buf, sizeof(buf));
-	if (ret) {
-		bob->present = false;
-		bob->ddm_valid = false;
-		bob->los = true;
-		pon->mac.laser_inhibit_mask |= PON_LASER_INH_BAD_CAL |
-					       PON_LASER_INH_NO_RX_TDMA;
-		bob->laser_tx_enabled = false;
-		return ret;
+		/* Read standard unpaged A2h (0x51) DDM [0x60..0x7F] */
+		ret = bob_i2c_read(pon, GN28L97B_REG_DDM_START, buf, sizeof(buf));
+		if (ret) {
+			if (!bob->sfp_a0_valid) {
+				bob->present = false;
+				bob->calibrated = false;
+				bob->cal.valid = false;
+			}
+			bob->ddm_valid = false;
+			bob->los = true;
+			pon->mac.laser_inhibit_mask |= PON_LASER_INH_NO_RX_TDMA;
+			bob->laser_tx_enabled = false;
+			return ret;
+		}
+	} else {
+		/* GN28L97B BoB: select page 0x00 and read A2h[0x60..0x7F] */
+		ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
+		if (ret) {
+			bob->present = false;
+			bob->ddm_valid = false;
+			bob->los = true;
+			pon->mac.laser_inhibit_mask |= PON_LASER_INH_BAD_CAL |
+						       PON_LASER_INH_NO_RX_TDMA;
+			bob->laser_tx_enabled = false;
+			return ret;
+		}
+
+		ret = bob_i2c_read(pon, GN28L97B_REG_DDM_START, buf, sizeof(buf));
+		if (ret) {
+			bob->present = false;
+			bob->ddm_valid = false;
+			bob->los = true;
+			pon->mac.laser_inhibit_mask |= PON_LASER_INH_BAD_CAL |
+						       PON_LASER_INH_NO_RX_TDMA;
+			bob->laser_tx_enabled = false;
+			return ret;
+		}
 	}
 
 	memcpy(bob->ddm_raw, buf, sizeof(buf));
@@ -576,30 +707,50 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 	bob->tx_fault = !!(bob->status_reg & GN28L97B_STATUS_TX_FAULT);
 	bob->rx_los_i2c = !!(bob->status_reg & GN28L97B_STATUS_RX_LOS);
 
-	/* Read page 0x80[0x80..0x8F] for rogue latch status/inhibit */
+	/* Read GN28L97B vendor Page 0x80[0x80..0x8F] ONLY on GN28L97B BoB */
 	bob->p80_valid = false;
-	if (!bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80) &&
-	    !bob_i2c_read(pon, 0x80, p80, sizeof(p80))) {
-		memcpy(bob->p80_raw, p80, sizeof(p80));
-		bob->p80_ctrl_reg = p80[GN28L97B_P80_REG_CTRL - 0x80];
-		bob->p80_status_reg = p80[GN28L97B_P80_REG_STATUS - 0x80];
-		bob->rogue_latch_inhibit = !!(bob->p80_ctrl_reg & GN28L97B_P80_ROGUE_INHIBIT);
-		bob->p80_valid = true;
+	if (!pon_is_sfp(pon)) {
+		if (!bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80) &&
+		    !bob_i2c_read(pon, 0x80, p80, sizeof(p80))) {
+			memcpy(bob->p80_raw, p80, sizeof(p80));
+			bob->p80_ctrl_reg = p80[GN28L97B_P80_REG_CTRL - 0x80];
+			bob->p80_status_reg = p80[GN28L97B_P80_REG_STATUS - 0x80];
+			bob->rogue_latch_inhibit = !!(bob->p80_ctrl_reg & GN28L97B_P80_ROGUE_INHIBIT);
+			bob->p80_valid = true;
+		}
+		(void)bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
+	} else {
+		bob->calibrated = bob->present && bob->sfp_a0_valid;
+		bob->cal.valid = bob->calibrated;
 	}
-	(void)bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
 
 	/*
-	 * Combined LOS: dark fiber if GPIO 8 == 1 OR rx_power == 0 OR I2C RX_LOS == 1.
+	 * Combined LOS: dark fiber if LOS/SD GPIO indicates LOS OR rx_power == 0 OR I2C RX_LOS == 1.
 	 * Rogue ONU: detect unexpected continuous laser burst / TX while unarmed,
-	 * OR hardware GN28L97B Page 0x80 fault/rogue latch when armed.
+	 * external rogue GPIO (BCM68580 GPIO 56), OR GN28L97B Page 0x80 fault latch.
 	 */
 	bob->los = bob->los_gpio || (bob->rx_power_0p1uw == 0) || bob->rx_los_i2c;
 
 	bob->rogue_onu = false;
-	if (!pon->laser_tx_allow &&
-	    (bob->tx_power_0p1uw > 100 || bob->tx_bias_ua > 5000U)) {
+	if (pon->rogue_gpio && gpiod_get_value_cansleep(pon->rogue_gpio) > 0) {
 		bob->rogue_onu = true;
 		bob->rogue_latched = true;
+	}
+	if (!pon->laser_tx_allow) {
+		/*
+		 * Burst-mode SFP+ transceivers (e.g. Sercomm 10G_EPON) may hold
+		 * a stale sample-and-hold TX power DDM value while TX_DISABLE
+		 * is asserted and TX bias is 0 mA. Require real bias current
+		 * (> 5 mA) in SFP+ mode before latching rogue_onu.
+		 */
+		bool ddm_rogue = pon_is_sfp(pon) ?
+			(bob->tx_bias_ua > 5000U) :
+			(bob->tx_power_0p1uw > 100 || bob->tx_bias_ua > 5000U);
+
+		if (ddm_rogue) {
+			bob->rogue_onu = true;
+			bob->rogue_latched = true;
+		}
 	}
 
 	if (bob->p80_valid && !bob->rogue_latch_inhibit) {
@@ -664,8 +815,9 @@ int bcm6856_pon_bob_check_interlocks(struct bcm6856_pon_dev *pon,
 		if (!reason)
 			reason = "o7_emergency_stop";
 	}
-	if (pon->mode == BCM6856_PON_MODE_XGSPON ||
-	    pon->active_mode == BCM6856_PON_MODE_XGSPON ||
+	if (((pon->mode == BCM6856_PON_MODE_XGSPON ||
+	      pon->active_mode == BCM6856_PON_MODE_XGSPON) &&
+	     (!pon->soc || !pon->soc->supports_xgspon)) ||
 	    pon->mode == BCM6856_PON_MODE_OFF ||
 	    !bcm6856_pon_mode_supported_by_bob(pon, pon->mode) ||
 	    (pon->active_mode != BCM6856_PON_MODE_OFF &&
@@ -674,8 +826,9 @@ int bcm6856_pon_bob_check_interlocks(struct bcm6856_pon_dev *pon,
 		if (!reason)
 			reason = (pon->mode == BCM6856_PON_MODE_OFF) ?
 				 "pon_mode_off" :
-				 (pon->mode == BCM6856_PON_MODE_XGSPON ||
-				  pon->active_mode == BCM6856_PON_MODE_XGSPON) ?
+				 ((pon->mode == BCM6856_PON_MODE_XGSPON ||
+				   pon->active_mode == BCM6856_PON_MODE_XGSPON) &&
+				  (!pon->soc || !pon->soc->supports_xgspon)) ?
 				 "xgspon_2p5g_hw_limit" : "bob_mode_unsupported";
 	}
 	if (pon->serdes.dig_lpbk || pon->mac.loopback_active) {
@@ -799,31 +952,45 @@ int bcm6856_pon_bob_set_tx_allow(struct bcm6856_pon_dev *pon, bool allow)
 		goto fail_off;
 	}
 
-	ret = bob_write_runtime_password(pon);
-	if (ret)
-		goto fail_off;
+	if (pon_is_sfp(pon)) {
+		if (pon->bob.sfp_has_ddm) {
+			ret = bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v);
+			if (!ret && (v & GN28L97B_STATUS_SOFT_TX_DIS)) {
+				ret = bob_i2c_write_u8(pon, GN28L97B_REG_STATUS,
+						       v & ~GN28L97B_STATUS_SOFT_TX_DIS);
+				if (ret)
+					goto fail_off;
+			}
+		}
+		if (pon->tx_pwr_down_gpio)
+			gpiod_set_value_cansleep(pon->tx_pwr_down_gpio, 1);
+	} else {
+		ret = bob_write_runtime_password(pon);
+		if (ret)
+			goto fail_off;
 
-	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80);
-	if (ret)
-		goto fail_off;
-	ret = bob_i2c_read_u8(pon, GN28L97B_P80_REG_CTRL, &v);
-	if (ret)
-		goto fail_off;
-	ret = bob_i2c_write_u8(pon, GN28L97B_P80_REG_CTRL,
-			       v & ~GN28L97B_P80_ROGUE_INHIBIT);
-	if (ret)
-		goto fail_off;
+		ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x80);
+		if (ret)
+			goto fail_off;
+		ret = bob_i2c_read_u8(pon, GN28L97B_P80_REG_CTRL, &v);
+		if (ret)
+			goto fail_off;
+		ret = bob_i2c_write_u8(pon, GN28L97B_P80_REG_CTRL,
+				       v & ~GN28L97B_P80_ROGUE_INHIBIT);
+		if (ret)
+			goto fail_off;
 
-	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
-	if (ret)
-		goto fail_off;
-	ret = bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v);
-	if (ret)
-		goto fail_off;
-	ret = bob_i2c_write_u8(pon, GN28L97B_REG_STATUS,
-			       v & ~GN28L97B_STATUS_SOFT_TX_DIS);
-	if (ret)
-		goto fail_off;
+		ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x00);
+		if (ret)
+			goto fail_off;
+		ret = bob_i2c_read_u8(pon, GN28L97B_REG_STATUS, &v);
+		if (ret)
+			goto fail_off;
+		ret = bob_i2c_write_u8(pon, GN28L97B_REG_STATUS,
+				       v & ~GN28L97B_STATUS_SOFT_TX_DIS);
+		if (ret)
+			goto fail_off;
+	}
 
 	if (pon->tx_power_gpio)
 		gpiod_set_value_cansleep(pon->tx_power_gpio, 1);
@@ -1064,28 +1231,37 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 {
 	struct device_node *i2c_np;
 	u32 addr = GN28L97B_DEFAULT_I2C_ADDR;
+	bool sfp_mode = (pon->soc && pon->soc->default_sfp_mode) ||
+			of_property_read_bool(pon->dev->of_node, "brcm,sfp-mode");
 	int ret;
+
+	pon->bob.trx_type = sfp_mode ? BCM6856_TRX_SFP_SFF8472 :
+				       BCM6856_TRX_GN28L97B_BOB;
+	pon->bob.sfp_a0_addr = SFF8472_A0_I2C_ADDR;
 
 	/*
 	 * Eye-safety init order (P0-PON-5):
 	 *   1. Force WAN_TOP laser_oe=0 & FORCE_LBE=INACTIVE BEFORE touching pinmux.
-	 *   2. Mux GPIO 8 (LOS) & GPIO 12 (TX power) to GPIO (defer if xrdp not ready).
+	 *   2. On BCM68560: mux TEWA-1108V GPIO 8 (LOS) & GPIO 12 (TX power) to GPIO.
+	 *      On BCM68580: NEVER clobber G3000T LED GPIOs 8/12/10/22!
 	 *   3. Acquire tx-power GPIO as GPIOD_OUT_LOW BEFORE muxing LBE pin!
-	 *   4. Mux Pin 22 (pon_lbe_p) & Pin 10 (rogue_onu_in).
+	 *   4. Mux LBE/rogue pins only on BCM68560 or when explicitly specified in DT.
 	 */
 	bcm6856_pon_serdes_set_laser_oe(pon, false);
 
-	ret = bob_set_pinmux(pon, BCM6856_PIN_LOS_GPIO,
-			     BCM6856_PINMUX_FUNC_GPIO);
-	if (ret)
-		return ret;
+	if (!pon->soc || pon->soc->soc_id == BCM685XX_PON_SOC_6856) {
+		ret = bob_set_pinmux(pon, BCM6856_PIN_LOS_GPIO,
+				     BCM6856_PINMUX_FUNC_GPIO);
+		if (ret)
+			return ret;
 
-	ret = bob_set_pinmux(pon, BCM6856_PIN_TX_PWR_GPIO,
-			     BCM6856_PINMUX_FUNC_GPIO);
-	if (ret)
-		return ret;
+		ret = bob_set_pinmux(pon, BCM6856_PIN_TX_PWR_GPIO,
+				     BCM6856_PINMUX_FUNC_GPIO);
+		if (ret)
+			return ret;
+	}
 
-	/* Acquire hardware GPIOs: tx-power ALWAYS starts GPIOD_OUT_LOW! */
+	/* Acquire hardware GPIOs: tx-power ALWAYS starts GPIOD_OUT_LOW (TX disabled)! */
 	pon->tx_power_gpio = devm_gpiod_get_optional(pon->dev, "tx-power",
 						     GPIOD_OUT_LOW);
 	if (IS_ERR(pon->tx_power_gpio))
@@ -1097,13 +1273,40 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 		return dev_err_probe(pon->dev, PTR_ERR(pon->los_gpio),
 				     "failed to acquire los-gpios\n");
 
-	ret = bob_set_pinmux(pon, pon->lbe_pin, pon->lbe_func);
-	if (ret)
-		return ret;
+	pon->mod_def0_gpio = devm_gpiod_get_optional(pon->dev, "mod-def0",
+						     GPIOD_IN);
+	if (IS_ERR(pon->mod_def0_gpio))
+		return dev_err_probe(pon->dev, PTR_ERR(pon->mod_def0_gpio),
+				     "failed to acquire mod-def0-gpios\n");
 
-	ret = bob_set_pinmux(pon, pon->rogue_pin, pon->rogue_func);
-	if (ret)
-		return ret;
+	/*
+	 * G3000T Optical TX Power-Down (GPIO 32, active-low): trx_fixup() sets
+	 * active (physical LOW) to enable the SFP+ module power rail while
+	 * TX emission remains 4-way blocked via tx-power (GPIO 52), Soft TX Dis,
+	 * FORCE_LBE, and MISC_3.laser_oe=0.
+	 */
+	pon->tx_pwr_down_gpio = devm_gpiod_get_optional(pon->dev, "tx-pwr-down",
+							GPIOD_OUT_HIGH);
+	if (IS_ERR(pon->tx_pwr_down_gpio))
+		return dev_err_probe(pon->dev, PTR_ERR(pon->tx_pwr_down_gpio),
+				     "failed to acquire tx-pwr-down-gpios\n");
+
+	pon->rogue_gpio = devm_gpiod_get_optional(pon->dev, "rogue", GPIOD_IN);
+	if (IS_ERR(pon->rogue_gpio))
+		return dev_err_probe(pon->dev, PTR_ERR(pon->rogue_gpio),
+				     "failed to acquire rogue-gpios\n");
+
+	if (pon->has_lbe_pin) {
+		ret = bob_set_pinmux(pon, pon->lbe_pin, pon->lbe_func);
+		if (ret)
+			return ret;
+	}
+
+	if (pon->has_rogue_pin) {
+		ret = bob_set_pinmux(pon, pon->rogue_pin, pon->rogue_func);
+		if (ret)
+			return ret;
+	}
 
 	/* Locate I2C0 adapter via DT phandle (defers cleanly until i2c0 probes) */
 	of_property_read_u32(pon->dev->of_node, "brcm,bob-addr", &addr);
@@ -1120,48 +1323,73 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 		return dev_err_probe(pon->dev, -EPROBE_DEFER,
 				     "waiting for i2c0 adapter\n");
 
-	/* IMMEDIATELY force laser strictly OFF before any calibration check */
+	/* IMMEDIATELY force laser strictly OFF before any transceiver inspection */
 	bcm6856_pon_bob_force_laser_off(pon);
 
-	/* Load & CRC32-verify factory calibration from UBI NVMEM */
-	ret = bcm6856_pon_bob_load_nvmem_cal(pon);
-	if (ret) {
-		i2c_put_adapter(pon->bob.adap);
-		pon->bob.adap = NULL;
-		return ret;
-	}
+	if (pon_is_sfp(pon)) {
+		bool mod_in = !pon->mod_def0_gpio ||
+			      !!gpiod_get_value_cansleep(pon->mod_def0_gpio);
 
-	/* Program GN28L97B only if NVMEM cal is valid and chip is uncalibrated */
-	if (pon->bob.cal.valid) {
-		if (bob_is_already_calibrated(pon)) {
-			pon->bob.calibrated = true;
-			dev_info(pon->dev,
-				 "GN28L97B already calibrated (temp=%d mC vcc=%u uV); skipping reset\n",
-				 pon->bob.temp_mc, pon->bob.vcc_uv);
-		} else {
-			dev_info(pon->dev,
-				 "initializing GN28L97B from NVMEM '%s' calibration (crc=0x%08x)\n",
-				 pon->bob.cal.source, pon->bob.cal.active_crc);
-			ret = bob_program_calibration_tables(pon);
-			if (ret) {
-				dev_err(pon->dev,
-					"GN28L97B calibration upload failed: %d\n",
-					ret);
+		pon->bob.sfp_mod_present = mod_in;
+		if (mod_in) {
+			if (!sfp_read_a0_eeprom(pon)) {
+				dev_info(pon->dev,
+					 "SFP+ detected on I2C0 (0x%02x/0x%02x): vendor='%s' part='%s' rev='%s' wl=%unm ddm=%u\n",
+					 pon->bob.sfp_a0_addr, pon->bob.addr,
+					 pon->bob.sfp_vendor, pon->bob.sfp_part,
+					 pon->bob.sfp_rev, pon->bob.sfp_wavelength_nm,
+					 pon->bob.sfp_has_ddm ? 1U : 0U);
 			} else {
-				/* Enforce laser OFF again immediately after commit */
-				bcm6856_pon_bob_force_laser_off(pon);
-				if (!bcm6856_pon_bob_poll_ddm(pon) &&
-				    bob_ddm_sane(&pon->bob)) {
-					pon->bob.calibrated = true;
-					dev_info(pon->dev,
-						 "GN28L97B calibrated & DDM verified (temp=%d mC vcc=%u uV, laser OFF)\n",
-						 pon->bob.temp_mc,
-						 pon->bob.vcc_uv);
+				dev_warn(pon->dev,
+					 "SFP+ MOD_DEF0 active but A0h EEPROM (0x%02x) read failed\n",
+					 pon->bob.sfp_a0_addr);
+			}
+		} else {
+			strscpy(pon->bob.cal.source, "sfp_absent",
+				sizeof(pon->bob.cal.source));
+			dev_info(pon->dev, "SFP+ cage empty (MOD_DEF0 inactive); laser OFF\n");
+		}
+	} else {
+		/* Load & CRC32-verify factory calibration from UBI NVMEM */
+		ret = bcm6856_pon_bob_load_nvmem_cal(pon);
+		if (ret) {
+			i2c_put_adapter(pon->bob.adap);
+			pon->bob.adap = NULL;
+			return ret;
+		}
+
+		/* Program GN28L97B only if NVMEM cal is valid and chip is uncalibrated */
+		if (pon->bob.cal.valid) {
+			if (bob_is_already_calibrated(pon)) {
+				pon->bob.calibrated = true;
+				dev_info(pon->dev,
+					 "GN28L97B already calibrated (temp=%d mC vcc=%u uV); skipping reset\n",
+					 pon->bob.temp_mc, pon->bob.vcc_uv);
+			} else {
+				dev_info(pon->dev,
+					 "initializing GN28L97B from NVMEM '%s' calibration (crc=0x%08x)\n",
+					 pon->bob.cal.source, pon->bob.cal.active_crc);
+				ret = bob_program_calibration_tables(pon);
+				if (ret) {
+					dev_err(pon->dev,
+						"GN28L97B calibration upload failed: %d\n",
+						ret);
 				} else {
-					dev_warn(pon->dev,
-						 "GN28L97B post-cal DDM check out of range (temp=%d mC vcc=%u uV)\n",
-						 pon->bob.temp_mc,
-						 pon->bob.vcc_uv);
+					/* Enforce laser OFF again immediately after commit */
+					bcm6856_pon_bob_force_laser_off(pon);
+					if (!bcm6856_pon_bob_poll_ddm(pon) &&
+					    bob_ddm_sane(&pon->bob)) {
+						pon->bob.calibrated = true;
+						dev_info(pon->dev,
+							 "GN28L97B calibrated & DDM verified (temp=%d mC vcc=%u uV, laser OFF)\n",
+							 pon->bob.temp_mc,
+							 pon->bob.vcc_uv);
+					} else {
+						dev_warn(pon->dev,
+							 "GN28L97B post-cal DDM check out of range (temp=%d mC vcc=%u uV)\n",
+							 pon->bob.temp_mc,
+							 pon->bob.vcc_uv);
+					}
 				}
 			}
 		}
@@ -1179,6 +1407,8 @@ void bcm6856_pon_bob_remove(struct bcm6856_pon_dev *pon)
 	pon->mac.laser_inhibit_mask |= PON_LASER_INH_SHUTDOWN |
 				       PON_LASER_INH_USER_DIS;
 	bcm6856_pon_bob_force_laser_off(pon);
+	if (pon->tx_pwr_down_gpio)
+		gpiod_set_value_cansleep(pon->tx_pwr_down_gpio, 0);
 	if (pon->bob.adap) {
 		i2c_put_adapter(pon->bob.adap);
 		pon->bob.adap = NULL;

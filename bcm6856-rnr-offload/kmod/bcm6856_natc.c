@@ -41,6 +41,10 @@
 #include <linux/mutex.h>
 #include <linux/netdevice.h>
 #include <linux/of.h>
+#include <linux/of_device.h>
+#ifdef CONFIG_PCI
+#include <linux/pci.h>
+#endif
 #include <linux/platform_device.h>
 #include <linux/ppp_defs.h>
 #include <linux/rhashtable.h>
@@ -57,6 +61,114 @@
 
 #include "bcm6856_natc.h"
 #include "rnr_worker_fw.h"
+#include "rnr_worker_fw_6858.h"
+
+static const struct bcm685xx_rnr_soc_data bcm6856_rnr_soc_data = {
+	.soc_id = BCM685XX_RNR_SOC_6856,
+	.soc_name = "BCM68560_B1",
+	.num_cores = BCM6856_RNR_NUM_CORES,
+	.num_quads = 2U,
+	.rnr_mem_base = 0x82c00000UL,
+	.rnr_mem_quad_stride = 0x00080000UL,
+	.rnr_regs_base = BCM6856_RNR_REGS_BASE,
+	.rnr_regs_quad_stride = 0x00004000UL,
+	.rnr_quad_base = BCM6856_RNR_QUAD_BASE,
+	.rnr_quad_stride = 0x00001000UL,
+	.core0_fp_ctrl_base = BCM6856_CORE0_FP_CTRL_BASE,
+	.ubus_slv_base = BCM6856_UBUS_SLV_BASE,
+	.sbpm_base = BCM6856_SBPM_BASE,
+	.dsptchr_base = BCM6856_DSPTCHR_BASE,
+	.dsptchr_pdram_off = BCM6856_DSPTCHR_PDRAM_OFF,
+	.per_quad_psram_base = false,
+	.prof_cnt_in_quad = false,
+	.rnr_clk_mhz = 1400U,
+	.rnr_ctrl_halt = BCM6856_RNR_CTRL_HALT,
+	.rnr_ctrl_run = BCM6856_RNR_CTRL_RUN,
+	.rnr_usec_mask = RNR_GLOBAL_CTRL_USEC_MASK,
+	.sbpm_max_bns = 2044U,
+	.psram_kib = 256U,
+	.tcam_ctrl_off = 0x4000U,
+	.tcam_max_entries = TCAM_HW_CAPACITY,
+	.tcam_selftest_slot = TCAM_SELFTEST_SLOT,
+	.tcam_ctx_banked = false,
+	.hash_ram_entries = HASH_RAM_ENTRIES,
+	.hash_aging_words = HASH_AGING_RAM_WORDS,
+	.hash_ctx_bytes = 7296U,
+	.hash_tbl_size_code = 5U,
+	.hash_cam_ctx_base = HASH_CAM_CTX_BASE,
+	.cnpl_sram_words = CNPL_SRAM_WORDS,
+	.cnpl_has_col_awr_en = true,
+	.qm_queues = 160U,
+	.qm_abs_drop_queue = 145U,
+	.dqm_shift = 0U,
+	.worker_fw = bcm6856_rnr_worker_fw,
+	.worker_fw_words = BCM6856_RNR_WORKER_FW_WORD_COUNT,
+};
+
+static const struct bcm685xx_rnr_soc_data bcm6858_rnr_soc_data = {
+	.soc_id = BCM685XX_RNR_SOC_6858,
+	.soc_name = "BCM68580_B0",
+	.num_cores = BCM685XX_RNR_MAX_CORES,
+	.num_quads = BCM685XX_RNR_MAX_QUADS,
+	.rnr_mem_base = BCM6858_RNR_MEM_BASE,
+	.rnr_mem_quad_stride = BCM6858_RNR_QUAD_MEM_STRIDE,
+	.rnr_regs_base = BCM6858_RNR_REGS_BASE,
+	.rnr_regs_quad_stride = BCM6858_RNR_QUAD_REGS_STRIDE,
+	.rnr_quad_base = BCM6858_RNR_QUAD_BASE,
+	.rnr_quad_stride = BCM6858_RNR_QUAD_STRIDE,
+	.core0_fp_ctrl_base = BCM6858_CORE0_FP_CTRL_BASE,
+	.ubus_slv_base = BCM6858_UBUS_SLV_BASE,
+	.sbpm_base = BCM6858_SBPM_BASE,
+	.dsptchr_base = BCM6858_DSPTCHR_BASE,
+	.dsptchr_pdram_off = BCM6858_DSPTCHR_PDRAM_OFF,
+	.per_quad_psram_base = true,
+	.prof_cnt_in_quad = true,
+	.rnr_clk_mhz = 1000U,
+	.rnr_ctrl_halt = BCM6858_RNR_CTRL_HALT,
+	.rnr_ctrl_run = BCM6858_RNR_CTRL_RUN,
+	.rnr_usec_mask = GENMASK(17, 8),
+	.sbpm_max_bns = BCM6858_SBPM_MAX_BNS,
+	.psram_kib = BCM6858_PSRAM_KIB,
+	.tcam_ctrl_off = BCM6858_TCAM_CTRL_OFF,
+	.tcam_max_entries = BCM6858_TCAM_CAPACITY,
+	.tcam_selftest_slot = 1021U,
+	.tcam_ctx_banked = true,
+	.hash_ram_entries = BCM6858_HASH_RAM_ENTRIES,
+	.hash_aging_words = BCM6858_HASH_AGING_WORDS,
+	.hash_ctx_bytes = BCM6858_HASH_CTX_BYTES,
+	.hash_tbl_size_code = 7U,
+	.hash_cam_ctx_base = 0x0f00U,
+	.cnpl_sram_words = BCM6858_CNPL_SRAM_WORDS,
+	.cnpl_has_col_awr_en = false,
+	.qm_queues = BCM6858_QM_QUEUES,
+	.qm_abs_drop_queue = BCM6858_QM_ABS_DROP_Q,
+	.dqm_shift = BCM6858_DQM_SHIFT,
+	.worker_fw = bcm6858_rnr_worker_fw,
+	.worker_fw_words = BCM6858_RNR_WORKER_FW_WORD_COUNT,
+};
+
+static inline void __iomem *tcam_ctrl_reg(struct bcm6856_rnr_dev *rnr, u32 rel)
+{
+	return rnr->tcam + rnr->soc->tcam_ctrl_off + rel;
+}
+
+static inline void __iomem *rnr_core_regs(struct bcm6856_rnr_dev *rnr, u32 core)
+{
+	u32 q = core >> 2;
+	u32 s = core & 3U;
+
+	if (q < rnr->soc->num_quads && rnr->rnr_quad_regs[q])
+		return rnr->rnr_quad_regs[q] + s * BCM6856_RNR_REGS_STRIDE;
+	return rnr->rnr_regs + core * BCM6856_RNR_REGS_STRIDE;
+}
+
+static inline void __iomem *rnr_worker_slice(struct bcm6856_rnr_dev *rnr, u32 core)
+{
+	/* core must be 1..(num_cores-1); Core 0 is NEVER mapped here */
+	if (core < BCM685XX_RNR_MAX_CORES && rnr->rnr_core_slice[core])
+		return rnr->rnr_core_slice[core];
+	return rnr->rnr_workers + (core - 1U) * BCM6856_RNR_SLICE_STRIDE;
+}
 
 static bool alloc_tables;
 module_param(alloc_tables, bool, 0444);
@@ -2046,12 +2158,13 @@ static void bcm6856_cnpl_init(struct bcm6856_rnr_dev *rnr)
 		return;
 
 	writel(0U, rnr->cnpl + CNPL_PER_UP);
-	for (i = 0; i < CNPL_SRAM_WORDS; i++)
+	for (i = 0; i < rnr->soc->cnpl_sram_words; i++)
 		writel_relaxed(0U, rnr->cnpl + i * 4U);
 	wmb();
 
 	writel(1U, rnr->cnpl + CNPL_ARB_PRM);		/* RR with FW */
-	writel(0U, rnr->cnpl + CNPL_COL_AWR_EN);	/* color-blind mode */
+	if (rnr->soc->cnpl_has_col_awr_en)
+		writel(0U, rnr->cnpl + CNPL_COL_AWR_EN);	/* color-blind mode */
 
 	/* Counter Group 0: 32 x double 4B counters at 0x0400 (ba=0x80) */
 	writel(CNPL_CN_BA | (2U << 11) | BIT(13) | BIT(14),
@@ -2223,7 +2336,7 @@ static int bcm6856_hash_cam_write_locked(struct bcm6856_rnr_dev *rnr, u8 slot,
 					 const u8 mac[ETH_ALEN], u16 vid, u8 port)
 {
 	u32 ek0, ek1, em0, em1;
-	u32 ctx_idx = HASH_CAM_CTX_BASE + (u32)slot * 3U;
+	u32 ctx_idx = rnr->soc->hash_cam_ctx_base + (u32)slot * 3U;
 	int ret;
 
 	bcm6856_hash_encode_cam_key(HASH_FDB_TBL_ID, mac, vid,
@@ -2242,11 +2355,11 @@ static int bcm6856_hash_cam_write_locked(struct bcm6856_rnr_dev *rnr, u8 slot,
 	       rnr->hash + HASH_CONTEXT_RAM_HI(ctx_idx));
 	writel(0x00444200U | slot, rnr->hash + HASH_CONTEXT_RAM_LO(ctx_idx));
 	{
-		u32 age_idx = HASH_RAM_ENTRIES + (u32)slot;
+		u32 age_idx = rnr->soc->hash_ram_entries + (u32)slot;
 		u32 age_w = age_idx >> 5;
 		u32 age_v;
 
-		if (age_w < HASH_AGING_RAM_WORDS) {
+		if (age_w < rnr->soc->hash_aging_words) {
 			age_v = readl(rnr->hash + HASH_AGING_RAM_WORD(age_w));
 			age_v &= ~BIT(age_idx & 31U);
 			writel(age_v, rnr->hash + HASH_AGING_RAM_WORD(age_w));
@@ -2296,7 +2409,7 @@ static int bcm6856_hash_cam_search_locked(struct bcm6856_rnr_dev *rnr,
 	if (*matched && (ctx_hi_out || ctx_lo_out)) {
 		u8 s = (u8)((rslt & HASH_CAM_RSLT_IDX_MASK) >>
 			    HASH_CAM_RSLT_IDX_SHIFT);
-		u32 ctx_idx = HASH_CAM_CTX_BASE + (u32)s * 3U;
+		u32 ctx_idx = rnr->soc->hash_cam_ctx_base + (u32)s * 3U;
 
 		if (ctx_hi_out)
 			*ctx_hi_out = readl(rnr->hash + HASH_CONTEXT_RAM_HI(ctx_idx));
@@ -2327,21 +2440,21 @@ static void bcm6856_hash_init(struct bcm6856_rnr_dev *rnr)
 	writel(0x05555555U, rnr->hash + HASH_PAD_HIGH);
 	writel(0x55555555U, rnr->hash + HASH_PAD_LOW);
 
-	/* Table 1 (idx 0): 512/eng x 4 = 2048 RAM + 64 CAM = 2112 L2 FDB entries */
-	writel((0U << 0) | (5U << 16) | (7U << 20) | BIT(24),
+	/* Table 1 (idx 0): 512/eng (68560=2048) or 1536/eng (68580=6144) + 64 CAM */
+	writel((0U << 0) | (rnr->soc->hash_tbl_size_code << 16) | (7U << 20) | BIT(24),
 	       rnr->hash + HASH_TBL_CFG(0));
 	writel(0x0fffffffU, rnr->hash + HASH_KEY_MASK_HIGH(0));
 	writel(0xffffffffU, rnr->hash + HASH_KEY_MASK_LOW(0));
 	writel((0U << 0) | (0U << 12) | (2U << 28),
 	       rnr->hash + HASH_CNTXT_CFG(0));
-	writel(HASH_CAM_CTX_BASE, rnr->hash + HASH_CAM_CNTXT_CFG);
+	writel(rnr->soc->hash_cam_ctx_base, rnr->hash + HASH_CAM_CNTXT_CFG);
 
-	/* Mark all 2,048 RAM entries empty (skp=1, cfg=0) and all 66 bit-packed aging words aged */
-	for (i = 0; i < HASH_RAM_ENTRIES; i++) {
+	/* Mark all RAM entries empty (skp=1, cfg=0) and all bit-packed aging words aged */
+	for (i = 0; i < rnr->soc->hash_ram_entries; i++) {
 		writel_relaxed(0U, rnr->hash + HASH_RAM_ENG_HIGH(i));
 		writel_relaxed(BIT(0), rnr->hash + HASH_RAM_ENG_LOW(i));
 	}
-	for (i = 0; i < HASH_AGING_RAM_WORDS; i++)
+	for (i = 0; i < rnr->soc->hash_aging_words; i++)
 		writel_relaxed(0xffffffffU, rnr->hash + HASH_AGING_RAM_WORD(i));
 	for (i = 0; i < HASH_CAM_ENTRIES; i++)
 		bcm6856_hash_cam_del_locked(rnr, (u8)i);
@@ -2514,7 +2627,7 @@ static ssize_t cores_status_show(struct kobject *kobj,
 		return sysfs_emit(buf, "mapped=0\n");
 
 	mutex_lock(&rnr->lock);
-	for (i = 0; i < BCM6856_RNR_NUM_CORES; i++) {
+	for (i = 0; i < rnr->soc->num_cores; i++) {
 		void __iomem *base;
 		u32 ctrl, pc, prof;
 
@@ -2524,7 +2637,7 @@ static ssize_t cores_status_show(struct kobject *kobj,
 					     i);
 			continue;
 		}
-		base = rnr->rnr_regs + i * BCM6856_RNR_REGS_STRIDE;
+		base = rnr_core_regs(rnr, i);
 		ctrl = readl(base + RNR_GLOBAL_CTRL);
 		pc = readl(base + RNR_PC_STS);
 		prof = readl(base + RNR_PROFILING_STS);
@@ -2552,20 +2665,27 @@ static ssize_t cores_status_show(struct kobject *kobj,
 static const char *bcm6856_role_name(u8 role)
 {
 	switch (role) {
-	case BCM6856_ROLE_TX_QOS:	return "tx_qos_engine";
-	case BCM6856_ROLE_L7_DPI:	return "l7_dpi";
-	case BCM6856_ROLE_RX_DMA:	return "rx_dma_engine";
-	case BCM6856_ROLE_HASH_FDB:	return "hash_l2_fdb";
-	case BCM6856_ROLE_DOS_SHIELD:	return "dos_shield";
-	case BCM6856_ROLE_M2U_TUNNEL:	return "m2u_tunnel";
-	case BCM6856_ROLE_PKTGEN_BENCH:	return "silicon_bench";
-	case BCM6856_ROLE_SELFTEST:	return "selftest";
-	case BCM6856_ROLE_RX_RSS:	return "rx_dma_rss";
-	default:			return "idle";
+	case BCM6856_ROLE_TX_QOS:		return "tx_qos_engine";
+	case BCM6856_ROLE_L7_DPI:		return "l7_dpi";
+	case BCM6856_ROLE_RX_DMA:		return "rx_dma_engine";
+	case BCM6856_ROLE_HASH_FDB:		return "hash_l2_fdb";
+	case BCM6856_ROLE_DOS_SHIELD:		return "dos_shield";
+	case BCM6856_ROLE_M2U_TUNNEL:		return "m2u_tunnel";
+	case BCM6856_ROLE_PKTGEN_BENCH:		return "silicon_bench";
+	case BCM6856_ROLE_SELFTEST:		return "selftest";
+	case BCM6856_ROLE_RX_RSS:		return "rx_dma_rss";
+	case BCM6858_ROLE_WFO_5G:		return "wfo_5g_engine";
+	case BCM6858_ROLE_WFO_2G:		return "wfo_2g_engine";
+	case BCM6858_ROLE_FP_10G:		return "fp_10g_dual";
+	case BCM6858_ROLE_QM_AQM:		return "qm_aqm_shaper";
+	case BCM6858_ROLE_NETFLOW_FILTER:	return "hw_netflow_filter";
+	case BCM6858_ROLE_HW_TAP:		return "hw_tap_burst";
+	case BCM6858_ROLE_PCIE_UBUS_TEST:	return "pcie_ubus_test";
+	default:				return "idle";
 	}
 }
 
-static u8 bcm6856_default_core_role(u32 core)
+static u8 bcm6856_default_core_role(const struct bcm6856_rnr_dev *rnr, u32 core)
 {
 	switch (core) {
 	case 1: return BCM6856_ROLE_TX_QOS;
@@ -2575,8 +2695,24 @@ static u8 bcm6856_default_core_role(u32 core)
 	case 5: return BCM6856_ROLE_DOS_SHIELD;
 	case 6: return BCM6856_ROLE_M2U_TUNNEL;
 	case 7: return BCM6856_ROLE_RX_RSS;
-	default: return BCM6856_ROLE_IDLE;
+	default:
+		break;
 	}
+	if (rnr && rnr->soc->soc_id == BCM685XX_RNR_SOC_6858) {
+		switch (core) {
+		case 8:  return BCM6858_ROLE_WFO_5G;
+		case 9:  return BCM6858_ROLE_WFO_2G;
+		case 10: return BCM6858_ROLE_FP_10G;
+		case 11: return BCM6856_ROLE_RX_RSS;
+		case 12: return BCM6858_ROLE_QM_AQM;
+		case 13: return BCM6858_ROLE_NETFLOW_FILTER;
+		case 14: return BCM6858_ROLE_HW_TAP;
+		case 15: return BCM6856_ROLE_RX_RSS;
+		default:
+			break;
+		}
+	}
+	return BCM6856_ROLE_IDLE;
 }
 
 static int bcm6856_parse_role(const char *s, u8 *role_out)
@@ -2624,18 +2760,31 @@ static int bcm6856_parse_role(const char *s, u8 *role_out)
 		*role_out = BCM6856_ROLE_RX_RSS;
 		return 0;
 	}
+	if (!strcmp(s, "wfo_5g_engine") || !strcmp(s, "wfo_5g") || !strcmp(s, "11")) {
+		*role_out = BCM6858_ROLE_WFO_5G;
+		return 0;
+	}
+	if (!strcmp(s, "wfo_2g_engine") || !strcmp(s, "wfo_2g") || !strcmp(s, "12")) {
+		*role_out = BCM6858_ROLE_WFO_2G;
+		return 0;
+	}
+	if (!strcmp(s, "fp_10g_dual") || !strcmp(s, "fp_10g") || !strcmp(s, "13")) {
+		*role_out = BCM6858_ROLE_FP_10G;
+		return 0;
+	}
+	if (!strcmp(s, "qm_aqm_shaper") || !strcmp(s, "qm_aqm") || !strcmp(s, "14")) {
+		*role_out = BCM6858_ROLE_QM_AQM;
+		return 0;
+	}
+	if (!strcmp(s, "hw_netflow_filter") || !strcmp(s, "netflow_filter") || !strcmp(s, "15")) {
+		*role_out = BCM6858_ROLE_NETFLOW_FILTER;
+		return 0;
+	}
+	if (!strcmp(s, "hw_tap_burst") || !strcmp(s, "hw_tap") || !strcmp(s, "16")) {
+		*role_out = BCM6858_ROLE_HW_TAP;
+		return 0;
+	}
 	return -EINVAL;
-}
-
-static inline void __iomem *rnr_core_regs(struct bcm6856_rnr_dev *rnr, u32 core)
-{
-	return rnr->rnr_regs + core * BCM6856_RNR_REGS_STRIDE;
-}
-
-static inline void __iomem *rnr_worker_slice(struct bcm6856_rnr_dev *rnr, u32 core)
-{
-	/* core must be 1..7; Core 0 is NOT mapped in rnr->rnr_workers */
-	return rnr->rnr_workers + (core - 1U) * BCM6856_RNR_SLICE_STRIDE;
 }
 
 static inline u32 rnr_wmb_read(struct bcm6856_rnr_dev *rnr, u32 core, u32 off)
@@ -2682,9 +2831,11 @@ static void bcm6856_worker_probe_cores(struct bcm6856_rnr_dev *rnr)
 	if (!rnr->rnr_workers || !rnr->rnr_regs)
 		return;
 
-	for (c = 1; c < BCM6856_RNR_NUM_CORES; c++) {
+	for (c = 1; c < rnr->soc->num_cores; c++) {
 		u32 ctrl, tag = 0x524e5230U | c, rb;
 
+		if (!rnr->rnr_core_slice[c])
+			continue;
 		if (!bcm6856_xrdp_rnr_is_powered(c)) {
 			rnr->cores[c].present = true;
 			continue;
@@ -2710,7 +2861,7 @@ static void bcm6856_worker_probe_cores(struct bcm6856_rnr_dev *rnr)
 			rnr->cores[c].present = !aliased;
 		}
 	}
-	for (c = 1; c < BCM6856_RNR_NUM_CORES; c++) {
+	for (c = 1; c < rnr->soc->num_cores; c++) {
 		if (rnr->cores[c].present &&
 		    bcm6856_xrdp_rnr_is_powered(c) &&
 		    !(readl(rnr_core_regs(rnr, c) + RNR_GLOBAL_CTRL) & RNR_GLOBAL_CTRL_EN))
@@ -2724,7 +2875,7 @@ static void bcm6856_worker_halt_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 	void __iomem *regs;
 	int tries;
 
-	if (core == 0 || core >= BCM6856_RNR_NUM_CORES || !rnr->rnr_regs)
+	if (core == 0 || core >= rnr->soc->num_cores || !rnr->rnr_regs)
 		return;
 	if (!bcm6856_xrdp_rnr_is_powered(core)) {
 		rnr->cores[core].util_permille = 0;
@@ -2738,7 +2889,7 @@ static void bcm6856_worker_halt_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 			udelay(10);
 		}
 	}
-	writel(BCM6856_RNR_CTRL_HALT, regs + RNR_GLOBAL_CTRL);
+	writel(rnr->soc->rnr_ctrl_halt, regs + RNR_GLOBAL_CTRL);
 	(void)readl(regs + RNR_GLOBAL_CTRL);
 	rnr->cores[core].util_permille = 0;
 }
@@ -2752,7 +2903,7 @@ static int bcm6856_worker_pause_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	int tries;
 
 	*was_en_out = false;
-	if (core == 0 || core >= BCM6856_RNR_NUM_CORES || !rnr->rnr_regs)
+	if (core == 0 || core >= rnr->soc->num_cores || !rnr->rnr_regs)
 		return 0;
 	if (!bcm6856_xrdp_rnr_is_powered(core))
 		return 0;
@@ -2778,12 +2929,12 @@ static void bcm6856_worker_resume_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 {
 	void __iomem *regs;
 
-	if (!was_en || core == 0 || core >= BCM6856_RNR_NUM_CORES || !rnr->rnr_regs)
+	if (!was_en || core == 0 || core >= rnr->soc->num_cores || !rnr->rnr_regs)
 		return;
 	if (!bcm6856_xrdp_rnr_is_powered(core))
 		return;
 	regs = rnr_core_regs(rnr, core);
-	writel(BCM6856_RNR_CTRL_RUN, regs + RNR_GLOBAL_CTRL);
+	writel(rnr->soc->rnr_ctrl_run, regs + RNR_GLOBAL_CTRL);
 	(void)readl(regs + RNR_GLOBAL_CTRL);
 	writel(0U, regs + RNR_CPU_WAKEUP);
 	wmb();
@@ -2793,9 +2944,9 @@ static int bcm6856_worker_load_fw_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 {
 	void __iomem *regs, *slice, *mem, *inst, *cntxt, *pred;
 	phys_addr_t fpm_phys;
-	u32 i;
+	u32 psram_cfg, i;
 
-	if (core == 0 || core >= BCM6856_RNR_NUM_CORES)
+	if (core == 0 || core >= rnr->soc->num_cores)
 		return -EPERM;
 	if (!rnr->rnr_workers || !rnr->rnr_regs || !rnr->cores[core].present)
 		return -ENODEV;
@@ -2823,23 +2974,48 @@ static int bcm6856_worker_load_fw_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 	writel(4, regs + RNR_SCH_CFG);		/* DRV_RNR_16SP */
 	/* Dynamic FPM DDR base from DT rdp_fpm (bits [11:0] = phys >> 20, 512B chunks) */
 	writel(0x00200000U | ((u32)(fpm_phys >> 20) & 0xfffU), regs + RNR_DDR_CFG);
-	writel(0x00000826U, regs + RNR_PSRAM_CFG);
+	psram_cfg = rnr->soc->per_quad_psram_base ?
+		    (0x00000826U + (core >> 2)) : 0x00000826U;
+	writel(psram_cfg, regs + RNR_PSRAM_CFG);
 
 	for (i = 0; i < BCM6856_RNR_INST_WORDS; i++)
 		writel_relaxed((__force u32)cpu_to_be32(BCM6856_RNR_EXIT_BE), inst + i * 4U);
-	for (i = 0; i < BCM6856_RNR_WORKER_FW_WORD_COUNT; i++)
-		writel_relaxed((__force u32)cpu_to_be32(bcm6856_rnr_worker_fw[i]), inst + i * 4U);
+	for (i = 0; i < rnr->soc->worker_fw_words; i++)
+		writel_relaxed((__force u32)cpu_to_be32(rnr->soc->worker_fw[i]), inst + i * 4U);
 
 	/* Zero full 16 KiB of private Data SRAM (0x0000..0x3fff: mailbox + rings + burst queues) */
 	for (i = 0; i < 4096U; i++)
 		writel_relaxed(0, mem + i * 4U);
-	for (i = 0; i < 384U; i++)
+	/* BCM68580 (XRDP GEN4 v40) CNTXT RAM is 2048 B (512 words, stride 0x80, r16 @ +0x28)
+	 * and RNR_PRED is 512 words (odd-parity for all non-branch opcodes >= 0x20000000);
+	 * BCM68560 (XRDP GEN5 v41) CNTXT RAM is 1536 B (384 words, stride 0x60, r16 @ +0x20). */
+	for (i = 0; i < (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 ? 512U : 384U); i++)
 		writel_relaxed(0, cntxt + i * 4U);
-	for (i = 0; i < 256U; i++)
-		writel_relaxed(0, pred + i * 4U);
+	if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858) {
+		for (i = 0; i < 512U; i++) {
+			u16 pred16 = 0;
+			u32 b;
 
-	/* Thread 0 entry byte PC = 0x0080 (word 0x20) in r16 (+0x20) */
-	writel((__force u32)cpu_to_be32(0x00800000U), cntxt + 0x20U);
+			for (b = 0; b < 16U; b++) {
+				u32 pc = i * 16U + b;
+				u32 insn = (pc < rnr->soc->worker_fw_words) ?
+					   rnr->soc->worker_fw[pc] :
+					   BCM6856_RNR_EXIT_BE;
+
+				if ((insn & 0xe0000000U) && (hweight32(insn) & 1U))
+					pred16 |= (u16)BIT(b);
+			}
+			writel_relaxed((__force u32)cpu_to_be32((u32)pred16),
+				       pred + i * 4U);
+		}
+	} else {
+		for (i = 0; i < 256U; i++)
+			writel_relaxed(0, pred + i * 4U);
+	}
+
+	/* Thread 0 entry byte PC = 0x0080 (word 0x20) in r16 */
+	writel((__force u32)cpu_to_be32(0x00800000U),
+	       cntxt + (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 ? 0x28U : 0x20U));
 	wmb();
 
 	rnr->cores[core].fw_loaded = true;
@@ -2954,7 +3130,7 @@ static void bcm6856_worker_reclaim_rx_sbpm_locked(struct bcm6856_rnr_dev *rnr,
 	rnr_wmb_write(rnr, core, RNR_WMB_DONE_SEQ, 0U);
 	wmb();
 
-	writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+	writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 	wmb();
 	udelay(10);
 	writel(0U, rnr_core_regs(rnr, core) + RNR_CPU_WAKEUP);
@@ -2972,7 +3148,8 @@ static void bcm6856_worker_reclaim_rx_sbpm_locked(struct bcm6856_rnr_dev *rnr,
 		 core, freed, cnt);
 }
 
-static int bcm6856_worker_set_bpcm_power(u32 core, bool power_on);
+static int bcm6856_worker_set_bpcm_power(struct bcm6856_rnr_dev *rnr,
+					 u32 core, bool power_on);
 
 /* Cleanly detach a core from the live datapath BEFORE halting or switching roles */
 static void bcm6856_worker_detach_role_locked(struct bcm6856_rnr_dev *rnr, u32 core)
@@ -2999,7 +3176,7 @@ static void bcm6856_worker_detach_role_locked(struct bcm6856_rnr_dev *rnr, u32 c
 			bcm6856_worker_detach_role_locked(rnr, 7U);
 			rnr->cores[7].role = BCM6856_ROLE_IDLE;
 			rnr->cores[7].fw_loaded = false;
-			bcm6856_worker_set_bpcm_power(7U, false);
+			bcm6856_worker_set_bpcm_power(rnr, 7U, false);
 		}
 		rnr->dispatch_mask &= ~(BIT(3) | BIT(7));
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
@@ -3008,6 +3185,7 @@ static void bcm6856_worker_detach_role_locked(struct bcm6856_rnr_dev *rnr, u32 c
 		bcm6856_worker_halt_locked(rnr, 3U);
 		bcm6856_worker_reclaim_rx_sbpm_locked(rnr, 3U);
 	} else if (old == BCM6856_ROLE_HASH_FDB && core == 4) {
+		bcm6856_xrdp_set_fdb_core(false, NULL, NULL);
 		rnr->dispatch_mask &= ~BIT(4);
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
 		usleep_range(200, 500);
@@ -3029,15 +3207,30 @@ static void bcm6856_worker_detach_role_locked(struct bcm6856_rnr_dev *rnr, u32 c
 	}
 }
 
-/* Safe BPCM power control helper for isolated worker Cores 1..7 (NEVER Core 0!) */
-static int bcm6856_worker_set_bpcm_power(u32 core, bool power_on)
+/* Safe BPCM power control helper for isolated worker Cores 1..(N-1) (NEVER Core 0!) */
+static int bcm6856_worker_set_bpcm_power(struct bcm6856_rnr_dev *rnr,
+					 u32 core, bool power_on)
 {
-	u32 dev = 0x100bU + core;
+	bool is_6858 = (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858);
+	u32 dev;
 	u32 caps = 0, val = 0;
 	int z, nzones, wait, ret;
 
-	if (core == 0 || core >= BCM6856_RNR_NUM_CORES)
+	if (core == 0 || core >= rnr->soc->num_cores)
 		return -EPERM;
+
+	if (is_6858) {
+		/*
+		 * BCM68580 XRDP Quads 0..3 are powered on together by PMC v2
+		 * with UBUS4 master credits/routes configured. Raw BPCM
+		 * power-gating of a Quad without UBUS4/PMC teardown risks
+		 * permanent UBUS4 bus hangs on profiler/sysfs reads — keep all
+		 * Quads powered and halt idle worker cores via CFG_GLOBAL_CTRL.
+		 */
+		return 0;
+	} else {
+		dev = 0x100bU + core;
+	}
 
 	ret = bcm6856_xrdp_bpcm_read(dev, 0x01U, &caps);
 	if (ret)
@@ -3047,7 +3240,7 @@ static int bcm6856_worker_set_bpcm_power(u32 core, bool power_on)
 		return -EOPNOTSUPP;
 
 	for (z = 0; z < nzones; z++) {
-		u32 word = (((u32)(z + 4) * 8U) & ~7U);
+		u32 word = is_6858 ? (16U + (u32)z * 4U) : (((u32)(z + 4) * 8U) & ~7U);
 
 		ret = bcm6856_xrdp_bpcm_read(dev, word, &val);
 		if (ret)
@@ -3093,13 +3286,15 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	bool c7_was_rss = false;
 	int ret;
 
-	if (core == 0 || core >= BCM6856_RNR_NUM_CORES)
+	if (core == 0 || core >= rnr->soc->num_cores)
 		return -EPERM;
 	if (!rnr->rnr_workers || !rnr->rnr_regs || !rnr->cores[core].present)
 		return -ENODEV;
 
 	/* Validate ALL preconditions BEFORE detaching, powering BPCM, or mutating role! */
 	if (role != BCM6856_ROLE_IDLE) {
+		bool is_6858 = (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858);
+
 		if (role == BCM6856_ROLE_TX_QOS && core != 1)
 			return -EINVAL;
 		if (role == BCM6856_ROLE_L7_DPI && core != 2)
@@ -3112,7 +3307,20 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 			return -EINVAL;
 		if (role == BCM6856_ROLE_M2U_TUNNEL && core != 6)
 			return -EINVAL;
-		if (role == BCM6856_ROLE_RX_RSS && core != 7)
+		if (role == BCM6856_ROLE_RX_RSS &&
+		    !(core == 7 || (is_6858 && (core == 11 || core == 15))))
+			return -EINVAL;
+		if (role == BCM6858_ROLE_WFO_5G && (!is_6858 || core != 8))
+			return -EINVAL;
+		if (role == BCM6858_ROLE_WFO_2G && (!is_6858 || core != 9))
+			return -EINVAL;
+		if (role == BCM6858_ROLE_FP_10G && (!is_6858 || core != 10))
+			return -EINVAL;
+		if (role == BCM6858_ROLE_QM_AQM && (!is_6858 || core != 12))
+			return -EINVAL;
+		if (role == BCM6858_ROLE_NETFLOW_FILTER && (!is_6858 || core != 13))
+			return -EINVAL;
+		if (role == BCM6858_ROLE_HW_TAP && (!is_6858 || core != 14))
 			return -EINVAL;
 		if (role == BCM6856_ROLE_L7_DPI &&
 		    (!rnr->dpi_ring_va || !rnr->dpi_ring_pa))
@@ -3120,7 +3328,7 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		if (role == BCM6856_ROLE_RX_DMA &&
 		    (!rnr->rxd_buf_va || !rnr->rxd_buf_pa))
 			return -ENOMEM;
-		if (role == BCM6856_ROLE_RX_RSS) {
+		if (role == BCM6856_ROLE_RX_RSS && core == 7) {
 			if (!rnr->rxd7_buf_va || !rnr->rxd7_buf_pa)
 				return -ENOMEM;
 			if (rnr->cores[3].role != BCM6856_ROLE_RX_DMA ||
@@ -3143,12 +3351,12 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		bcm6856_worker_halt_locked(rnr, core);
 		rnr->cores[core].role = BCM6856_ROLE_IDLE;
 		rnr->cores[core].fw_loaded = false;
-		bcm6856_worker_set_bpcm_power(core, false);
+		bcm6856_worker_set_bpcm_power(rnr, core, false);
 		return 0;
 	}
 
 	if (!bcm6856_xrdp_rnr_is_powered(core)) {
-		ret = bcm6856_worker_set_bpcm_power(core, true);
+		ret = bcm6856_worker_set_bpcm_power(rnr, core, true);
 		if (ret) {
 			rnr->cores[core].role = BCM6856_ROLE_IDLE;
 			rnr->cores[core].fw_loaded = false;
@@ -3181,7 +3389,7 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 			writeb_relaxed(rnr->tx_quanta[i], mem + RNR_WMB_TX_Q_QUANTA + i);
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG0, rnr->cnpl_policer_mask);
 		wmb();
-		writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
 		ret = bcm6856_xrdp_set_tx_core(true, mem, wakeup);
@@ -3203,7 +3411,7 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG1, 0U);
 		bcm6856_dpi_seed_default_rules_locked(rnr, core);
 		wmb();
-		writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
 		bcm6856_xrdp_set_dpi_core(true, mem, wakeup,
@@ -3222,7 +3430,7 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG0, (u32)rnr->rxd_buf_pa);
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG1, 1U); /* UBUS_SLV_ITR BIT(0) -> GIC_SPI 128 */
 		wmb();
-		writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
 		ret = bcm6856_xrdp_set_rx_dma_core(true, mem, rnr->dev,
@@ -3244,6 +3452,27 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	if (role == BCM6856_ROLE_RX_RSS) {
 		bool c3_paused = false;
 
+		if (core != 7U) {
+			/*
+			 * BCM68580 Cores 11 & 15 Option A RX RSS standby:
+			 * MB_CFG0 = 0 causes role_rx_rss to stamp MB_MAGIC and
+			 * immediately ctx_sleep with zero DDR DMA until Phase 3
+			 * attaches GIC_SPI 130/131 NAPI rings.
+			 */
+			rnr_wmb_write(rnr, core, RNR_WMB_CFG0, 0U);
+			rnr_wmb_write(rnr, core, RNR_WMB_CFG1,
+				      (core == 11U) ? BIT(2) : BIT(3));
+			wmb();
+			writel(rnr->soc->rnr_ctrl_run,
+			       rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+			wmb();
+			udelay(10);
+			writel(0U, wakeup);
+			wmb();
+			rnr->cores[core].role = role;
+			return 0;
+		}
+
 		memset(rnr->rxd7_buf_va, 0, BCM6856_RXD_BUF_BYTES);
 		dma_sync_single_for_device(rnr->dev, rnr->rxd7_buf_pa,
 					   BCM6856_RXD_BUF_BYTES, DMA_FROM_DEVICE);
@@ -3262,7 +3491,7 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG0, (u32)rnr->rxd7_buf_pa);
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG1, 2U); /* UBUS_SLV_ITR BIT(1) -> GIC_SPI 129 */
 		wmb();
-		writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
 		ret = bcm6856_xrdp_set_rx_rss_core(true, mem, rnr->dev,
@@ -3290,12 +3519,14 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		}
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG0, rnr->fdb_spoof_lock);
 		wmb();
-		writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
 		rnr->cores[core].role = role;
-		rnr->dispatch_mask |= BIT(4);
-		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
+		if (bcm6856_xrdp_set_fdb_core(true, mem, wakeup) != 0) {
+			rnr->dispatch_mask |= BIT(4);
+			bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
+		}
 		return 0;
 	}
 
@@ -3303,7 +3534,7 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG0,
 			      rnr->dos_syn_thresh ? rnr->dos_syn_thresh : 128U);
 		wmb();
-		writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
 		rnr->cores[core].role = role;
@@ -3314,7 +3545,7 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 
 	if (role == BCM6856_ROLE_M2U_TUNNEL) {
 		wmb();
-		writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
 		rnr->cores[core].role = role;
@@ -3323,10 +3554,22 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		return 0;
 	}
 
+	if (role >= BCM6858_ROLE_WFO_5G && role <= BCM6858_ROLE_HW_TAP) {
+		rnr->cores[core].role = role;
+		wmb();
+		writel(rnr->soc->rnr_ctrl_run,
+		       rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		wmb();
+		udelay(10);
+		writel(0U, wakeup);
+		wmb();
+		return 0;
+	}
+
 	/* Role 7 (pktgen_bench): keep ready & sleeping until triggered on demand */
 	rnr->cores[core].role = role;
 	wmb();
-	writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+	writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 	wmb();
 	return 0;
 }
@@ -3340,7 +3583,7 @@ static int bcm6856_worker_selftest_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 	int tries, ret;
 	bool pass;
 
-	if (core == 0 || core >= BCM6856_RNR_NUM_CORES)
+	if (core == 0 || core >= rnr->soc->num_cores)
 		return -EPERM;
 	if (!rnr->rnr_workers || !rnr->rnr_regs || !rnr->cores[core].present)
 		return -ENODEV;
@@ -3352,7 +3595,7 @@ static int bcm6856_worker_selftest_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 				 RNR_GLOBAL_CTRL_EN);
 		bcm6856_worker_detach_role_locked(rnr, core);
 	} else {
-		ret = bcm6856_worker_set_bpcm_power(core, true);
+		ret = bcm6856_worker_set_bpcm_power(rnr, core, true);
 		if (ret)
 			return ret;
 		udelay(50);
@@ -3364,7 +3607,7 @@ static int bcm6856_worker_selftest_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 
 	rnr_wmb_write(rnr, core, RNR_WMB_ROLE, BCM6856_ROLE_SELFTEST);
 	wmb();
-	writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+	writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 	wmb();
 	udelay(10);
 
@@ -3401,9 +3644,204 @@ out_restore:
 		rnr->cores[core].role = saved_role;
 		rnr->cores[core].fw_loaded = false;
 		if (!was_powered)
-			bcm6856_worker_set_bpcm_power(core, false);
+			bcm6856_worker_set_bpcm_power(rnr, core, false);
 	}
 	return ret;
+}
+
+/*
+ * Phase 1 Zero-RF PCIe<->Runner Bidirectional UBUS4 Self-Test (BCM68580 only).
+ *   - Read-only BAR0 ChipID/Capabilities DMA probe from Quad 2 Core 8 (pcie0)
+ *     and Core 9 (pcie2) compared bit-for-bit against ARM64 CPU BAR0 reads.
+ *   - Coherent DDR canary DMA probe from Quad 2 (verifies Win0 coherency).
+ *   - Latched PCIe RC inbound BAR1 (0x402c / 0x40ac -> 0x82000000, 16 MiB)
+ *     & RNR_QUAD2 Win2/Win3 (+0xa68/+0xa74) hardware register verification.
+ *   - ZERO PCIe writes, ZERO RF TX.
+ */
+static int bcm6858_worker_pcie_ubus_test_locked(struct bcm6856_rnr_dev *rnr)
+{
+#ifdef CONFIG_PCI
+	static const phys_addr_t rc_phys[2] = { 0x80040000UL, 0x80060000UL };
+	static const u32 test_cores[2] = { 8U, 9U };
+	static const u32 win_lo[2] = { 0xc0000000U, 0xe0000000U };
+	static const u32 win_hi[2] = { 0xcfffffffU, 0xefffffffU };
+	struct bcm6858_pcie_test_result res = {};
+	struct pci_dev *pdev = NULL;
+	struct pci_dev *radios[2] = { NULL, NULL };
+	void *canary_va = NULL;
+	dma_addr_t canary_pa = 0;
+	const u32 canary_val = 0x6858a55aU;
+	int i, ret = 0;
+
+	if (rnr->soc->soc_id != BCM685XX_RNR_SOC_6858)
+		return -EOPNOTSUPP;
+	if (!rnr->rnr_workers || !rnr->rnr_regs)
+		return -ENODEV;
+
+	if (rnr->rnr_quad_cfg[2]) {
+		res.quad2_win2_base = readl(rnr->rnr_quad_cfg[2] + 0x0a68U);
+		res.quad2_win2_attr = readl(rnr->rnr_quad_cfg[2] + 0x0a70U);
+		res.quad2_win3_base = readl(rnr->rnr_quad_cfg[2] + 0x0a74U);
+		res.quad2_win3_attr = readl(rnr->rnr_quad_cfg[2] + 0x0a7cU);
+	}
+
+	while ((pdev = pci_get_device(PCI_VENDOR_ID_BROADCOM, PCI_ANY_ID, pdev)) != NULL) {
+		resource_size_t bar0;
+
+		if (pci_is_bridge(pdev))
+			continue;
+		bar0 = pci_resource_start(pdev, 0);
+		if (!bar0 || bar0 > 0xffffffffULL)
+			continue;
+		for (i = 0; i < 2; i++) {
+			if (!radios[i] && bar0 >= win_lo[i] && bar0 <= win_hi[i]) {
+				pci_dev_get(pdev);
+				radios[i] = pdev;
+			}
+		}
+	}
+
+	canary_va = dma_alloc_coherent(rnr->dev, 64U, &canary_pa, GFP_KERNEL);
+	if (canary_va) {
+		*(u32 *)canary_va = cpu_to_le32(canary_val);
+		dma_wmb();
+	}
+
+	res.valid = true;
+	res.pass = true;
+	res.timestamp_ms = ktime_get_boottime_ns() / NSEC_PER_MSEC;
+
+	for (i = 0; i < 2; i++) {
+		struct bcm6858_pcie_radio_test *rt = &res.radio[i];
+		void __iomem *rc_base, *bar0_va;
+		u32 core = test_cores[i];
+		u8 saved_role;
+		bool was_powered, was_running = false;
+		u32 seq = 0, magic = 0;
+		u64 t0;
+		int tries;
+
+		rt->core = core;
+		rt->domain = i;
+
+		rc_base = ioremap(rc_phys[i], 0x5000U);
+		if (rc_base) {
+			rt->rc_bar1_lo = readl(rc_base + 0x402cU);
+			rt->rc_ubus_bar1 = readl(rc_base + 0x40acU);
+			rt->rc_bar2_lo = readl(rc_base + 0x4034U);
+			rt->rc_ubus_bar2 = readl(rc_base + 0x40b4U);
+			iounmap(rc_base);
+		}
+		rt->inbound_bar1_ok = (rt->rc_bar1_lo == 0x82000009U &&
+				       rt->rc_ubus_bar1 == 0x82000001U);
+
+		if (!radios[i] || !rnr->cores[core].present) {
+			res.pass = false;
+			continue;
+		}
+
+		rt->found = true;
+		rt->vendor = radios[i]->vendor;
+		rt->device = radios[i]->device;
+		rt->bar0_phys = (u32)pci_resource_start(radios[i], 0);
+		strscpy(rt->pci_name, pci_name(radios[i]), sizeof(rt->pci_name));
+
+		bar0_va = ioremap(rt->bar0_phys, 0x10U);
+		if (bar0_va) {
+			rt->cpu_chipid = readl(bar0_va + 0x00U);
+			rt->cpu_caps = readl(bar0_va + 0x04U);
+			iounmap(bar0_va);
+		}
+
+		saved_role = rnr->cores[core].role;
+		was_powered = bcm6856_xrdp_rnr_is_powered(core);
+		if (was_powered) {
+			was_running = !!(readl(rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL) &
+					 RNR_GLOBAL_CTRL_EN);
+			bcm6856_worker_detach_role_locked(rnr, core);
+		}
+
+		if (bcm6856_worker_load_fw_locked(rnr, core)) {
+			res.pass = false;
+			continue;
+		}
+
+		rnr_wmb_write(rnr, core, RNR_WMB_CFG0, rt->bar0_phys);
+		rnr_wmb_write(rnr, core, RNR_WMB_CFG1, rt->bar0_phys + 4U);
+		rnr_wmb_write(rnr, core, RNR_WMB_CFG2,
+			      (canary_va && canary_pa <= 0xffffffffULL) ?
+			      (u32)canary_pa : 0U);
+		rnr_wmb_write(rnr, core, RNR_WMB_ROLE, BCM6858_ROLE_PCIE_UBUS_TEST);
+		rnr_wmb_write(rnr, core, RNR_WMB_DONE_SEQ, 0U);
+		wmb();
+
+		writel(rnr->soc->rnr_ctrl_run,
+		       rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		wmb();
+		udelay(10);
+
+		t0 = ktime_get_ns();
+		writel(0U, rnr_core_regs(rnr, core) + RNR_CPU_WAKEUP);
+		wmb();
+
+		for (tries = 0; tries < 500; tries++) {
+			seq = rnr_wmb_read(rnr, core, RNR_WMB_DONE_SEQ);
+			if (seq >= 1U)
+				break;
+			udelay(10);
+		}
+		rt->elapsed_us = (u32)max_t(u64, 1ULL,
+					    (ktime_get_ns() - t0) / 1000ULL);
+		magic = rnr_wmb_read(rnr, core, RNR_WMB_MAGIC);
+		rt->rnr_chipid = rnr_wmb_read(rnr, core, RNR_WMB_STAT(0));
+		rt->rnr_caps = rnr_wmb_read(rnr, core, RNR_WMB_STAT(1));
+		rt->rnr_ddr = rnr_wmb_read(rnr, core, RNR_WMB_STAT(2));
+
+		rt->outbound_ok = (seq >= 1U && magic == RNR_WMB_MAGIC_PASS &&
+				   rt->cpu_chipid != 0U &&
+				   rt->cpu_chipid != 0xffffffffU &&
+				   (rt->rnr_chipid == rt->cpu_chipid ||
+				    rt->rnr_chipid == swab32(rt->cpu_chipid)) &&
+				   (rt->rnr_caps == rt->cpu_caps ||
+				    rt->rnr_caps == swab32(rt->cpu_caps)));
+		rt->ddr_ok = (!canary_va ||
+			      rt->rnr_ddr == canary_val ||
+			      rt->rnr_ddr == swab32(canary_val));
+		rt->pass = (rt->outbound_ok && rt->inbound_bar1_ok && rt->ddr_ok);
+		if (!rt->pass)
+			res.pass = false;
+
+		if (was_powered && was_running && saved_role != BCM6856_ROLE_IDLE) {
+			rnr->cores[core].role = BCM6856_ROLE_IDLE;
+			bcm6856_worker_set_role_locked(rnr, core, saved_role);
+		} else {
+			bcm6856_worker_halt_locked(rnr, core);
+			rnr->cores[core].role = saved_role;
+			rnr->cores[core].fw_loaded = false;
+		}
+	}
+
+	if (canary_va)
+		dma_free_coherent(rnr->dev, 64U, canary_va, canary_pa);
+	for (i = 0; i < 2; i++) {
+		if (radios[i])
+			pci_dev_put(radios[i]);
+	}
+
+	rnr->pcie_test = res;
+	dev_info(rnr->dev,
+		 "PCIe<->Runner UBUS4 self-test %s: pcie0(c8 id=0x%08x/0x%08x bar1=0x%08x/%08x) pcie2(c9 id=0x%08x/0x%08x bar1=0x%08x/%08x)\n",
+		 res.pass ? "PASS" : "FAIL",
+		 res.radio[0].cpu_chipid, res.radio[0].rnr_chipid,
+		 res.radio[0].rc_bar1_lo, res.radio[0].rc_ubus_bar1,
+		 res.radio[1].cpu_chipid, res.radio[1].rnr_chipid,
+		 res.radio[1].rc_bar1_lo, res.radio[1].rc_ubus_bar1);
+	if (!res.pass)
+		ret = -EIO;
+	return ret;
+#else
+	return -EOPNOTSUPP;
+#endif
 }
 
 /*
@@ -3425,7 +3863,7 @@ static int bcm6856_worker_bench_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 	const u32 pairs = 2048U;
 	int tries, ret = 0;
 
-	if (core == 0 || core >= BCM6856_RNR_NUM_CORES)
+	if (core == 0 || core >= rnr->soc->num_cores)
 		return -EPERM;
 	if (!rnr->rnr_workers || !rnr->rnr_regs || !rnr->natc)
 		return -ENODEV;
@@ -3433,7 +3871,7 @@ static int bcm6856_worker_bench_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 	saved_role = rnr->cores[core].role;
 	was_powered = bcm6856_xrdp_rnr_is_powered(core);
 	if (!was_powered) {
-		ret = bcm6856_worker_set_bpcm_power(core, true);
+		ret = bcm6856_worker_set_bpcm_power(rnr, core, true);
 		if (ret)
 			return ret;
 		udelay(50);
@@ -3460,7 +3898,7 @@ static int bcm6856_worker_bench_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 	rnr_wmb_write(rnr, core, RNR_WMB_FAULTS, 0U);
 	wmb();
 
-	writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+	writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 	wmb();
 	udelay(10);
 
@@ -3581,7 +4019,7 @@ out_restore_core:
 
 out_restore_pwr:
 	if (!was_powered) {
-		bcm6856_worker_set_bpcm_power(core, false);
+		bcm6856_worker_set_bpcm_power(rnr, core, false);
 		rnr->cores[core].fw_loaded = false;
 	}
 	return ret;
@@ -3604,10 +4042,15 @@ static int bcm6856_worker_pktgen_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	u64 t0, elapsed_us = 1;
 	int tries, ret = 0;
 
-	if (core == 0 || core >= BCM6856_RNR_NUM_CORES)
+	if (core == 0 || core >= rnr->soc->num_cores)
 		return -EPERM;
-	if (port >= 6U || port == 3U || port == 4U)
-		return -EINVAL;
+	if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858) {
+		if (port >= 6U || !(BIT(port) & 0x17U))
+			return -EINVAL;
+	} else {
+		if (port >= 6U || port == 3U || port == 4U)
+			return -EINVAL;
+	}
 	pkt_len = clamp_t(u32, pkt_len, 64U, 1500U);
 	count = clamp_t(u32, count, 64U, 65535U);
 
@@ -3645,7 +4088,7 @@ static int bcm6856_worker_pktgen_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	saved_role = rnr->cores[core].role;
 	was_powered = bcm6856_xrdp_rnr_is_powered(core);
 	if (!was_powered) {
-		ret = bcm6856_worker_set_bpcm_power(core, true);
+		ret = bcm6856_worker_set_bpcm_power(rnr, core, true);
 		if (ret)
 			goto out_free_fpm;
 		udelay(50);
@@ -3683,13 +4126,19 @@ static int bcm6856_worker_pktgen_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 			rnr_wmb_write(rnr, core, RNR_WMB_ROLE, BCM6856_ROLE_PKTGEN_BENCH);
 			rnr_wmb_write(rnr, core, RNR_WMB_CFG0, 2U); /* Mode 2: RFC2544 wire-speed TX */
 			rnr_wmb_write(rnr, core, RNR_WMB_CFG1, count);
-			rnr_wmb_write(rnr, core, RNR_WMB_CFG2, 0x20U + (port << 6));
+			if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858) {
+				u32 bbh = (port == 0U) ? 4U : ((port == 4U) ? 0U : port);
+
+				rnr_wmb_write(rnr, core, RNR_WMB_CFG2, 0x20U + (bbh << 1));
+			} else {
+				rnr_wmb_write(rnr, core, RNR_WMB_CFG2, 0x20U + (port << 6));
+			}
 			/* W1: last=1 (bit31), fpm_free_dis=1 (bit29) -> single FPM buf reused N times! */
 			rnr_wmb_write(rnr, core, RNR_WMB_CFG3, 0xa0000000U | (pkt_len & 0x3fffU));
 			rnr_wmb_write(rnr, core, RNR_WMB_CFG4, fpm_idx);
 			wmb();
 
-			writel(BCM6856_RNR_CTRL_RUN, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+			writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 			wmb();
 			udelay(10);
 
@@ -3758,7 +4207,7 @@ static int bcm6856_worker_pktgen_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		rnr->cores[core].role = saved_role;
 		rnr->cores[core].fw_loaded = false;
 		if (!was_powered)
-			bcm6856_worker_set_bpcm_power(core, false);
+			bcm6856_worker_set_bpcm_power(rnr, core, false);
 	}
 
 out_free_fpm:
@@ -3768,35 +4217,33 @@ out_free_fpm:
 
 /*
  * Phase D Non-Intrusive UBUS_SLV + RNR_QUAD Hardware Cycle Profiler:
- * Arms a 200ms (100M @ 500MHz) global profiling window via UBUS_SLV (0x82d98100)
- * and RNR_QUAD_GENERAL_CONFIG_PROFILING_CONFIG (0x82d08534). Points trace range
- * to an unused 256B top-of-SRAM sink (0x3f00..0x3ff8) with idle/wakeup logging
- * disabled so live SRAM is never touched, then reads RNR_IDLE_CNT1 / STALL / JMP.
+ * Arms a 10ms (5M @ 500MHz) global profiling window via UBUS_SLV and
+ * RNR_QUAD_GENERAL_CONFIG_PROFILING_CONFIG (+0x534) across all quads (2 or 4).
  */
 static void bcm6856_prof_tick_fn(struct work_struct *work)
 {
 	struct bcm6856_rnr_dev *rnr = container_of(work, struct bcm6856_rnr_dev,
 						   prof_work.work);
-	u32 c;
+	u32 c, q;
 
 	if (!rnr->ubus_slv || !rnr->rnr_regs || !rnr->rnr_quad)
 		return;
 
 	mutex_lock(&rnr->lock);
 	if (!rnr->prof_armed) {
-		u32 en_mask0 = 0, en_mask1 = 0;
+		u32 en_mask[BCM685XX_RNR_MAX_QUADS] = {};
 
 		/*
 		 * RNR_IDLE_CNT1 is a 24-bit saturating counter (max 16,777,215).
 		 * 5,000,000 @ 500 MHz = 10 ms window -> 14,000,000 cycles @ 1400 MHz
-		 * — never saturates, 0.01% resolution across BOTH Quad 0 & Quad 1!
+		 * — never saturates, 0.01% resolution across all Quads!
 		 */
 		rnr->prof_window_cyc = 5000000U;
 		writel_relaxed(rnr->prof_window_cyc, rnr->ubus_slv + UBUS_SLV_PROF_CYCLE_NUM);
 		writel_relaxed(0, rnr->ubus_slv + UBUS_SLV_PROF_CFG);
 		wmb();
 
-		for (c = 0; c < BCM6856_RNR_NUM_CORES; c++) {
+		for (c = 0; c < rnr->soc->num_cores; c++) {
 			void __iomem *b;
 
 			if (!bcm6856_xrdp_rnr_is_powered(c))
@@ -3812,13 +4259,13 @@ static void bcm6856_prof_tick_fn(struct work_struct *work)
 			writel_relaxed(RNR_PROF_CFG1_DISABLE_IDLE_IN |
 				       RNR_PROF_CFG1_DISABLE_WAKEUP,
 				       b + RNR_PROFILING_CFG_1);
-			if (c < 4U)
-				en_mask0 |= BIT(8 + c);
-			else
-				en_mask1 |= BIT(8 + (c - 4U));
+			en_mask[c >> 2] |= BIT(8 + (c & 3U));
 		}
-		writel_relaxed(en_mask0, rnr->rnr_quad + RNR_QUAD_PROF_CFG);
-		writel_relaxed(en_mask1, rnr->rnr_quad + RNR_QUAD1_PROF_CFG);
+		for (q = 0; q < rnr->soc->num_quads; q++) {
+			if (rnr->rnr_quad_cfg[q] && bcm6856_xrdp_rnr_is_powered(q * 4U))
+				writel_relaxed(en_mask[q],
+					       rnr->rnr_quad_cfg[q] + RNR_QUAD_PROF_CFG);
+		}
 		wmb();
 		writel_relaxed(rnr->prof_window_cyc, rnr->ubus_slv + UBUS_SLV_PROF_CYCLE_NUM);
 		writel_relaxed(UBUS_SLV_PROF_CNT_EN | UBUS_SLV_PROF_START,
@@ -3839,18 +4286,25 @@ static void bcm6856_prof_tick_fn(struct work_struct *work)
 			schedule_delayed_work(&rnr->prof_work, msecs_to_jiffies(50));
 			return;
 		}
-		/* Gate off trace bits between measurement windows on BOTH quads */
-		writel_relaxed(0, rnr->rnr_quad + RNR_QUAD_PROF_CFG);
-		writel_relaxed(0, rnr->rnr_quad + RNR_QUAD1_PROF_CFG);
+		/* Gate off trace bits between measurement windows on ALL powered quads */
+		for (q = 0; q < rnr->soc->num_quads; q++) {
+			if (rnr->rnr_quad_cfg[q] && bcm6856_xrdp_rnr_is_powered(q * 4U)) {
+				if (rnr->soc->prof_cnt_in_quad)
+					rnr->quad_prof_cnt[q] =
+						readl_relaxed(rnr->rnr_quad_cfg[q] +
+							      RNR_QUAD_PROF_COUNTER);
+				writel_relaxed(0, rnr->rnr_quad_cfg[q] + RNR_QUAD_PROF_CFG);
+			}
+		}
 		wmb();
 		{
 			u32 cyc_500m = sts >> 1;
-			/* Silicon-proven on BCM68560_B1: IDLE_CNT1 ticks at 1,400 MHz (14/5 x 500 MHz) */
+			/* IDLE_CNT1 ticks at rnr_clk_mhz (1400 MHz on 68560, 1000 MHz on 68580) */
 			u64 total_rnr = (cyc_500m > 0) ?
-				((u64)cyc_500m * 14ULL) / 5ULL :
-				((u64)rnr->prof_window_cyc * 14ULL) / 5ULL;
+				div_u64((u64)cyc_500m * rnr->soc->rnr_clk_mhz, 500U) :
+				div_u64((u64)rnr->prof_window_cyc * rnr->soc->rnr_clk_mhz, 500U);
 
-			for (c = 0; c < BCM6856_RNR_NUM_CORES; c++) {
+			for (c = 0; c < rnr->soc->num_cores; c++) {
 				if (!bcm6856_xrdp_rnr_is_powered(c)) {
 					rnr->cores[c].hw_util_pm = 0;
 					rnr->cores[c].hw_idle_cnt = 0;
@@ -3859,17 +4313,29 @@ static void bcm6856_prof_tick_fn(struct work_struct *work)
 				}
 				{
 					void __iomem *b = rnr_core_regs(rnr, c);
+					u32 ctrl = readl_relaxed(b + RNR_GLOBAL_CTRL);
 					u32 idle = readl_relaxed(b + RNR_IDLE_CNT1);
 					u32 s1 = readl_relaxed(b + RNR_STALL_CNT1);
 					u32 s2 = readl_relaxed(b + RNR_STALL_CNT2);
 					u32 jmp = readl_relaxed(b + RNR_JMP_CNT);
 					u32 busy_pm = 0;
 
+					if (!(ctrl & RNR_GLOBAL_CTRL_EN)) {
+						rnr->cores[c].hw_idle_cnt = 0;
+						rnr->cores[c].hw_prof_cyc = cyc_500m;
+						rnr->cores[c].hw_util_pm = 0;
+						rnr->cores[c].hw_ld_stall = 0;
+						rnr->cores[c].hw_acc_stall = 0;
+						rnr->cores[c].hw_ldio_stall = 0;
+						rnr->cores[c].hw_st_stall = 0;
+						rnr->cores[c].hw_jmp_miss = 0;
+						continue;
+					}
 					if (idle == 0 && (readl_relaxed(b + RNR_PROFILING_STS) & RNR_PROF_IDLE_NO_TASK)) {
 						/* Core powered on after window started; keep prior estimate */
 						busy_pm = rnr->cores[c].util_permille;
 					} else if (total_rnr > 0 && (u64)idle < total_rnr) {
-						busy_pm = (u32)(((total_rnr - (u64)idle) * 1000ULL) / total_rnr);
+						busy_pm = (u32)div64_u64((total_rnr - (u64)idle) * 1000ULL, total_rnr);
 						if (busy_pm > 1000U)
 							busy_pm = 1000U;
 					}
@@ -3914,7 +4380,7 @@ static ssize_t cores_detail_show(struct kobject *kobj,
 		return sysfs_emit(buf, "mapped=0\n");
 
 	mutex_lock(&rnr->lock);
-	for (i = 0; i < BCM6856_RNR_NUM_CORES; i++) {
+	for (i = 0; i < rnr->soc->num_cores; i++) {
 		const char *role_str = (i == 0) ? "core0" : bcm6856_role_name(rnr->cores[i].role);
 		u32 role_id = (i == 0) ? 10U : rnr->cores[i].role;
 		bool powered = bcm6856_xrdp_rnr_is_powered(i);
@@ -3990,7 +4456,7 @@ static ssize_t cores_detail_show(struct kobject *kobj,
 					     tmask,
 					     !!(prof & RNR_PROF_IDLE_NO_TASK),
 					     stalls,
-					     (u32)((ctrl & RNR_GLOBAL_CTRL_USEC_MASK) >> RNR_GLOBAL_CTRL_USEC_SHIFT),
+					     (u32)((ctrl & rnr->soc->rnr_usec_mask) >> RNR_GLOBAL_CTRL_USEC_SHIFT),
 					     sch & 0x7U);
 		}
 		if (rnr->cores[i].last_test_pass || rnr->cores[i].last_test_us ||
@@ -4060,15 +4526,39 @@ static ssize_t core_ctrl_store(struct kobject *kobj, struct kobj_attribute *attr
 	strscpy(kbuf, buf, sizeof(kbuf));
 	p = strim(kbuf);
 
+	if (!strcmp(p, "selftest_all")) {
+		u32 c;
+
+		mutex_lock(&rnr->lock);
+		for (c = 1; c < rnr->soc->num_cores; c++) {
+			int r;
+
+			if (!rnr->cores[c].present)
+				continue;
+			r = bcm6856_worker_selftest_locked(rnr, c);
+			if (r && !ret)
+				ret = r;
+		}
+		mutex_unlock(&rnr->lock);
+		return ret ? ret : count;
+	}
+
+	if (!strcmp(p, "pcie_test")) {
+		mutex_lock(&rnr->lock);
+		ret = bcm6858_worker_pcie_ubus_test_locked(rnr);
+		mutex_unlock(&rnr->lock);
+		return ret ? ret : count;
+	}
+
 	if (!strcmp(p, "sleep_idle")) {
 		u32 c;
 		mutex_lock(&rnr->lock);
-		for (c = 1; c < BCM6856_RNR_NUM_CORES; c++) {
+		for (c = 1; c < rnr->soc->num_cores; c++) {
 			if (rnr->cores[c].present && rnr->cores[c].role == BCM6856_ROLE_IDLE) {
 				bcm6856_worker_detach_role_locked(rnr, c);
 				bcm6856_worker_halt_locked(rnr, c);
 				rnr->cores[c].fw_loaded = false;
-				bcm6856_worker_set_bpcm_power(c, false);
+				bcm6856_worker_set_bpcm_power(rnr, c, false);
 			}
 		}
 		mutex_unlock(&rnr->lock);
@@ -4131,11 +4621,11 @@ static ssize_t core_ctrl_store(struct kobject *kobj, struct kobj_attribute *attr
 
 	if (!strncmp(p, "pktgen ", 7)) {
 		n = sscanf(p, "%23s %u %u %u %u", cmd, &core, &a3, &a4, &a5);
-		if (n < 2 || core == 0 || core >= BCM6856_RNR_NUM_CORES)
+		if (n < 2 || core == 0 || core >= rnr->soc->num_cores)
 			return -EINVAL;
 		mutex_lock(&rnr->lock);
 		ret = bcm6856_worker_pktgen_locked(rnr, core,
-						   n >= 3 ? a3 : 5U,
+						   n >= 3 ? a3 : (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 ? 4U : 5U),
 						   n >= 4 ? a4 : 1024U,
 						   n >= 5 ? a5 : 4096U);
 		mutex_unlock(&rnr->lock);
@@ -4145,7 +4635,7 @@ static ssize_t core_ctrl_store(struct kobject *kobj, struct kobj_attribute *attr
 	n = sscanf(p, "%23s %u %31s", cmd, &core, arg2);
 	if (n < 2)
 		return -EINVAL;
-	if (core == 0 || core >= BCM6856_RNR_NUM_CORES)
+	if (core == 0 || core >= rnr->soc->num_cores)
 		return -EPERM;
 
 	mutex_lock(&rnr->lock);
@@ -4156,19 +4646,19 @@ static ssize_t core_ctrl_store(struct kobject *kobj, struct kobj_attribute *attr
 			ret = bcm6856_worker_set_role_locked(rnr, core, role);
 	} else if (!strcmp(cmd, "start")) {
 		u8 target = rnr->cores[core].role != BCM6856_ROLE_IDLE ?
-			    rnr->cores[core].role : bcm6856_default_core_role(core);
+			    rnr->cores[core].role : bcm6856_default_core_role(rnr, core);
 		ret = bcm6856_worker_set_role_locked(rnr, core, target);
 	} else if (!strcmp(cmd, "halt")) {
 		bcm6856_worker_detach_role_locked(rnr, core);
 		bcm6856_worker_halt_locked(rnr, core);
 		rnr->cores[core].role = BCM6856_ROLE_IDLE;
 		rnr->cores[core].fw_loaded = false;
-		bcm6856_worker_set_bpcm_power(core, false);
+		bcm6856_worker_set_bpcm_power(rnr, core, false);
 	} else if (!strcmp(cmd, "reset")) {
 		u8 prev = rnr->cores[core].role;
 		ret = bcm6856_worker_set_role_locked(rnr, core,
 						     prev != BCM6856_ROLE_IDLE ? prev :
-						     bcm6856_default_core_role(core));
+						     bcm6856_default_core_role(rnr, core));
 	} else if (!strcmp(cmd, "selftest")) {
 		ret = bcm6856_worker_selftest_locked(rnr, core);
 	} else if (!strcmp(cmd, "bench")) {
@@ -4203,6 +4693,55 @@ static ssize_t pktgen_result_show(struct kobject *kobj,
 			  pg.pass ? 1U : 0U, pg.core, pg.port, pg.pkt_len,
 			  pg.requested, pg.sent_rnr, pg.umac_tx_delta,
 			  pg.elapsed_us, pg.kpps, pg.mbps, pg.timestamp_ms);
+}
+
+static ssize_t pcie_test_result_show(struct kobject *kobj,
+				     struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+	struct bcm6858_pcie_test_result pt;
+	ssize_t len = 0;
+	int i;
+
+	if (!rnr)
+		return -ENODEV;
+
+	mutex_lock(&rnr->lock);
+	pt = rnr->pcie_test;
+	mutex_unlock(&rnr->lock);
+
+	if (!pt.valid)
+		return sysfs_emit(buf, "valid=0\n");
+
+	len += sysfs_emit_at(buf, len,
+			     "valid=1 pass=%u quad2_win2=0x%08x/0x%08x quad2_win3=0x%08x/0x%08x ts_ms=%llu\n",
+			     pt.pass ? 1U : 0U,
+			     pt.quad2_win2_base, pt.quad2_win2_attr,
+			     pt.quad2_win3_base, pt.quad2_win3_attr,
+			     pt.timestamp_ms);
+	for (i = 0; i < 2; i++) {
+		const struct bcm6858_pcie_radio_test *rt = &pt.radio[i];
+
+		len += sysfs_emit_at(buf, len,
+				     "pcie%u core=%u found=%u pass=%u out_ok=%u bar1_ok=%u ddr_ok=%u "
+				     "dev=%s id=%04x:%04x bar0=0x%08x "
+				     "bar1=0x%08x/0x%08x bar2=0x%08x/0x%08x "
+				     "cpu_id=0x%08x rnr_id=0x%08x cpu_caps=0x%08x rnr_caps=0x%08x "
+				     "rnr_ddr=0x%08x us=%u\n",
+				     i ? 2U : 0U, rt->core,
+				     rt->found ? 1U : 0U, rt->pass ? 1U : 0U,
+				     rt->outbound_ok ? 1U : 0U,
+				     rt->inbound_bar1_ok ? 1U : 0U,
+				     rt->ddr_ok ? 1U : 0U,
+				     rt->pci_name[0] ? rt->pci_name : "none",
+				     rt->vendor, rt->device, rt->bar0_phys,
+				     rt->rc_bar1_lo, rt->rc_ubus_bar1,
+				     rt->rc_bar2_lo, rt->rc_ubus_bar2,
+				     rt->cpu_chipid, rt->rnr_chipid,
+				     rt->cpu_caps, rt->rnr_caps,
+				     rt->rnr_ddr, rt->elapsed_us);
+	}
+	return len;
 }
 
 static ssize_t dpi_audit_show(struct kobject *kobj,
@@ -4374,10 +4913,16 @@ static ssize_t dpi_audit_store(struct kobject *kobj, struct kobj_attribute *attr
 static ssize_t fdb_table_show(struct kobject *kobj,
 			      struct kobj_attribute *attr, char *buf)
 {
-	static const char * const port_names[7] = {
+	static const char * const port_names_6856[7] = {
 		"eth3", "eth2", "eth1", "port3", "port4", "eth0", "pon0"
 	};
+	static const char * const port_names_6858[7] = {
+		"eth0", "eth1", "eth2", "port3", "eth3", "port5", "pon0"
+	};
 	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+	const char * const *port_names =
+		(rnr && rnr->soc && rnr->soc->soc_id == BCM685XX_RNR_SOC_6858) ?
+		port_names_6858 : port_names_6856;
 	ssize_t len = 0;
 	u32 i;
 
@@ -4787,12 +5332,14 @@ static ssize_t hash_status_sysfs_show(struct kobject *kobj,
 	mutex_unlock(&rnr->lock);
 
 	return sysfs_emit(buf,
-			  "ready=1 ram_cap=%u cam_cap=%u total_cap=%u cam_used=%u "
+			  "ready=1 ram_cap=%u cam_cap=%u total_cap=%u ctx_bytes=%u cam_used=%u "
 			  "verify_hits=%llu verify_miss=%llu "
 			  "pm_hits=%u pm_srchs=%u pm_miss=%u "
 			  "hit_1st=%u hit_2nd=%u hit_3rd=%u hit_4th=%u "
 			  "mult_hit_err=%u pwr_sav=%u\n",
-			  HASH_RAM_ENTRIES, HASH_CAM_ENTRIES, HASH_TOTAL_ENTRIES,
+			  rnr->soc->hash_ram_entries, HASH_CAM_ENTRIES,
+			  rnr->soc->hash_ram_entries + HASH_CAM_ENTRIES,
+			  rnr->soc->hash_ctx_bytes,
 			  cam_used, verify_hits, verify_miss,
 			  readl(rnr->hash + HASH_PM_HITS),
 			  readl(rnr->hash + HASH_PM_SRCHS),
@@ -4806,14 +5353,10 @@ static ssize_t hash_status_sysfs_show(struct kobject *kobj,
 }
 
 /* -------------------------------------------------------------------------
- * Hardware TCAM (0x82e00000) — 512 x 256-bit Ternary Ingress Classifier
- * Silicon-proven BCM68560_B1 protocol:
- *   - Bank enable: +0x4000 = 0xff (8 banks), global_mask[0..7] = 0xffffffff
- *   - Ternary planes: key1 = mask & ~key (addr=(idx<<1)|1, written FIRST),
- *                     key0 = mask & key  (addr=(idx<<1)|0, VLID_IN=1, SECOND)
- *   - Key byte order: KEY_IN[7 - i] = be32(key[4*i .. 4*i+3])
- *   - 16B Context RAM: +0x0000 + (idx*4 + i)*4 = ctx[3 - i] (Runner reads ctx[0..3] BE)
- *   - Runner 0x44 (tcam_lkp.sync) returns 16B ctx + status word (bit31=HIT, [30:21]=slot)
+ * Hardware TCAM (0x82e00000) — 512 (68560) / 1024 (68580) x 256-bit Classifier
+ *   - 68560: ctrl @ +0x4000..+0x4500, flat 512-entry Context RAM (+0x0000..+0x1fff)
+ *   - 68580: ctrl @ +0x2000..+0x2500, Context RAM banked via DEBUG_BUS_SEL (+0x2500)
+ *            (0 = entries 0..511, 1 = entries 512..1023)
  * ------------------------------------------------------------------------- */
 
 static bool bcm6856_tcam_wait_done_locked(struct bcm6856_rnr_dev *rnr)
@@ -4821,7 +5364,7 @@ static bool bcm6856_tcam_wait_done_locked(struct bcm6856_rnr_dev *rnr)
 	int i;
 
 	for (i = 0; i < 1000; i++) {
-		if (readl(rnr->tcam + TCAM_INDIRECT_OP_DONE) & 1U)
+		if (readl(tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_OP_DONE)) & 1U)
 			return true;
 		udelay(1);
 	}
@@ -4838,23 +5381,35 @@ static void bcm6856_tcam_write_key_in_locked(struct bcm6856_rnr_dev *rnr,
 			((u32)k[i * 4 + 1] << 16) |
 			((u32)k[i * 4 + 2] << 8)  |
 			((u32)k[i * 4 + 3]);
-		writel(w, rnr->tcam + TCAM_INDIRECT_KEY_IN(7 - i));
+		writel(w, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_KEY_IN(7 - i)));
 	}
+}
+
+static inline u32 bcm6856_tcam_select_ctx_bank_locked(struct bcm6856_rnr_dev *rnr,
+						      u16 slot)
+{
+	u32 bank = rnr->soc->tcam_ctx_banked ? ((u32)slot >> 9) : 0U;
+
+	writel(bank, tcam_ctrl_reg(rnr, TCAM_REL_DEBUG_BUS_SEL));
+	return rnr->soc->tcam_ctx_banked ? ((u32)slot & 0x1ffU) : (u32)slot;
 }
 
 static void bcm6856_tcam_hw_invalidate_locked(struct bcm6856_rnr_dev *rnr,
 					      u16 slot)
 {
+	u32 local_slot;
 	int i;
 
-	writel(((u32)slot << 1) | 0U, rnr->tcam + TCAM_INDIRECT_ADDR);
-	writel(0U, rnr->tcam + TCAM_INDIRECT_VLID_IN);
-	writel(TCAM_OP_WRITE, rnr->tcam + TCAM_INDIRECT_OP);
+	writel(((u32)slot << 1) | 0U, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_ADDR));
+	writel(0U, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_VLID_IN));
+	writel(TCAM_OP_WRITE, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_OP));
 	bcm6856_tcam_wait_done_locked(rnr);
 
-	writel(0U, rnr->tcam + TCAM_DEBUG_BUS_SEL);
+	local_slot = bcm6856_tcam_select_ctx_bank_locked(rnr, slot);
 	for (i = 0; i < 4; i++)
-		writel(0U, rnr->tcam + TCAM_CONTEXT_RAM((u32)slot * 4U + i));
+		writel(0U, rnr->tcam + TCAM_CONTEXT_RAM(local_slot * 4U + i));
+	if (rnr->soc->tcam_ctx_banked)
+		writel(0U, tcam_ctrl_reg(rnr, TCAM_REL_DEBUG_BUS_SEL));
 }
 
 static void bcm6856_tcam_hw_write_locked(struct bcm6856_rnr_dev *rnr,
@@ -4862,17 +5417,20 @@ static void bcm6856_tcam_hw_write_locked(struct bcm6856_rnr_dev *rnr,
 					 const u8 mask[32], const u32 ctx[4])
 {
 	u8 k0[32], k1[32];
+	u32 local_slot;
 	int i;
 
 	/* Atomic update: invalidate first -> write 16B ctx -> key1 -> key0+valid */
-	writel(((u32)slot << 1) | 0U, rnr->tcam + TCAM_INDIRECT_ADDR);
-	writel(0U, rnr->tcam + TCAM_INDIRECT_VLID_IN);
-	writel(TCAM_OP_WRITE, rnr->tcam + TCAM_INDIRECT_OP);
+	writel(((u32)slot << 1) | 0U, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_ADDR));
+	writel(0U, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_VLID_IN));
+	writel(TCAM_OP_WRITE, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_OP));
 	bcm6856_tcam_wait_done_locked(rnr);
 
-	writel(0U, rnr->tcam + TCAM_DEBUG_BUS_SEL);
+	local_slot = bcm6856_tcam_select_ctx_bank_locked(rnr, slot);
 	for (i = 0; i < 4; i++)
-		writel(ctx[3 - i], rnr->tcam + TCAM_CONTEXT_RAM((u32)slot * 4U + i));
+		writel(ctx[3 - i], rnr->tcam + TCAM_CONTEXT_RAM(local_slot * 4U + i));
+	if (rnr->soc->tcam_ctx_banked)
+		writel(0U, tcam_ctrl_reg(rnr, TCAM_REL_DEBUG_BUS_SEL));
 
 	for (i = 0; i < 32; i++) {
 		k0[i] = mask[i] & key[i];
@@ -4880,25 +5438,28 @@ static void bcm6856_tcam_hw_write_locked(struct bcm6856_rnr_dev *rnr,
 	}
 
 	bcm6856_tcam_write_key_in_locked(rnr, k1);
-	writel(((u32)slot << 1) | 1U, rnr->tcam + TCAM_INDIRECT_ADDR);
-	writel(TCAM_OP_WRITE, rnr->tcam + TCAM_INDIRECT_OP);
+	writel(((u32)slot << 1) | 1U, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_ADDR));
+	writel(TCAM_OP_WRITE, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_OP));
 	bcm6856_tcam_wait_done_locked(rnr);
 
 	bcm6856_tcam_write_key_in_locked(rnr, k0);
-	writel(((u32)slot << 1) | 0U, rnr->tcam + TCAM_INDIRECT_ADDR);
-	writel(1U, rnr->tcam + TCAM_INDIRECT_VLID_IN);
-	writel(TCAM_OP_WRITE, rnr->tcam + TCAM_INDIRECT_OP);
+	writel(((u32)slot << 1) | 0U, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_ADDR));
+	writel(1U, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_VLID_IN));
+	writel(TCAM_OP_WRITE, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_OP));
 	bcm6856_tcam_wait_done_locked(rnr);
 }
 
 static void bcm6856_tcam_hw_read_ctx_locked(struct bcm6856_rnr_dev *rnr,
 					    u16 slot, u32 ctx_out[4])
 {
+	u32 local_slot;
 	int i;
 
-	writel(0U, rnr->tcam + TCAM_DEBUG_BUS_SEL);
+	local_slot = bcm6856_tcam_select_ctx_bank_locked(rnr, slot);
 	for (i = 0; i < 4; i++)
-		ctx_out[3 - i] = readl(rnr->tcam + TCAM_CONTEXT_RAM((u32)slot * 4U + i));
+		ctx_out[3 - i] = readl(rnr->tcam + TCAM_CONTEXT_RAM(local_slot * 4U + i));
+	if (rnr->soc->tcam_ctx_banked)
+		writel(0U, tcam_ctrl_reg(rnr, TCAM_REL_DEBUG_BUS_SEL));
 }
 
 static bool bcm6856_tcam_hw_compare_locked(struct bcm6856_rnr_dev *rnr,
@@ -4907,9 +5468,9 @@ static bool bcm6856_tcam_hw_compare_locked(struct bcm6856_rnr_dev *rnr,
 	u32 rslt;
 
 	bcm6856_tcam_write_key_in_locked(rnr, key);
-	writel(TCAM_OP_COMPARE, rnr->tcam + TCAM_INDIRECT_OP);
+	writel(TCAM_OP_COMPARE, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_OP));
 	bcm6856_tcam_wait_done_locked(rnr);
-	rslt = readl(rnr->tcam + TCAM_INDIRECT_RSLT);
+	rslt = readl(tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_RSLT));
 	if (idx_out)
 		*idx_out = (u16)((rslt & TCAM_RSLT_IDX_MASK) >> TCAM_RSLT_IDX_SHIFT);
 	return !!(rslt & TCAM_RSLT_MATCH);
@@ -4918,26 +5479,30 @@ static bool bcm6856_tcam_hw_compare_locked(struct bcm6856_rnr_dev *rnr,
 static void bcm6856_tcam_init(struct bcm6856_rnr_dev *rnr)
 {
 	unsigned long flags;
-	u32 i;
+	u32 banks, b, i;
 
 	if (!rnr->tcam)
 		return;
 
 	spin_lock_irqsave(&rnr->tcam_lock, flags);
-	writel(0xffU, rnr->tcam + TCAM_BANK_EN);
+	writel(0xffU, tcam_ctrl_reg(rnr, TCAM_REL_BANK_EN));
 	for (i = 0; i < 8U; i++)
-		writel(0xffffffffU, rnr->tcam + TCAM_GLOBAL_MASK(i));
-	writel(TCAM_OP_INVALIDATE_ALL, rnr->tcam + TCAM_INDIRECT_OP);
+		writel(0xffffffffU, tcam_ctrl_reg(rnr, TCAM_REL_GLOBAL_MASK(i)));
+	writel(TCAM_OP_INVALIDATE_ALL, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_OP));
 	bcm6856_tcam_wait_done_locked(rnr);
-	writel(0U, rnr->tcam + TCAM_DEBUG_BUS_SEL);
-	for (i = 0; i < TCAM_HW_CAPACITY * 4U; i++)
-		writel_relaxed(0U, rnr->tcam + TCAM_CONTEXT_RAM(i));
+	banks = rnr->soc->tcam_ctx_banked ? (rnr->soc->tcam_max_entries >> 9) : 1U;
+	for (b = 0; b < banks; b++) {
+		writel(b, tcam_ctrl_reg(rnr, TCAM_REL_DEBUG_BUS_SEL));
+		for (i = 0; i < 512U * 4U; i++)
+			writel_relaxed(0U, rnr->tcam + TCAM_CONTEXT_RAM(i));
+	}
+	writel(0U, tcam_ctrl_reg(rnr, TCAM_REL_DEBUG_BUS_SEL));
 	wmb();
 	/* Hardware TCAM_SRCH_* / TCAM_HIT_* registers are clear-on-read (COR): drain on init */
-	(void)readl(rnr->tcam + TCAM_SRCH_256_CNT);
-	(void)readl(rnr->tcam + TCAM_HIT_256_CNT);
-	(void)readl(rnr->tcam + TCAM_SRCH_512_CNT);
-	(void)readl(rnr->tcam + TCAM_HIT_512_CNT);
+	(void)readl(tcam_ctrl_reg(rnr, TCAM_REL_SRCH_256_CNT));
+	(void)readl(tcam_ctrl_reg(rnr, TCAM_REL_HIT_256_CNT));
+	(void)readl(tcam_ctrl_reg(rnr, TCAM_REL_SRCH_512_CNT));
+	(void)readl(tcam_ctrl_reg(rnr, TCAM_REL_HIT_512_CNT));
 	rnr->tcam_srch256_acc = 0ULL;
 	rnr->tcam_hit256_acc = 0ULL;
 	rnr->tcam_srch512_acc = 0ULL;
@@ -4952,12 +5517,6 @@ static void bcm6856_tcam_init(struct bcm6856_rnr_dev *rnr)
 	bcm6856_xrdp_clear_tcam_rule_hits(0, true);
 }
 
-/*
- * BCM68560_B1 TCAM hardware performance counters (+0x4220..+0x422c) are
- * clear-on-read (COR). Accumulate every hardware read into 64-bit software
- * totals under tcam_lock so concurrent sysfs/debugfs/UI polls never steal
- * counts from each other or reset totals back to zero.
- */
 static void bcm6856_tcam_sample_counters(struct bcm6856_rnr_dev *rnr,
 					 u64 *s256, u64 *h256,
 					 u64 *s512, u64 *h512)
@@ -4965,10 +5524,10 @@ static void bcm6856_tcam_sample_counters(struct bcm6856_rnr_dev *rnr,
 	unsigned long flags;
 
 	spin_lock_irqsave(&rnr->tcam_lock, flags);
-	rnr->tcam_srch256_acc += readl(rnr->tcam + TCAM_SRCH_256_CNT);
-	rnr->tcam_hit256_acc  += readl(rnr->tcam + TCAM_HIT_256_CNT);
-	rnr->tcam_srch512_acc += readl(rnr->tcam + TCAM_SRCH_512_CNT);
-	rnr->tcam_hit512_acc  += readl(rnr->tcam + TCAM_HIT_512_CNT);
+	rnr->tcam_srch256_acc += readl(tcam_ctrl_reg(rnr, TCAM_REL_SRCH_256_CNT));
+	rnr->tcam_hit256_acc  += readl(tcam_ctrl_reg(rnr, TCAM_REL_HIT_256_CNT));
+	rnr->tcam_srch512_acc += readl(tcam_ctrl_reg(rnr, TCAM_REL_SRCH_512_CNT));
+	rnr->tcam_hit512_acc  += readl(tcam_ctrl_reg(rnr, TCAM_REL_HIT_512_CNT));
 	if (s256)
 		*s256 = rnr->tcam_srch256_acc;
 	if (h256)
@@ -4985,10 +5544,10 @@ static void bcm6856_tcam_reset_counters(struct bcm6856_rnr_dev *rnr)
 	unsigned long flags;
 
 	spin_lock_irqsave(&rnr->tcam_lock, flags);
-	(void)readl(rnr->tcam + TCAM_SRCH_256_CNT);
-	(void)readl(rnr->tcam + TCAM_HIT_256_CNT);
-	(void)readl(rnr->tcam + TCAM_SRCH_512_CNT);
-	(void)readl(rnr->tcam + TCAM_HIT_512_CNT);
+	(void)readl(tcam_ctrl_reg(rnr, TCAM_REL_SRCH_256_CNT));
+	(void)readl(tcam_ctrl_reg(rnr, TCAM_REL_HIT_256_CNT));
+	(void)readl(tcam_ctrl_reg(rnr, TCAM_REL_SRCH_512_CNT));
+	(void)readl(tcam_ctrl_reg(rnr, TCAM_REL_HIT_512_CNT));
 	rnr->tcam_srch256_acc = 0ULL;
 	rnr->tcam_hit256_acc = 0ULL;
 	rnr->tcam_srch512_acc = 0ULL;
@@ -5267,8 +5826,8 @@ static ssize_t tcam_rules_show(struct kobject *kobj,
 			     "fp_hits=%u fp_drop=%u fp_bypass=%u fp_direct=%u fp_qos=%u\n",
 			     rnr->tcam_master_en ? 1U : 0U,
 			     rnr->tcam_active_rules,
-			     TCAM_HW_CAPACITY, TCAM_USER_SLOTS,
-			     readl(rnr->tcam + TCAM_BANK_EN) & 0xffU,
+			     rnr->soc->tcam_max_entries, TCAM_USER_SLOTS,
+			     readl(tcam_ctrl_reg(rnr, TCAM_REL_BANK_EN)) & 0xffU,
 			     s256, h256, s512, h512,
 			     fp_hits, fp_drop, fp_bypass, fp_direct, fp_qos);
 
@@ -5322,9 +5881,9 @@ static ssize_t tcam_rules_store(struct kobject *kobj,
 		u32 i;
 
 		spin_lock_irqsave(&rnr->tcam_lock, flags);
-		writel(TCAM_OP_INVALIDATE_ALL, rnr->tcam + TCAM_INDIRECT_OP);
+		writel(TCAM_OP_INVALIDATE_ALL, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_OP));
 		bcm6856_tcam_wait_done_locked(rnr);
-		writel(0U, rnr->tcam + TCAM_DEBUG_BUS_SEL);
+		writel(0U, tcam_ctrl_reg(rnr, TCAM_REL_DEBUG_BUS_SEL));
 		for (i = 0; i < TCAM_USER_SLOTS * 4U; i++)
 			writel_relaxed(0U, rnr->tcam + TCAM_CONTEXT_RAM(i));
 		wmb();
@@ -5590,6 +6149,63 @@ static ssize_t tcam_rules_store(struct kobject *kobj,
 	return ret ? ret : count;
 }
 
+static ssize_t soc_name_show(struct kobject *kobj,
+			     struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+
+	return sysfs_emit(buf, "%s\n", rnr ? rnr->soc->soc_name : "unknown");
+}
+
+static ssize_t num_cores_show(struct kobject *kobj,
+			      struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+
+	return sysfs_emit(buf, "%u\n", rnr ? rnr->soc->num_cores : 0U);
+}
+
+static ssize_t num_quads_show(struct kobject *kobj,
+			      struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+
+	return sysfs_emit(buf, "%u\n", rnr ? rnr->soc->num_quads : 0U);
+}
+
+static ssize_t tcam_entries_show(struct kobject *kobj,
+				 struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+
+	return sysfs_emit(buf, "%u\n", rnr ? rnr->soc->tcam_max_entries : 0U);
+}
+
+static ssize_t hash_entries_show(struct kobject *kobj,
+				 struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+
+	return sysfs_emit(buf, "%u\n",
+			  rnr ? (rnr->soc->hash_ram_entries + HASH_CAM_ENTRIES) : 0U);
+}
+
+static ssize_t qm_queues_show(struct kobject *kobj,
+			      struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+
+	return sysfs_emit(buf, "%u\n", rnr ? rnr->soc->qm_queues : 0U);
+}
+
+static ssize_t psram_kib_show(struct kobject *kobj,
+			      struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+
+	return sysfs_emit(buf, "%u\n", rnr ? rnr->soc->psram_kib : 0U);
+}
+
 static struct kobj_attribute attr_enable = __ATTR_RW(enable);
 static struct kobj_attribute attr_features = __ATTR_RW(features);
 static struct kobj_attribute attr_flush = __ATTR_WO(flush);
@@ -5599,6 +6215,7 @@ static struct kobj_attribute attr_cores_detail = __ATTR_RO(cores_detail);
 static struct kobj_attribute attr_core_ctrl = __ATTR_WO(core_ctrl);
 static struct kobj_attribute attr_bench_result = __ATTR_RO(bench_result);
 static struct kobj_attribute attr_pktgen_result = __ATTR_RO(pktgen_result);
+static struct kobj_attribute attr_pcie_test_result = __ATTR_RO(pcie_test_result);
 static struct kobj_attribute attr_dpi_audit = __ATTR_RW(dpi_audit);
 static struct kobj_attribute attr_fdb_table = __ATTR_RW(fdb_table);
 static struct kobj_attribute attr_dos_status = __ATTR_RO(dos_status);
@@ -5606,6 +6223,13 @@ static struct kobj_attribute attr_m2u_status = __ATTR_RW(m2u_status);
 static struct kobj_attribute attr_qos_policer = __ATTR_RW(qos_policer);
 static struct kobj_attribute attr_hash_status = __ATTR(hash_status, 0444, hash_status_sysfs_show, NULL);
 static struct kobj_attribute attr_tcam_rules = __ATTR_RW(tcam_rules);
+static struct kobj_attribute attr_soc_name = __ATTR_RO(soc_name);
+static struct kobj_attribute attr_num_cores = __ATTR_RO(num_cores);
+static struct kobj_attribute attr_num_quads = __ATTR_RO(num_quads);
+static struct kobj_attribute attr_tcam_entries = __ATTR_RO(tcam_entries);
+static struct kobj_attribute attr_hash_entries = __ATTR_RO(hash_entries);
+static struct kobj_attribute attr_qm_queues = __ATTR_RO(qm_queues);
+static struct kobj_attribute attr_psram_kib = __ATTR_RO(psram_kib);
 
 static struct attribute *bcm6856_rnr_attrs[] = {
 	&attr_enable.attr,
@@ -5617,6 +6241,7 @@ static struct attribute *bcm6856_rnr_attrs[] = {
 	&attr_core_ctrl.attr,
 	&attr_bench_result.attr,
 	&attr_pktgen_result.attr,
+	&attr_pcie_test_result.attr,
 	&attr_dpi_audit.attr,
 	&attr_fdb_table.attr,
 	&attr_dos_status.attr,
@@ -5624,6 +6249,13 @@ static struct attribute *bcm6856_rnr_attrs[] = {
 	&attr_qos_policer.attr,
 	&attr_hash_status.attr,
 	&attr_tcam_rules.attr,
+	&attr_soc_name.attr,
+	&attr_num_cores.attr,
+	&attr_num_quads.attr,
+	&attr_tcam_entries.attr,
+	&attr_hash_entries.attr,
+	&attr_qm_queues.attr,
+	&attr_psram_kib.attr,
 	NULL,
 };
 
@@ -5670,7 +6302,7 @@ static int rnr_cores_show(struct seq_file *m, void *private)
 	}
 
 	mutex_lock(&rnr->lock);
-	for (i = 0; i < BCM6856_RNR_NUM_CORES; i++) {
+	for (i = 0; i < rnr->soc->num_cores; i++) {
 		void __iomem *b;
 		u32 ctrl, sch, pc, prof, s1, s2, idle, jmp;
 
@@ -5678,7 +6310,11 @@ static int rnr_cores_show(struct seq_file *m, void *private)
 			seq_printf(m, "core%u: BPCM_POWERED_OFF\n", i);
 			continue;
 		}
-		b = rnr->rnr_regs + i * BCM6856_RNR_REGS_STRIDE;
+		b = rnr_core_regs(rnr, i);
+		if (!b) {
+			seq_printf(m, "core%u: UNMAPPED\n", i);
+			continue;
+		}
 		ctrl = readl(b + RNR_GLOBAL_CTRL);
 		sch = readl(b + RNR_SCH_CFG);
 		pc = readl(b + RNR_PC_STS);
@@ -5694,7 +6330,7 @@ static int rnr_cores_show(struct seq_file *m, void *private)
 			   "ld_stall=%u acc_stall=%u ldio_stall=%u st_stall=%u "
 			   "idle_cnt=%u jmp_miss_u=%u jmp_miss_t=%u\n",
 			   i, !!(ctrl & RNR_GLOBAL_CTRL_EN),
-			   (u32)((ctrl & RNR_GLOBAL_CTRL_USEC_MASK) >> RNR_GLOBAL_CTRL_USEC_SHIFT),
+			   (u32)((ctrl & rnr->soc->rnr_usec_mask) >> RNR_GLOBAL_CTRL_USEC_SHIFT),
 			   sch & 0x7U,
 			   (u32)(pc & RNR_PC_CURR_MASK),
 			   (u32)((pc & RNR_PC_RET_MASK) >> RNR_PC_RET_SHIFT),
@@ -5722,7 +6358,7 @@ static int cores_detail_dbg_show(struct seq_file *m, void *private)
 	}
 
 	mutex_lock(&rnr->lock);
-	for (i = 0; i < BCM6856_RNR_NUM_CORES; i++) {
+	for (i = 0; i < rnr->soc->num_cores; i++) {
 		const char *role_str = (i == 0) ? "core0" : bcm6856_role_name(rnr->cores[i].role);
 		u32 role_id = (i == 0) ? 10U : rnr->cores[i].role;
 		bool powered = bcm6856_xrdp_rnr_is_powered(i);
@@ -5788,7 +6424,7 @@ static int cores_detail_dbg_show(struct seq_file *m, void *private)
 			   tmask,
 			   powered ? !!(prof & RNR_PROF_IDLE_NO_TASK) : 1U,
 			   stalls,
-			   (u32)((ctrl & RNR_GLOBAL_CTRL_USEC_MASK) >> RNR_GLOBAL_CTRL_USEC_SHIFT),
+			   (u32)((ctrl & rnr->soc->rnr_usec_mask) >> RNR_GLOBAL_CTRL_USEC_SHIFT),
 			   sch & 0x7U,
 			   rnr->cores[i].last_test_pass,
 			   rnr->cores[i].last_test_csum,
@@ -5845,15 +6481,19 @@ static int qm_status_show(struct seq_file *m, void *private)
 	}
 
 	seq_printf(m,
+		   "queues=%u abs_drop_q=%u dqm_shift=0x%x\n"
 		   "enable_ctrl=0x%08x sw_rst=0x%08x fpm_base=0x%08x\n"
 		   "dqm_full=0x%08x dqm_not_empty=0x%08x\n"
 		   "good_lvl1_pkts=%u good_lvl1_bytes=%u\n"
 		   "wred_drops=%u fpm_congest_drops=%u\n",
+		   rnr->soc->qm_queues,
+		   rnr->soc->qm_abs_drop_queue,
+		   rnr->soc->dqm_shift,
 		   readl(rnr->qm + QM_ENABLE_CTRL),
 		   readl(rnr->qm + QM_SW_RST_CTRL),
 		   readl(rnr->qm + QM_FPM_BASE_ADDR),
-		   readl(rnr->qm + QM_DQM_FULL),
-		   readl(rnr->qm + QM_DQM_NOT_EMPTY),
+		   readl(rnr->qm + QM_DQM_FULL + rnr->soc->dqm_shift),
+		   readl(rnr->qm + QM_DQM_NOT_EMPTY + rnr->soc->dqm_shift),
 		   readl(rnr->qm + QM_GOOD_LVL1_PKTS),
 		   readl(rnr->qm + QM_GOOD_LVL1_BYTES),
 		   readl(rnr->qm + QM_WRED_DROP_CNT),
@@ -6048,7 +6688,8 @@ static int hash_status_show(struct seq_file *m, void *private)
 		   "pm_hits=%u pm_srchs=%u pm_miss=%u hit_1st=%u hit_2nd=%u hit_3rd=%u hit_4th=%u\n"
 		   "verify_hits=%llu verify_miss=%llu\n",
 		   rnr->hash_ready ? 1U : 0U,
-		   HASH_RAM_ENTRIES, HASH_CAM_ENTRIES, HASH_TOTAL_ENTRIES,
+		   rnr->soc->hash_ram_entries, HASH_CAM_ENTRIES,
+		   rnr->soc->hash_ram_entries + HASH_CAM_ENTRIES,
 		   cam_used,
 		   readl(rnr->hash + HASH_TBL_CFG(0)),
 		   readl(rnr->hash + HASH_KEY_MASK_HIGH(0)) & 0x0fffffffU,
@@ -6104,16 +6745,20 @@ static int hash_selftest_show(struct seq_file *m, void *private)
 					      &ctx_hi, &ctx_lo);
 	ctx_ok = (ctx_hi == exp_hi && ctx_lo == exp_lo);
 
-	/* Also prove direct RAM engine entry 2047 write/readback & restore */
-	writel(0x0a5a5a5aU, rnr->hash + HASH_RAM_ENG_HIGH(HASH_RAM_ENTRIES - 1U));
-	writel((0x1234U << 16) | (0x567U << 4) | (HASH_FDB_TBL_ID << 1),
-	       rnr->hash + HASH_RAM_ENG_LOW(HASH_RAM_ENTRIES - 1U));
-	ram_hi = readl(rnr->hash + HASH_RAM_ENG_HIGH(HASH_RAM_ENTRIES - 1U));
-	ram_lo = readl(rnr->hash + HASH_RAM_ENG_LOW(HASH_RAM_ENTRIES - 1U));
-	ram_ok = (ram_hi == 0x0a5a5a5aU &&
-		  ram_lo == ((0x1234U << 16) | (0x567U << 4) | (HASH_FDB_TBL_ID << 1)));
-	writel(0U, rnr->hash + HASH_RAM_ENG_HIGH(HASH_RAM_ENTRIES - 1U));
-	writel(BIT(0), rnr->hash + HASH_RAM_ENG_LOW(HASH_RAM_ENTRIES - 1U));
+	/* Also prove direct RAM engine last entry write/readback & restore */
+	{
+		u32 last_ram = rnr->soc->hash_ram_entries - 1U;
+
+		writel(0x0a5a5a5aU, rnr->hash + HASH_RAM_ENG_HIGH(last_ram));
+		writel((0x1234U << 16) | (0x567U << 4) | (HASH_FDB_TBL_ID << 1),
+		       rnr->hash + HASH_RAM_ENG_LOW(last_ram));
+		ram_hi = readl(rnr->hash + HASH_RAM_ENG_HIGH(last_ram));
+		ram_lo = readl(rnr->hash + HASH_RAM_ENG_LOW(last_ram));
+		ram_ok = (ram_hi == 0x0a5a5a5aU &&
+			  ram_lo == ((0x1234U << 16) | (0x567U << 4) | (HASH_FDB_TBL_ID << 1)));
+		writel(0U, rnr->hash + HASH_RAM_ENG_HIGH(last_ram));
+		writel(BIT(0), rnr->hash + HASH_RAM_ENG_LOW(last_ram));
+	}
 
 	ret3 = bcm6856_hash_cam_del_locked(rnr, HASH_CAM_SELFTEST_SLOT);
 	ret4 = bcm6856_hash_cam_search_locked(rnr, test_mac, 100U,
@@ -6133,7 +6778,7 @@ static int hash_selftest_show(struct seq_file *m, void *private)
 		   pass ? "PASS" : "FAIL", test_mac,
 		   HASH_CAM_SELFTEST_SLOT, found_slot,
 		   hit1 ? 1U : 0U, ctx_ok ? 1U : 0U, ram_ok ? 1U : 0U,
-		   hit2 ? 0U : 1U, HASH_TOTAL_ENTRIES);
+		   hit2 ? 0U : 1U, rnr->soc->hash_ram_entries + HASH_CAM_ENTRIES);
 	return 0;
 }
 DEFINE_SHOW_ATTRIBUTE(hash_selftest);
@@ -6150,9 +6795,10 @@ static int sbpm_status_show(struct seq_file *m, void *private)
 
 	trsh = readl(rnr->sbpm + SBPM_GL_TRSH);
 	seq_printf(m,
-		   "init_free=0x%08x gl_bat=%u gl_bah=%u\n"
+		   "max_bns=%u init_free=0x%08x gl_bat=%u gl_bah=%u\n"
 		   "gl_bac=0x%08x ug0_bac=0x%08x ug1_bac=0x%08x\n"
 		   "ug_status=0x%08x isr=0x%08x\n",
+		   rnr->soc->sbpm_max_bns,
 		   readl(rnr->sbpm + SBPM_INIT_FREE_LIST),
 		   (u32)(trsh & SBPM_GL_BAT_MASK),
 		   (u32)((trsh & SBPM_GL_BAH_MASK) >> SBPM_GL_BAH_SHIFT),
@@ -6186,8 +6832,8 @@ static int tcam_status_show(struct seq_file *m, void *private)
 		   rnr->tcam_ready ? 1U : 0U,
 		   rnr->tcam_master_en ? 1U : 0U,
 		   rnr->tcam_active_rules,
-		   TCAM_HW_CAPACITY,
-		   readl(rnr->tcam + TCAM_BANK_EN) & 0xffU,
+		   rnr->soc->tcam_max_entries,
+		   readl(tcam_ctrl_reg(rnr, TCAM_REL_BANK_EN)) & 0xffU,
 		   s256, h256, s512, h512,
 		   fp_hits, fp_drop, fp_bypass, fp_direct, fp_qos);
 	return 0;
@@ -6216,8 +6862,8 @@ static int tcam_rules_dbg_show(struct seq_file *m, void *private)
 		   "fp_hits=%u fp_drop=%u fp_bypass=%u fp_direct=%u fp_qos=%u\n",
 		   rnr->tcam_master_en ? 1U : 0U,
 		   rnr->tcam_active_rules,
-		   TCAM_HW_CAPACITY, TCAM_USER_SLOTS,
-		   readl(rnr->tcam + TCAM_BANK_EN) & 0xffU,
+		   rnr->soc->tcam_max_entries, TCAM_USER_SLOTS,
+		   readl(tcam_ctrl_reg(rnr, TCAM_REL_BANK_EN)) & 0xffU,
 		   s256, h256, s512, h512,
 		   fp_hits, fp_drop, fp_bypass, fp_direct, fp_qos);
 
@@ -6242,6 +6888,7 @@ static int tcam_selftest_show(struct seq_file *m, void *private)
 	u8 key[32] = {}, mask[32] = {}, q_hit[32] = {}, q_miss[32] = {};
 	u32 ctx_in[4] = { 0x040fb000U, 0x68560509U, 0xa5a55a5aU, 0x12345678U };
 	u32 ctx_out[4] = {};
+	u16 slot = rnr->soc->tcam_selftest_slot;
 	u16 idx_hit = 0, idx_miss = 0, idx_post = 0;
 	bool hit_ok, miss_ok, post_ok, ctx_ok;
 	unsigned long flags;
@@ -6253,7 +6900,7 @@ static int tcam_selftest_show(struct seq_file *m, void *private)
 		return 0;
 	}
 
-	/* Unique non-routable signature (240.68.56.0/24 + proto 253 + dport 65432) in reserved slot 509 */
+	/* Unique non-routable signature (240.68.56.0/24 + proto 253 + dport 65432) in reserved selftest slot */
 	key[1] = 253U;  mask[1] = 0xffU;
 	key[3] = BIT(3) | BIT(4); mask[3] = BIT(3) | BIT(4);
 	key[8] = 240U;  key[9] = 68U;  key[10] = 56U;  key[11] = 0U;
@@ -6270,27 +6917,27 @@ static int tcam_selftest_show(struct seq_file *m, void *private)
 	mutex_lock(&rnr->lock);
 	t0 = ktime_get();
 	spin_lock_irqsave(&rnr->tcam_lock, flags);
-	bcm6856_tcam_hw_write_locked(rnr, TCAM_SELFTEST_SLOT, key, mask, ctx_in);
+	bcm6856_tcam_hw_write_locked(rnr, slot, key, mask, ctx_in);
 	hit_ok = bcm6856_tcam_hw_compare_locked(rnr, q_hit, &idx_hit);
 	miss_ok = !bcm6856_tcam_hw_compare_locked(rnr, q_miss, &idx_miss);
-	bcm6856_tcam_hw_read_ctx_locked(rnr, TCAM_SELFTEST_SLOT, ctx_out);
-	bcm6856_tcam_hw_invalidate_locked(rnr, TCAM_SELFTEST_SLOT);
+	bcm6856_tcam_hw_read_ctx_locked(rnr, slot, ctx_out);
+	bcm6856_tcam_hw_invalidate_locked(rnr, slot);
 	post_ok = !bcm6856_tcam_hw_compare_locked(rnr, q_hit, &idx_post);
 	spin_unlock_irqrestore(&rnr->tcam_lock, flags);
 	us = ktime_us_delta(ktime_get(), t0);
 	mutex_unlock(&rnr->lock);
 
 	ctx_ok = !memcmp(ctx_in, ctx_out, sizeof(ctx_in));
-	if (hit_ok && idx_hit == TCAM_SELFTEST_SLOT && miss_ok && post_ok && ctx_ok) {
+	if (hit_ok && idx_hit == slot && miss_ok && post_ok && ctx_ok) {
 		seq_printf(m,
 			   "PASS slot=%u hit=1 idx=%u miss_ok=1 inv_ok=1 ctx_ok=1 "
 			   "bank_en=0x%02x us=%lld\n",
-			   TCAM_SELFTEST_SLOT, idx_hit,
-			   readl(rnr->tcam + TCAM_BANK_EN) & 0xffU, us);
+			   slot, idx_hit,
+			   readl(tcam_ctrl_reg(rnr, TCAM_REL_BANK_EN)) & 0xffU, us);
 	} else {
 		seq_printf(m,
 			   "FAIL slot=%u hit=%u idx=%u miss_ok=%u inv_ok=%u ctx_ok=%u us=%lld\n",
-			   TCAM_SELFTEST_SLOT, hit_ok ? 1U : 0U, idx_hit,
+			   slot, hit_ok ? 1U : 0U, idx_hit,
 			   miss_ok ? 1U : 0U, post_ok ? 1U : 0U, ctx_ok ? 1U : 0U, us);
 	}
 	return 0;
@@ -6549,16 +7196,25 @@ DEFINE_SHOW_ATTRIBUTE(selftest);
  * ------------------------------------------------------------------------- */
 
 static void __iomem *bcm6856_map_block(struct platform_device *pdev,
+				       const struct bcm685xx_rnr_soc_data *soc,
 				       const char *name,
 				       resource_size_t fallback_phys,
 				       resource_size_t fallback_size)
 {
 	struct resource *res;
+	void __iomem *base;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
-	if (res)
-		return devm_ioremap_resource(&pdev->dev, res);
-	if (!safe_fallback_ioremap)
+	if (res) {
+		base = devm_ioremap_resource(&pdev->dev, res);
+		if (!IS_ERR(base))
+			return base;
+		/* Shared XRDP sub-windows (e.g. fpm/sbpm) may already be mapped by xrdp_enet */
+		if (PTR_ERR(base) == -EBUSY)
+			return devm_ioremap(&pdev->dev, res->start, resource_size(res));
+		return base;
+	}
+	if (!safe_fallback_ioremap || soc->soc_id != BCM685XX_RNR_SOC_6856)
 		return NULL;
 	return devm_ioremap(&pdev->dev, fallback_phys, fallback_size);
 }
@@ -6566,13 +7222,20 @@ static void __iomem *bcm6856_map_block(struct platform_device *pdev,
 static int bcm6856_rnr_probe(struct platform_device *pdev)
 {
 	struct bcm6856_rnr_dev *rnr;
+	const struct bcm685xx_rnr_soc_data *soc;
+	u32 q, c;
 	int ret;
 
 	rnr = devm_kzalloc(&pdev->dev, sizeof(*rnr), GFP_KERNEL);
 	if (!rnr)
 		return -ENOMEM;
 
+	soc = of_device_get_match_data(&pdev->dev);
+	if (!soc)
+		soc = &bcm6856_rnr_soc_data;
+
 	rnr->dev = &pdev->dev;
+	rnr->soc = soc;
 	mutex_init(&rnr->lock);
 	spin_lock_init(&rnr->eng_lock);
 	spin_lock_init(&rnr->cnpl_lock);
@@ -6603,49 +7266,120 @@ static int bcm6856_rnr_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	rnr->natc = bcm6856_map_block(pdev, "natc", BCM6856_NATC_BASE, BCM6856_NATC_SIZE);
+	rnr->natc = bcm6856_map_block(pdev, soc, "natc", BCM6856_NATC_BASE, BCM6856_NATC_SIZE);
 	if (IS_ERR(rnr->natc))
 		rnr->natc = NULL;
-	rnr->qm = bcm6856_map_block(pdev, "qm", BCM6856_QM_BASE, BCM6856_QM_SIZE);
+	rnr->qm = bcm6856_map_block(pdev, soc, "qm", BCM6856_QM_BASE, BCM6856_QM_SIZE);
 	if (IS_ERR(rnr->qm))
 		rnr->qm = NULL;
-	rnr->fpm = bcm6856_map_block(pdev, "fpm", BCM6856_FPM_BASE, BCM6856_FPM_SIZE);
+	rnr->fpm = bcm6856_map_block(pdev, soc, "fpm", BCM6856_FPM_BASE, BCM6856_FPM_SIZE);
 	if (IS_ERR(rnr->fpm))
 		rnr->fpm = NULL;
-	rnr->cnpl = bcm6856_map_block(pdev, "cnpl", BCM6856_CNPL_BASE, BCM6856_CNPL_SIZE);
+	rnr->cnpl = bcm6856_map_block(pdev, soc, "cnpl", BCM6856_CNPL_BASE, BCM6856_CNPL_SIZE);
 	if (IS_ERR(rnr->cnpl))
 		rnr->cnpl = NULL;
-	rnr->tcam = bcm6856_map_block(pdev, "tcam", BCM6856_TCAM_BASE, BCM6856_TCAM_SIZE);
+	rnr->tcam = bcm6856_map_block(pdev, soc, "tcam", BCM6856_TCAM_BASE, BCM6856_TCAM_SIZE);
 	if (IS_ERR(rnr->tcam))
 		rnr->tcam = NULL;
-	rnr->hash = bcm6856_map_block(pdev, "hash", BCM6856_HASH_BASE, BCM6856_HASH_SIZE);
+	rnr->hash = bcm6856_map_block(pdev, soc, "hash", BCM6856_HASH_BASE, BCM6856_HASH_SIZE);
 	if (IS_ERR(rnr->hash))
 		rnr->hash = NULL;
-	rnr->sbpm = bcm6856_map_block(pdev, "sbpm", BCM6856_SBPM_BASE, BCM6856_SBPM_SIZE);
+	rnr->sbpm = bcm6856_map_block(pdev, soc, "sbpm", soc->sbpm_base, BCM6856_SBPM_SIZE);
 	if (IS_ERR(rnr->sbpm))
 		rnr->sbpm = NULL;
-	rnr->ubus_slv = devm_ioremap(&pdev->dev, BCM6856_UBUS_SLV_BASE, BCM6856_UBUS_SLV_SIZE);
-	rnr->rnr_quad = devm_ioremap(&pdev->dev, BCM6856_RNR_QUAD_BASE, BCM6856_RNR_QUAD_SIZE);
-	rnr->rnr_regs = bcm6856_map_block(pdev, "rnr_regs",
-					  BCM6856_RNR_REGS_BASE, BCM6856_RNR_REGS_SIZE);
-	if (IS_ERR(rnr->rnr_regs))
-		rnr->rnr_regs = NULL;
-
-	/* Map isolated Runner Cores 1..7 non-exclusively (strictly excludes Core 0) */
 	{
-		struct resource *wres = platform_get_resource_byname(pdev, IORESOURCE_MEM,
-								     "rnr_workers");
-		if (wres && wres->start >= BCM6856_RNR_WORKERS_BASE)
-			rnr->rnr_workers = devm_ioremap(&pdev->dev, wres->start,
-							resource_size(wres));
-		else if (rnr->rnr_regs)
-			rnr->rnr_workers = devm_ioremap(&pdev->dev, BCM6856_RNR_WORKERS_BASE,
-							BCM6856_RNR_WORKERS_SIZE);
+		struct resource *ures = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ubus_slv");
+		if (ures)
+			rnr->ubus_slv = devm_ioremap(&pdev->dev, ures->start, resource_size(ures));
+		else
+			rnr->ubus_slv = devm_ioremap(&pdev->dev, soc->ubus_slv_base,
+						     BCM6856_UBUS_SLV_SIZE);
+	}
+
+	if (soc->soc_id == BCM685XX_RNR_SOC_6856) {
+		rnr->rnr_quad = devm_ioremap(&pdev->dev, soc->rnr_quad_base,
+					     BCM6856_RNR_QUAD_SIZE);
+		rnr->rnr_regs = bcm6856_map_block(pdev, soc, "rnr_regs",
+						  BCM6856_RNR_REGS_BASE,
+						  BCM6856_RNR_REGS_SIZE);
+		if (IS_ERR(rnr->rnr_regs))
+			rnr->rnr_regs = NULL;
+		if (rnr->rnr_quad) {
+			rnr->rnr_quad_cfg[0] = rnr->rnr_quad;
+			rnr->rnr_quad_cfg[1] = rnr->rnr_quad + soc->rnr_quad_stride;
+		}
+		if (rnr->rnr_regs) {
+			rnr->rnr_quad_regs[0] = rnr->rnr_regs;
+			rnr->rnr_quad_regs[1] = rnr->rnr_regs + soc->rnr_regs_quad_stride;
+		}
+		/* Map isolated Runner Cores 1..7 non-exclusively (strictly excludes Core 0) */
+		{
+			struct resource *wres = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+									     "rnr_workers");
+			if (wres && wres->start >= BCM6856_RNR_WORKERS_BASE)
+				rnr->rnr_workers = devm_ioremap(&pdev->dev, wres->start,
+								resource_size(wres));
+			else if (rnr->rnr_regs)
+				rnr->rnr_workers = devm_ioremap(&pdev->dev,
+								BCM6856_RNR_WORKERS_BASE,
+								BCM6856_RNR_WORKERS_SIZE);
+		}
+		if (rnr->rnr_workers) {
+			for (c = 1U; c < soc->num_cores; c++)
+				rnr->rnr_core_slice[c] =
+					rnr->rnr_workers + (c - 1U) * BCM6856_RNR_SLICE_STRIDE;
+		}
+	} else {
+		/*
+		 * BCM68580 B0: 16 Runner cores across 4 non-contiguous Quads:
+		 *   RNR_MEM(c)  = 0x82200000 + (c/4)*0x100000 + (c%4)*0x20000
+		 *   RNR_REGS(c) = 0x82280000 + (c/4)*0x100000 + (c%4)*0x1000
+		 *   RNR_QUAD(q) = 0x82288000 + q*0x100000
+		 * Strictly exclude Core 0 SRAM/IMEM (owned by bcm6856_xrdp).
+		 */
+		for (q = 0; q < soc->num_quads; q++) {
+			char qname[20], rname[20];
+			struct resource *qres, *rres;
+
+			snprintf(qname, sizeof(qname), "rnr_quad%u", q);
+			qres = platform_get_resource_byname(pdev, IORESOURCE_MEM, qname);
+			if (qres)
+				rnr->rnr_quad_cfg[q] = devm_ioremap(&pdev->dev, qres->start,
+								    resource_size(qres));
+			else
+				rnr->rnr_quad_cfg[q] = devm_ioremap(&pdev->dev,
+								    soc->rnr_quad_base +
+								    q * soc->rnr_quad_stride,
+								    0x1000U);
+
+			snprintf(rname, sizeof(rname), "rnr_regs%u", q);
+			rres = platform_get_resource_byname(pdev, IORESOURCE_MEM, rname);
+			if (rres)
+				rnr->rnr_quad_regs[q] = devm_ioremap(&pdev->dev, rres->start,
+								     resource_size(rres));
+			else
+				rnr->rnr_quad_regs[q] = devm_ioremap(&pdev->dev,
+								     soc->rnr_regs_base +
+								     q * soc->rnr_regs_quad_stride,
+								     0x4000U);
+		}
+		rnr->rnr_quad = rnr->rnr_quad_cfg[0];
+		rnr->rnr_regs = rnr->rnr_quad_regs[0];
+
+		for (c = 1U; c < soc->num_cores; c++) {
+			phys_addr_t pa = soc->rnr_mem_base +
+					 (phys_addr_t)(c >> 2) * soc->rnr_mem_quad_stride +
+					 (phys_addr_t)(c & 3U) * BCM6856_RNR_SLICE_STRIDE;
+
+			rnr->rnr_core_slice[c] = devm_ioremap(&pdev->dev, pa,
+							      BCM6856_RNR_SLICE_STRIDE);
+		}
+		rnr->rnr_workers = rnr->rnr_core_slice[1];
 	}
 	/* Map 8-byte Core 0 FP_INIT_DONE/FP_ENABLE control window for safe NATC flush/disable pause */
 	if (rnr->natc)
 		rnr->core0_fp_ctrl = devm_ioremap(&pdev->dev,
-						  BCM6856_CORE0_FP_CTRL_BASE,
+						  soc->core0_fp_ctrl_base,
 						  BCM6856_CORE0_FP_CTRL_SIZE);
 	bcm6856_worker_probe_cores(rnr);
 
@@ -6727,12 +7461,13 @@ static int bcm6856_rnr_probe(struct platform_device *pdev)
 	}
 
 	{
-		u32 c, pmask = 0;
-		for (c = 0; c < BCM6856_RNR_NUM_CORES; c++)
+		u32 pmask = 0;
+		for (c = 0; c < rnr->soc->num_cores; c++)
 			if (rnr->cores[c].present)
 				pmask |= BIT(c);
 		dev_info(&pdev->dev,
-			 "BCM6856 Runner/NATC offload ready (natc=%d qm=%d fpm=%d cnpl=%d hash=%d tcam=%d sbpm=%d rnr=%d workers=%d present=0x%02x)\n",
+			 "%s Runner/NATC offload ready (cores=%u quads=%u natc=%d qm=%d fpm=%d cnpl=%d hash=%d tcam=%d sbpm=%d rnr=%d workers=%d present=0x%04x)\n",
+			 rnr->soc->soc_name, rnr->soc->num_cores, rnr->soc->num_quads,
 			 !!rnr->natc, !!rnr->qm, !!rnr->fpm, !!rnr->cnpl,
 			 !!rnr->hash, !!rnr->tcam, !!rnr->sbpm, !!rnr->rnr_regs,
 			 !!rnr->rnr_workers, pmask);
@@ -6766,7 +7501,7 @@ static void bcm6856_rnr_remove(struct platform_device *pdev)
 		unsigned long tflags;
 
 		spin_lock_irqsave(&rnr->tcam_lock, tflags);
-		writel(TCAM_OP_INVALIDATE_ALL, rnr->tcam + TCAM_INDIRECT_OP);
+		writel(TCAM_OP_INVALIDATE_ALL, tcam_ctrl_reg(rnr, TCAM_REL_INDIRECT_OP));
 		bcm6856_tcam_wait_done_locked(rnr);
 		spin_unlock_irqrestore(&rnr->tcam_lock, tflags);
 	}
@@ -6779,9 +7514,9 @@ static void bcm6856_rnr_remove(struct platform_device *pdev)
 	/* 3. Stop profiler work before halting/power-gating cores */
 	cancel_delayed_work_sync(&rnr->prof_work);
 
-	/* 4. Detach & halt Cores 7..1 under rnr->lock, then free & NULL DDR rings */
+	/* 4. Detach & halt Worker Cores (N-1..1) under rnr->lock, then free & NULL DDR rings */
 	mutex_lock(&rnr->lock);
-	for (c = (int)BCM6856_RNR_NUM_CORES - 1; c >= 1; c--) {
+	for (c = (int)rnr->soc->num_cores - 1; c >= 1; c--) {
 		if (rnr->cores[c].present && rnr->cores[c].role != BCM6856_ROLE_IDLE) {
 			bcm6856_worker_detach_role_locked(rnr, (u32)c);
 			bcm6856_worker_halt_locked(rnr, (u32)c);
@@ -6832,8 +7567,10 @@ static void bcm6856_rnr_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id bcm6856_rnr_of_match[] = {
-	{ .compatible = "brcm,bcm6856-rnr-offload" },
-	{ .compatible = "brcm,bcm6856-natc" },
+	{ .compatible = "brcm,bcm6856-rnr-offload", .data = &bcm6856_rnr_soc_data },
+	{ .compatible = "brcm,bcm6856-natc", .data = &bcm6856_rnr_soc_data },
+	{ .compatible = "brcm,bcm6858-rnr-offload", .data = &bcm6858_rnr_soc_data },
+	{ .compatible = "brcm,bcm6858-natc", .data = &bcm6858_rnr_soc_data },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, bcm6856_rnr_of_match);

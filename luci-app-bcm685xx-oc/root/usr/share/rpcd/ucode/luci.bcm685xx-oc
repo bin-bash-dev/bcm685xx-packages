@@ -121,7 +121,78 @@ function parse_reset_reason() {
 	};
 }
 
-function parse_turbo_ctrl() {
+function read_sys_bounds() {
+	let soc_name = read_str(SYS_DIR + '/soc_name');
+	if (!soc_name) {
+		let dt = read_str('/proc/device-tree/compatible') || '';
+		soc_name = (index(dt, 'bcm6858') >= 0 || index(dt, 'bcm96858') >= 0) ? 'BCM68580_B0' : 'BCM68560_B1';
+	}
+	let cpu_cores = int(read_str(SYS_DIR + '/cpu_cores') || 0);
+	if (cpu_cores <= 0) {
+		let ci = read_str('/proc/cpuinfo') || '';
+		let cnt = 0;
+		for (let line in split(ci, '\n')) {
+			if (substr(line, 0, 9) == 'processor')
+				cnt++;
+		}
+		cpu_cores = cnt > 0 ? cnt : 2;
+	}
+
+	let avail_raw = read_str(SYS_DIR + '/avail_mhz');
+	let avail_mhz = [];
+	if (avail_raw) {
+		for (let tok in split(avail_raw, /[, \t\r\n]+/)) {
+			if (length(tok) > 0) {
+				let v = int(tok);
+				if (v > 0)
+					push(avail_mhz, v);
+			}
+		}
+		/* Sort descending to preserve ALLOWED_MHZ order */
+		avail_mhz = sort(avail_mhz, (a, b) => b - a);
+	}
+	if (!length(avail_mhz))
+		avail_mhz = [ ...ALLOWED_MHZ ];
+
+	let khz_map = {};
+	let avail_khz_raw = read_str(CPUFREQ_DIR + '/scaling_available_frequencies');
+	if (avail_khz_raw) {
+		for (let tok in split(avail_khz_raw, /[, \t\r\n]+/)) {
+			let khz = int(tok);
+			if (khz > 0)
+				khz_map['' + int(khz / 1000)] = khz;
+		}
+	}
+
+	let oc_max_raw = read_str(SYS_DIR + '/oc_max_mhz');
+	let oc_max_mhz = (oc_max_raw != null && length(oc_max_raw) > 0) ? int(oc_max_raw) : OC_MAX_MHZ;
+	let vmin_raw = read_str(SYS_DIR + '/vcore_min_mv');
+	let vmax_raw = read_str(SYS_DIR + '/vcore_max_mv');
+	let vcore_min_mv = (vmin_raw != null && length(vmin_raw) > 0) ? int(vmin_raw) : VCORE_MIN_MV;
+	let vcore_max_mv = (vmax_raw != null && length(vmax_raw) > 0) ? int(vmax_raw) : VCORE_MAX_MV;
+	let min_mhz = avail_mhz[length(avail_mhz) - 1] || 500;
+
+	return {
+		soc_name,
+		cpu_cores,
+		avail_mhz,
+		khz_map,
+		min_mhz,
+		oc_max_mhz,
+		vcore_min_mv,
+		vcore_max_mv
+	};
+}
+
+function mhz_to_khz(mhz, bounds) {
+	let b = bounds || read_sys_bounds();
+	if (b.khz_map && b.khz_map['' + mhz])
+		return b.khz_map['' + mhz];
+	return mhz * 1000;
+}
+
+function parse_turbo_ctrl(bounds) {
+	let b = bounds || read_sys_bounds();
 	let raw = read_str(SYS_DIR + '/turbo_ctrl');
 	let out = {
 		cpufreq: false,
@@ -131,8 +202,10 @@ function parse_turbo_ctrl() {
 		engaged: false,
 		max_util: 0,
 		avg_util: 0,
+		cpu_cores: b.cpu_cores,
 		cpu0_util: 0,
 		cpu1_util: 0,
+		cpu_utils: [],
 		up_pct: 75,
 		down_pct: 35,
 		engage_ms: 750,
@@ -140,26 +213,30 @@ function parse_turbo_ctrl() {
 		entries: 0,
 		active_ms: 0,
 		therm_stage: 0,
-		therm_cap_mhz: OC_MAX_MHZ,
-		scaling_min_mhz: 500,
+		therm_cap_mhz: b.oc_max_mhz,
+		scaling_min_mhz: b.min_mhz,
 		scaling_max_mhz: 1500,
 		user_max_mhz: 1500
 	};
-	if (!raw)
-		return out;
-
-	for (let tok in split(raw, ' ')) {
-		let eq = index(tok, '=');
-		if (eq <= 0)
-			continue;
-		let k = substr(tok, 0, eq);
-		let v = substr(tok, eq + 1);
-		if (k == 'gov')
-			out.gov = v;
-		else if (k == 'cpufreq' || k == 'boost' || k == 'auto' || k == 'engaged')
-			out[k] = (v == '1');
-		else
-			out[k] = int(v);
+	if (raw) {
+		for (let tok in split(raw, ' ')) {
+			let eq = index(tok, '=');
+			if (eq <= 0)
+				continue;
+			let k = substr(tok, 0, eq);
+			let v = substr(tok, eq + 1);
+			if (k == 'gov')
+				out.gov = v;
+			else if (k == 'cpufreq' || k == 'boost' || k == 'auto' || k == 'engaged')
+				out[k] = (v == '1');
+			else
+				out[k] = int(v);
+		}
+	}
+	let nc = out.cpu_cores > 0 ? out.cpu_cores : b.cpu_cores;
+	for (let i = 0; i < nc; i++) {
+		let k = 'cpu' + i + '_util';
+		push(out.cpu_utils, out[k] != null ? int(out[k]) : 0);
 	}
 	return out;
 }
@@ -220,7 +297,8 @@ function parse_cpufreq(turbo) {
 	};
 }
 
-function parse_cpu_clk() {
+function parse_cpu_clk(bounds) {
+	let b = bounds || read_sys_bounds();
 	let raw = read_str(SYS_DIR + '/cpu_clk_status');
 	if (!raw)
 		return { available: false };
@@ -236,6 +314,10 @@ function parse_cpu_clk() {
 		resets_hex: null,
 		stat_hex: null,
 		lock: false,
+		biu_pll_pmb: index(b.soc_name, '6858') >= 0 ? '0x001e' : '0x0026',
+		biu_pat_ctrl: null,
+		biu_pat_hex: null,
+		biu_ratio: null,
 		ch0_mdiv: null,
 		ch0_khz: null,
 		ch2_mdiv: null,
@@ -245,6 +327,8 @@ function parse_cpu_clk() {
 		pmc_dqm_ok: false,
 		pmc_rev: '',
 		pmc_tracktemp: false,
+		pmc_avs_disabled: false,
+		strap_pmc_avs: false,
 		swreg_dac: null,
 		swreg_dac_hex: null,
 		swreg_mv: null,
@@ -252,18 +336,18 @@ function parse_cpu_clk() {
 		vcore_user_mv: 0,
 		vcore_active_min_mv: null,
 		vcore_boot_mv: null,
-		vcore_max_mv: VCORE_MAX_MV,
+		vcore_max_mv: b.vcore_max_mv,
 		sp_score: null,
 		headroom_mv: null,
 		rec_max_mhz: null,
-		vcore_curve: 'adaptive_delta',
+		vcore_curve: b.vcore_max_mv > 0 ? 'adaptive_delta' : 'stock_avs',
 		user_mhz: 1500,
 		active_mhz: 1500,
 		therm_throttled: false,
 		therm_stage: 0,
-		therm_cap_mhz: OC_MAX_MHZ,
-		oc_max_mhz: OC_MAX_MHZ,
-		avail_mhz: ALLOWED_MHZ
+		therm_cap_mhz: b.oc_max_mhz,
+		oc_max_mhz: b.oc_max_mhz,
+		avail_mhz: [ ...b.avail_mhz ]
 	};
 
 	for (let line in split(raw, '\n')) {
@@ -274,9 +358,16 @@ function parse_cpu_clk() {
 			let sp = index(tail, ' ');
 			out.measured_khz = int(sp >= 0 ? substr(tail, 0, sp) : tail);
 		} else if (substr(line, 0, 11) == 'biu_pll id=') {
+			let pid = kv_val(line, 'id');
+			if (pid != null && length(pid) >= 4)
+				out.biu_pll_pmb = '0x' + substr(pid, length(pid) - 4);
 			out.resets_hex = kv_val(line, 'resets');
 			out.stat_hex = kv_val(line, 'stat');
 			out.lock = (kv_val(line, 'lock') == '1');
+		} else if (substr(line, 0, 12) == 'biu_pattern ') {
+			out.biu_pat_ctrl = kv_val(line, 'ctrl');
+			out.biu_pat_hex = kv_val(line, 'pat');
+			out.biu_ratio = kv_val(line, 'ratio');
 		} else if (substr(line, 0, 13) == 'biu_pll ndiv=') {
 			out.ndiv_hex = kv_val(line, 'ndiv');
 			out.pdiv_hex = kv_val(line, 'pdiv');
@@ -309,6 +400,8 @@ function parse_cpu_clk() {
 			out.pmc_dqm_ok = (kv_val(line, 'ok') == '1');
 			out.pmc_rev = kv_val(line, 'rev') || '';
 			out.pmc_tracktemp = (kv_val(line, 'tracktemp') == '1');
+			out.pmc_avs_disabled = (kv_val(line, 'avs_disabled') == '1');
+			out.strap_pmc_avs = (kv_val(line, 'strap_avs') == '1');
 		} else if (substr(line, 0, 5) == 'swreg' && substr(line, 6, 1) == '_') {
 			let sp = index(line, ' ');
 			let r0 = kv_val(line, 'r0');
@@ -377,18 +470,34 @@ function parse_cpu_clk() {
 			if (ts_s != null) out.therm_stage = int(ts_s);
 			if (tc_s != null) out.therm_cap_mhz = int(tc_s);
 			if (om_s != null) out.oc_max_mhz = int(om_s);
+			let av_s = kv_val(line, 'avail_mhz');
+			if (av_s != null) {
+				let parsed = [];
+				for (let tok in split(av_s, /[, \t]+/)) {
+					let v = int(tok);
+					if (v > 0)
+						push(parsed, v);
+				}
+				if (length(parsed))
+					out.avail_mhz = sort(parsed, (a, c) => c - a);
+			}
 		}
 	}
 	return out;
 }
 
-function read_config() {
+function read_config(bounds) {
+	let b = bounds || read_sys_bounds();
 	let cur = uci.cursor();
 	let persist = cur.get('bcm685xx_oc', 'global', 'persist') == '1';
 	let mode = cur.get('bcm685xx_oc', 'global', 'mode') || 'dynamic';
 	let governor = cur.get('bcm685xx_oc', 'global', 'governor') || 'schedutil';
-	let min_freq_mhz = int(cur.get('bcm685xx_oc', 'global', 'min_freq_mhz') || 500);
+	let min_freq_mhz = int(cur.get('bcm685xx_oc', 'global', 'min_freq_mhz') || b.min_mhz);
+	if (index(b.avail_mhz, min_freq_mhz) < 0)
+		min_freq_mhz = b.min_mhz;
 	let max_freq_mhz = int(cur.get('bcm685xx_oc', 'global', 'max_freq_mhz') || cur.get('bcm685xx_oc', 'global', 'cpu_freq_mhz') || 1500);
+	if (max_freq_mhz > b.oc_max_mhz)
+		max_freq_mhz = b.oc_max_mhz;
 	let boost = cur.get('bcm685xx_oc', 'global', 'boost') == '1';
 	let ta_raw = cur.get('bcm685xx_oc', 'global', 'turbo_auto');
 	let turbo_auto = (ta_raw == null || ta_raw == '1');
@@ -417,8 +526,23 @@ function read_config() {
 	};
 }
 
-function calc_silicon(clk) {
-	let boot_mv = clk.vcore_boot_mv || 919;
+function calc_silicon(clk, bounds) {
+	let b = bounds || read_sys_bounds();
+	if (b.vcore_max_mv <= 0 || clk.vcore_boot_mv == null || clk.vcore_boot_mv <= 0) {
+		let avs_dis = !!clk.pmc_avs_disabled;
+		return {
+			available: false,
+			avs_disabled: avs_dis,
+			strap_avs: !!clk.strap_pmc_avs,
+			boot_mv: (clk.vcore_boot_mv != null && clk.vcore_boot_mv > 0) ? clk.vcore_boot_mv : null,
+			sp_score: null,
+			headroom_mv: null,
+			rec_max_mhz: b.oc_max_mhz,
+			bin: avs_dis ? 'FIXED' : 'AVS',
+			curve: clk.vcore_curve || (avs_dis ? 'fixed_ext_buck' : 'pmc_v2_avs')
+		};
+	}
+	let boot_mv = clk.vcore_boot_mv;
 	let sp = clk.sp_score;
 	if (sp == null) {
 		if (boot_mv <= 870) sp = 100;
@@ -439,6 +563,7 @@ function calc_silicon(clk) {
 	}
 	let bin = (sp >= 85) ? 'FF+' : ((sp >= 70) ? 'FF' : ((sp >= 52) ? 'TT' : 'SS'));
 	return {
+		available: true,
 		boot_mv,
 		sp_score: sp,
 		headroom_mv: headroom,
@@ -463,10 +588,45 @@ const VF_SPECS = [
 	{ mhz: 1700, ndiv: 68, mdiv0: 2, ch2: 850.0, delta: 110, tier: 'turbo' }
 ];
 
-function build_vf_table(sil, manual_vcore) {
-	let base = sil.boot_mv || 919;
-	let cap = VCORE_MAX_MV;
+function build_vf_table(sil, manual_vcore, bounds, pvt_vin_mv) {
+	let b = bounds || read_sys_bounds();
+	let base = (b.vcore_max_mv <= 0) ? (pvt_vin_mv || sil.boot_mv || 966) : (sil.boot_mv || pvt_vin_mv || 920);
+	let cap = b.vcore_max_mv > 0 ? b.vcore_max_mv : base;
 	let out = [];
+	if (b.vcore_max_mv <= 0) {
+		/* BCM68580 B0: N/32 duty-cycle base (187..1500 MHz) + BIU_PLL PL2 Turbo (1525..1700 MHz) @ external 1.0D buck */
+		let asc = sort([ ...b.avail_mhz ], (a, c) => a - c);
+		for (let mhz in asc) {
+			let is_turbo = (mhz > 1500);
+			let ndiv = is_turbo ? int((mhz + 12) / 25) : 60;
+			let khz = mhz_to_khz(mhz, b);
+			let duty_num = is_turbo ? 32 : int((khz * 32.0) / 1500000.0 + 0.5);
+			if (duty_num < 1) duty_num = 1;
+			if (duty_num > 32) duty_num = 32;
+			let f_ratio = is_turbo ? ((mhz * 1.0) / 1500.0) : ((duty_num * 1.0) / 32.0);
+			let rel_power = 0.55 + 0.45 * f_ratio;
+			let soc_eff_pct = (f_ratio / rel_power) * 100.0;
+			push(out, {
+				mhz,
+				ndiv,
+				mdiv0: 2,
+				duty_num,
+				ratio_str: (!is_turbo && duty_num < 32) ? (duty_num + '/32') : null,
+				vco_mhz: ndiv * 50,
+				ch2_mhz: ndiv * 12.5,
+				tier: is_turbo ? 'turbo' : (mhz >= 1500 ? 'stock' : 'eco'),
+				delta_mv: 0,
+				req_delta_mv: 0,
+				vcore_mv: base,
+				clamped: false,
+				recommended: (mhz == b.oc_max_mhz),
+				rel_power: int(rel_power * 100.0 + 0.5) / 100.0,
+				cpu_eff_pct: 100.0,
+				soc_eff_pct: int(soc_eff_pct * 10.0 + 0.5) / 10.0
+			});
+		}
+		return out;
+	}
 	for (let s in VF_SPECS) {
 		let raw_mv = manual_vcore ? manual_vcore : (base + s.delta);
 		let v_mv = (raw_mv > cap) ? cap : raw_mv;
@@ -501,22 +661,30 @@ function build_vf_table(sil, manual_vcore) {
 }
 
 function build_status() {
-	let clk = parse_cpu_clk();
+	let bounds = read_sys_bounds();
+	let clk = parse_cpu_clk(bounds);
 	let pvt = parse_pvt();
 	let rst = parse_reset_reason();
-	let turbo = parse_turbo_ctrl();
+	let turbo = parse_turbo_ctrl(bounds);
 	let cf = parse_cpufreq(turbo);
-	let cfg = read_config();
+	let cfg = read_config(bounds);
 	let trip = read_str(TRIP_FILE);
-	let sil = calc_silicon(clk);
-	let vf_table = build_vf_table(sil, clk.vcore_user_mv || 0);
+	let sil = calc_silicon(clk, bounds);
+	let vf_table = build_vf_table(sil, clk.vcore_user_mv || 0, bounds, pvt.vin_mv);
 
 	return {
 		available: clk.available,
-		oc_max_mhz: clk.oc_max_mhz || OC_MAX_MHZ,
-		vcore_min_mv: VCORE_MIN_MV,
-		vcore_max_mv: clk.vcore_max_mv || VCORE_MAX_MV,
-		avail_mhz: clk.avail_mhz || ALLOWED_MHZ,
+		soc_name: bounds.soc_name,
+		cpu_cores: bounds.cpu_cores,
+		min_freq_mhz: bounds.min_mhz,
+		oc_max_mhz: bounds.oc_max_mhz,
+		vcore_min_mv: bounds.vcore_min_mv,
+		vcore_max_mv: bounds.vcore_max_mv,
+		supports_turbo: bounds.oc_max_mhz > 1500,
+		supports_vcore_override: bounds.vcore_max_mv > 0,
+		avs_disabled: !!clk.pmc_avs_disabled,
+		strap_avs: !!clk.strap_pmc_avs,
+		avail_mhz: bounds.avail_mhz,
 		clock: clk,
 		cpufreq: cf,
 		turbo,
@@ -525,8 +693,10 @@ function build_status() {
 		vcore: {
 			user_mv: clk.vcore_user_mv || 0,
 			active_min_mv: clk.vcore_active_min_mv,
-			boot_mv: clk.vcore_boot_mv || 920,
-			max_mv: clk.vcore_max_mv || VCORE_MAX_MV,
+			boot_mv: clk.vcore_boot_mv,
+			max_mv: bounds.vcore_max_mv,
+			avs_disabled: !!clk.pmc_avs_disabled,
+			strap_avs: !!clk.strap_pmc_avs,
 			swreg_dac: clk.swreg_dac,
 			swreg_dac_hex: clk.swreg_dac_hex,
 			swreg_mv: clk.swreg_mv,
@@ -541,14 +711,15 @@ function build_status() {
 	};
 }
 
-function save_config(p) {
+function save_config(p, bounds) {
+	let b = bounds || read_sys_bounds();
 	let cur = uci.cursor();
 	if (!cur.get('bcm685xx_oc', 'global'))
 		cur.set('bcm685xx_oc', 'global', 'oc');
 	cur.set('bcm685xx_oc', 'global', 'persist', p.persist ? '1' : '0');
 	cur.set('bcm685xx_oc', 'global', 'mode', p.persist ? p.mode : 'dynamic');
 	cur.set('bcm685xx_oc', 'global', 'governor', p.persist ? p.governor : 'schedutil');
-	cur.set('bcm685xx_oc', 'global', 'min_freq_mhz', '' + (p.persist ? p.min_mhz : 500));
+	cur.set('bcm685xx_oc', 'global', 'min_freq_mhz', '' + (p.persist ? p.min_mhz : b.min_mhz));
 	cur.set('bcm685xx_oc', 'global', 'max_freq_mhz', '' + (p.persist ? p.max_mhz : 1500));
 	cur.set('bcm685xx_oc', 'global', 'cpu_freq_mhz', '' + (p.persist ? p.max_mhz : 1500));
 	cur.set('bcm685xx_oc', 'global', 'boost', (p.persist && p.boost) ? '1' : '0');
@@ -563,49 +734,66 @@ function save_config(p) {
 }
 
 function run_stress() {
+	let bounds = read_sys_bounds();
 	let p0 = parse_pvt();
 	let c0 = parse_cpu_clk();
 	if (!c0.available)
 		return { ok: false, error: 'bcm6856_sys kernel module not loaded' };
 
 	/*
-	 * Deterministic dual-core 64 MiB x 2 = 128 MiB SHA-256 verification.
-	 * Launches two parallel workers via direct stdout pipes (zero predictable
-	 * /tmp files) to trigger dynamic PL2 Turbo Boost while checking bit-exact
-	 * digest equality across both Brahma-B53 cores + L2/CCI-400.
+	 * Deterministic N-core (2x on BCM68560, 4x on BCM68580) 64 MiB/core SHA-256
+	 * verification via a single parent shell pipe (avoids multi-popen SIGCHLD/
+	 * EINTR races inside rpcd) to load every Brahma-B53 core + L2/CCI-400
+	 * concurrently while verifying bit-exact digest equality.
 	 */
+	let n_workers = bounds.cpu_cores > 0 ? bounds.cpu_cores : 2;
+	if (n_workers > 8)
+		n_workers = 8;
 	let t0 = clock(true);
-	let worker = 'dd if=/dev/zero bs=65536 count=1024 2>/dev/null | sha256sum';
-	let w0 = fs.popen(worker, 'r');
-	let w1 = fs.popen(worker, 'r');
-	if (!w0 || !w1) {
-		if (w0) w0.close();
-		if (w1) w1.close();
-		return { ok: false, error: 'Failed to launch dual-core stress workers' };
+	let cmd = sprintf(
+		'i=0; while [ $i -lt %d ]; do (dd if=/dev/zero bs=65536 count=1024 2>/dev/null | sha256sum) & i=$((i+1)); done; wait',
+		n_workers
+	);
+	let p = fs.popen(cmd, 'r');
+	if (!p)
+		return { ok: false, error: sprintf('Failed to launch %d-core stress workers', n_workers) };
+
+	let out = '';
+	for (;;) {
+		let chunk = p.read(4096);
+		if (chunk == null || length(chunk) == 0)
+			break;
+		out += chunk;
 	}
-	let h0_raw = trim(w0.read('all') || '');
-	let h1_raw = trim(w1.read('all') || '');
-	let rc0 = w0.close();
-	let rc1 = w1.close();
-	let rc = (rc0 === 0 && rc1 === 0) ? 0 : (rc0 !== 0 ? rc0 : rc1);
+	let rc = p.close();
+
+	let worker_hashes = [];
+	let all_match = true;
+	for (let raw_line in split(out, /[\r\n]+/)) {
+		let line = trim(raw_line);
+		if (!length(line))
+			continue;
+		let sp = index(line, ' ');
+		let h = sp >= 0 ? substr(line, 0, sp) : line;
+		push(worker_hashes, h);
+		if (length(h) != 64 || h != ZERO_64M_SHA256)
+			all_match = false;
+	}
+	if (length(worker_hashes) != n_workers)
+		all_match = false;
 	let t1 = clock(true);
 
 	let c1 = parse_cpu_clk();
 	let p1 = parse_pvt();
-	let turbo1 = parse_turbo_ctrl();
-
-	let s0 = index(h0_raw, ' ');
-	let s1 = index(h1_raw, ' ');
-	let h0 = s0 >= 0 ? substr(h0_raw, 0, s0) : h0_raw;
-	let h1 = s1 >= 0 ? substr(h1_raw, 0, s1) : h1_raw;
+	let turbo1 = parse_turbo_ctrl(bounds);
 
 	let dur_ms = (t1[0] - t0[0]) * 1000.0 + (t1[1] - t0[1]) / 1000000.0;
 	if (dur_ms < 1.0)
 		dur_ms = 1.0;
-	let total_mib = 128.0;
+	let total_mib = n_workers * 64.0;
 	let throughput_mbs = total_mib / (dur_ms / 1000.0);
 
-	let pass = (rc == 0 && length(h0) == 64 && h0 == h1 && h0 == ZERO_64M_SHA256);
+	let pass = (rc == 0 && length(worker_hashes) == n_workers && all_match);
 	let peak_temp = p1.die_temp_c;
 	if (p0.die_temp_c != null && (peak_temp == null || p0.die_temp_c > peak_temp))
 		peak_temp = p0.die_temp_c;
@@ -614,8 +802,10 @@ function run_stress() {
 		ok: true,
 		pass,
 		rc,
-		core0_hash: h0,
-		core1_hash: h1,
+		workers: n_workers,
+		worker_hashes,
+		core0_hash: worker_hashes[0] || '',
+		core1_hash: worker_hashes[1] || worker_hashes[0] || '',
 		expected_hash: ZERO_64M_SHA256,
 		active_mhz: c1.active_mhz,
 		measured_mhz: c1.measured_khz != null ? (c1.measured_khz / 1000.0) : null,
@@ -632,14 +822,15 @@ function run_stress() {
 	};
 }
 
-function snap_mhz(val) {
-	if (val < 500 || val > OC_MAX_MHZ)
+function snap_mhz(val, bounds) {
+	let b = bounds || read_sys_bounds();
+	if (val < b.min_mhz || val > b.oc_max_mhz)
 		return null;
-	for (let f in ALLOWED_MHZ) {
+	for (let f in b.avail_mhz) {
 		if (f <= val)
 			return f;
 	}
-	return 500;
+	return b.min_mhz;
 }
 
 const methods = {
@@ -667,19 +858,20 @@ const methods = {
 			wdt_guard: true
 		},
 		call: function(req) {
+			let bounds = read_sys_bounds();
 			let a = req.args || {};
 			let mode = a.mode || 'dynamic';
 			if (mode != 'dynamic' && mode != 'fixed' && mode != 'eco')
 				mode = 'dynamic';
 
 			let raw_max = int(a.max_mhz || a.mhz || 1500);
-			let raw_min = int(a.min_mhz || 500);
-			if (raw_max < 500 || raw_max > OC_MAX_MHZ)
-				return { ok: false, error: sprintf('Unsupported max frequency %d MHz (hard ceiling: %d MHz)', raw_max, OC_MAX_MHZ) };
-			if (raw_min < 500 || raw_min > OC_MAX_MHZ)
-				return { ok: false, error: sprintf('Unsupported min frequency %d MHz', raw_min) };
-			let max_mhz = snap_mhz(raw_max);
-			let min_mhz = snap_mhz(raw_min);
+			let raw_min = int(a.min_mhz || bounds.min_mhz);
+			if (raw_max < bounds.min_mhz || raw_max > bounds.oc_max_mhz)
+				return { ok: false, error: sprintf('Unsupported max frequency %d MHz (allowed: %d..%d MHz)', raw_max, bounds.min_mhz, bounds.oc_max_mhz) };
+			if (raw_min < bounds.min_mhz || raw_min > bounds.oc_max_mhz)
+				return { ok: false, error: sprintf('Unsupported min frequency %d MHz (allowed: %d..%d MHz)', raw_min, bounds.min_mhz, bounds.oc_max_mhz) };
+			let max_mhz = snap_mhz(raw_max, bounds);
+			let min_mhz = snap_mhz(raw_min, bounds);
 			let gov = a.governor || 'schedutil';
 			let boost = (a.boost === true || a.boost == 1 || a.boost == '1');
 			let turbo_auto = !(a.turbo_auto === false || a.turbo_auto == 0 || a.turbo_auto == '0');
@@ -693,8 +885,10 @@ const methods = {
 
 			if (min_mhz > max_mhz)
 				min_mhz = max_mhz;
-			if (vcore != 0 && (vcore < VCORE_MIN_MV || vcore > VCORE_MAX_MV))
-				return { ok: false, error: sprintf('Unsupported Vcore %d mV (allowed: 0=auto or %d..%d mV)', vcore, VCORE_MIN_MV, VCORE_MAX_MV) };
+			if (vcore != 0 && (bounds.vcore_max_mv <= 0 || vcore < bounds.vcore_min_mv || vcore > bounds.vcore_max_mv))
+				return { ok: false, error: bounds.vcore_max_mv > 0
+					? sprintf('Unsupported Vcore %d mV (allowed: 0=auto or %d..%d mV)', vcore, bounds.vcore_min_mv, bounds.vcore_max_mv)
+					: 'Manual Vcore override is not supported on this SoC (use 0=auto)' };
 
 			if (up_pct < 30) up_pct = 30;
 			if (up_pct > 98) up_pct = 98;
@@ -708,7 +902,7 @@ const methods = {
 
 			if (mode == 'fixed') {
 				gov = 'userspace';
-				min_mhz = 500;
+				min_mhz = bounds.min_mhz;
 				boost = (max_mhz > 1500);
 			} else if (mode == 'eco') {
 				gov = 'schedutil';
@@ -746,8 +940,8 @@ const methods = {
 				if (!write_str(CPUFREQ_DIR + '/scaling_governor', gov))
 					return { ok: false, error: sprintf('Kernel rejected governor %s', gov) };
 
-				let min_khz = min_mhz * 1000;
-				let max_khz = max_mhz * 1000;
+				let min_khz = mhz_to_khz(min_mhz, bounds);
+				let max_khz = mhz_to_khz(max_mhz, bounds);
 				let cur_max_khz = int(read_str(CPUFREQ_DIR + '/scaling_max_freq') || 1500000);
 
 				if (min_khz > cur_max_khz) {
@@ -796,6 +990,7 @@ const methods = {
 
 	reset_default: {
 		call: function() {
+			let bounds = read_sys_bounds();
 			if (!fs.stat(SYS_DIR + '/cpu_clk_status'))
 				return { ok: false, error: 'bcm6856_sys kernel module not loaded' };
 
@@ -805,8 +1000,8 @@ const methods = {
 				if (fs.stat(BOOST_FILE))
 					write_str(BOOST_FILE, '0');
 				write_str(CPUFREQ_DIR + '/scaling_governor', 'schedutil');
-				write_str(CPUFREQ_DIR + '/scaling_min_freq', '500000');
-				write_str(CPUFREQ_DIR + '/scaling_max_freq', '1500000');
+				write_str(CPUFREQ_DIR + '/scaling_min_freq', '' + mhz_to_khz(bounds.min_mhz, bounds));
+				write_str(CPUFREQ_DIR + '/scaling_max_freq', '' + mhz_to_khz(1500, bounds));
 			} else if (fs.stat(SYS_DIR + '/cpu_freq_mhz')) {
 				write_str(SYS_DIR + '/cpu_freq_mhz', '1500');
 			}
@@ -818,7 +1013,7 @@ const methods = {
 				persist: false,
 				mode: 'dynamic',
 				governor: 'schedutil',
-				min_mhz: 500,
+				min_mhz: bounds.min_mhz,
 				max_mhz: 1500,
 				boost: false,
 				turbo_auto: true,

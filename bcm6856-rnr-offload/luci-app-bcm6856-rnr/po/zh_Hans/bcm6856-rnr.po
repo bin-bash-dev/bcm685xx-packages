@@ -427,7 +427,7 @@ msgid "Clear all active hardware-offloaded entries from NATC DDR table 0? Active
 msgstr "确认清空 NATC DDR 表 0 中所有活跃硬件卸载流？现有连接将通过 TC_SETUP_FT 自动平滑重新学习。"
 
 msgid "Click Run Core 7 Silicon Bench to wake Core 7 on demand, measure real ALU MIPS and dual-stack NATC lookup latency, then automatically return Core 7 to BPCM power-gated sleep."
-msgstr "点击「运行核心 7 硅片实测」将按需经 BPCM 唤醒核心 7，在 1.40 GHz 硅片上实测 ALU 吞吐与双栈 NATC 硬件查表延迟，完成后自动断电归零功耗。"
+msgstr "点击「运行核心 7 硅片实测」将按需经 BPCM 唤醒核心 7，实测芯片 ALU 算力与双栈 NATC 硬件查表延迟，完成后自动断电归零功耗。"
 
 msgid "Click Run NATC HW Self-Test to verify NATC DDR table lookup and CACHE_FLUSH counter readback."
 msgstr "点击「运行 NATC 硬件自检」以校验 NATC DDR 查表与 CACHE_FLUSH 计数器回读功能。"
@@ -1931,3 +1931,411 @@ msgstr "未检测到"
 
 msgid "Power On"
 msgstr "开启"
+
+msgid "Grant access to BCM685xx Runner & NATC transparent offload dashboard"
+msgstr "授予访问 BCM685xx Runner 与 NATC 透明硬件卸载管理页面的权限"
+
+msgid "No data"
+msgstr "暂无数据"
+
+msgid "Broadcom XRDP Runner Coprocessor Topology & Telemetry"
+msgstr "博通 XRDP Runner 协处理器拓扑与硬件遥测"
+
+msgid "Halt all idle Runner worker cores that are not actively serving a role? Core 0 fastpath stays protected."
+msgstr "确认休眠所有当前空闲的 Runner 工作核心？核心 0 硬件快路径将保持受保护运行。"
+
+msgid "%s XRDP %s · %d Quads × 4 Cores × 16 HW Threads (%d Contexts)"
+msgstr "%s XRDP %s · %d Quad × 4 核 × 16 硬件线程（共 %d 独立上下文）"
+
+msgid "%d×Quad · %d / %d Cores"
+msgstr "%d×Quad · %d / %d 核"
+
+msgid "Runner Online Cores"
+msgstr "Runner 在线核心"
+
+msgid "HW Thread Contexts"
+msgstr "硬件线程上下文"
+
+msgid "+%d MiB FPM DDR3 TX · SBPM Used %s"
+msgstr "+%d MiB FPM DDR3 发送池 · SBPM 已用 %s"
+
+msgid "Primary Packet Pipeline (NATC / TX Burst Pacer / L7 DPI / 128-Slot RX Q0)"
+msgstr "数据面主流水线（NATC 快路径 / 突发整形 / L7 DPI 审计 / 128槽 RX Q0）"
+
+msgid "L2 HASH FDB / 14-Check DoS Shield / IPTV M2U & VXLAN / 128-Slot RSS Q1"
+msgstr "二层 HASH 转发 / 14项硬件防攻击 / IPTV 组播隧道 / 128槽硬件 RSS Q1"
+
+msgid "Extended Worker Pool (Cores 8–11 · 64 HW Threads)"
+msgstr "扩展工作核心池（核心 8–11 · 64 硬件线程）"
+
+msgid "Extended Worker Pool (Cores 12–15 · 64 HW Threads)"
+msgstr "扩展工作核心池（核心 12–15 · 64 硬件线程）"
+
+msgid "Online 0 / 4"
+msgstr "在线 0 / 4 核"
+
+msgid "Bound 0 / 64T"
+msgstr "已绑 0 / 64 线程"
+
+msgid "Runner Quad %d · Cores %d–%d (64 HW Threads)"
+msgstr "Runner Quad %d · 核心 %d–%d（64 硬件线程）"
+
+msgid "Live Ethernet & PON Ports"
+msgstr "实时以太网与 PON 物理口"
+
+msgid "%d KiB PSRAM · %s×128B BNs"
+msgstr "%d KiB 片上 PSRAM · %s×128B 块"
+
+msgid "%d×Runner Quad · %d Threads"
+msgstr "%d×Runner Quad · %d 线程"
+
+msgid "%d/%d Cores · %d/%d Bound"
+msgstr "%d/%d 核在线 · 已绑 %d/%d 线程"
+
+msgid "%d Quads × 4 Cores × 16 HW Threads"
+msgstr "%d Quad × 4 核 × 16 硬件线程"
+
+msgid "NATC %d · HASH %s · TCAM %d"
+msgstr "NATC %d流 · HASH %s · TCAM %d"
+
+msgid "Tbl0 v4 + Tbl1 v6 · CNPL 96 · QM %dQ"
+msgstr "表0 IPv4 + 表1 IPv6 · CNPL 96路 · QM %d队列"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "%d× IMEM (32K/Core)"
+msgstr "%d核 IMEM 指令 (32K/核)"
+
+msgid "%d× DMEM + CNTXT + PRED (18.5K/Core)"
+msgstr "%d核 DMEM + CNTXT + PRED (18.5K/核)"
+
+msgid "Broadcom XRDP %d×Quad · %d-Thread Topology & Memory Hierarchy"
+msgstr "博通 XRDP %d×Quad · %d 硬件线程拓扑与三层存储架构"
+
+msgid "Balanced"
+msgstr "均衡模式"
+
+msgid "Cores 0–4 active (NATC + Burst Pacer/QoS + L7 DPI + 128-Slot RX Q0 + HASH FDB), Cores 5–%d BPCM off"
+msgstr "核心 0–4 在线（NATC + 突发整形/QoS + L7 DPI + 128槽 RX Q0 + HASH FDB），核心 5–%d BPCM 断电"
+
+msgid "All active worker roles online (Cores 0–7: + 14-Check DoS Shield + IPTV M2U/VXLAN + RX RSS Q1 + QUIC HW drop)"
+msgstr "全部工作角色满血在线（核心 0–7：+ 14项硬件防攻击 + IPTV 组播/VXLAN + 硬件 RSS Q1 + QUIC 硬件拦截）"
+
+msgid "Core 0 only, Cores 1–%d BPCM zero-leak off"
+msgstr "仅留核心 0，核心 1–%d 全部 BPCM 零漏电断电"
+
+msgid "Switch %d-core BPCM power profiles or wake Core 7 on demand for ALU & dual-stack NATC verification (auto BPCM-OFF)"
+msgstr "一键切换 %d 核 BPCM 功耗档位，或按需唤醒核心 7 运行 ALU 与双栈 NATC 实测（测后自动断电归零功耗）"
+
+msgid "Packets"
+msgstr "报文数"
+
+msgid "Runner %d×Quad · %d-Thread Hardware Telemetry"
+msgstr "Runner %d×Quad · %d 线程硬件遥测"
+
+msgid "Blocks 198.18.0.0/15, fc00::/18 & port 53 from polluting NATC flow tables"
+msgstr "阻止 198.18.0.0/15、fc00::/18 与 53 端口写入 NATC 硬件流表，防止缓存污染"
+
+msgid "BCM685xx NATC hardware flow offload & zero-PSRAM host datapath (FPM DDR TX + GIC_SPI 128/129 IRQ)"
+msgstr "BCM685xx NATC 硬件流卸载与零 PSRAM 主机数据通路（FPM DDR 发送 + GIC_SPI 128/129 硬中断）"
+
+msgid "Bypassed 0 pkts"
+msgstr "已旁路 0 包"
+
+msgid "Guarded 0 flows"
+msgstr "已拦截入表 0 条流"
+
+msgid "v6 Hits 0 · Miss 0"
+msgstr "IPv6 命中 0 · 未命中 0"
+
+msgid "VLAN 0 · PPPoE 0"
+msgstr "VLAN 0 · PPPoE 0"
+
+msgid "Policy 0x5"
+msgstr "策略掩码 0x5"
+
+msgid "Core 0 skips NATC for 198.18.0.0/15, fc00::/18 & port 53 so mihomo Fake-IP traffic escalates cleanly to TPROXY without cache pollution"
+msgstr "核心 0 对 198.18.0.0/15、fc00::/18 与 53 端口跳过 NATC 查表，使 mihomo Fake-IP 流量无污染直达 TPROXY"
+
+msgid "Wire-speed drops UDP/443 destined to 198.18.0.0/15 & fc00::/18 on Core 0 (0% CPU) to force TCP/443 HTTP/2 + GRO + XTLS-Vision"
+msgstr "核心 0 线速丢弃发往 198.18.0.0/15 与 fc00::/18 的 UDP/443 QUIC（0% CPU 占用），促使代理回落至 TCP/443 HTTP/2 + GRO + XTLS-Vision"
+
+msgid "Phase B heterogenous split: direct IPv4/IPv6 at wire-speed in Runner NATC, Fake-IP proxy traffic to Brahma-B53 ARMv8 AES-CE"
+msgstr "异构分流架构：直连 IPv4/IPv6 由 Runner NATC 硬件线速转发，Fake-IP 代理流量直送 Brahma-B53 ARMv8 AES-CE 硬件加解密"
+
+msgid "Mask 0x0"
+msgstr "掩码 0x0"
+
+msgid "%s NATC hardware flow offload & zero-PSRAM host datapath (%d MiB FPM DDR TX + GIC_SPI 128/129 IRQ)"
+msgstr "%s NATC 硬件流卸载与零 PSRAM 主机数据通路（%d MiB FPM DDR 发送 + GIC_SPI 128/129 硬中断）"
+
+msgid "FPM %d MiB DDR TX"
+msgstr "FPM %d MiB DDR 发送"
+
+msgid "pkts"
+msgstr "包"
+
+msgid "Brahma-B53 ARMv8 AES-CE"
+msgstr "Brahma-B53 ARMv8 AES-CE 硬件加速"
+
+msgid "Showing %d–%d of %d"
+msgstr "显示第 %d–%d 条，共 %d 条"
+
+msgid "Prev"
+msgstr "上一页"
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "UNIMAC / LPORT physical interfaces, SerDes, BBUS accelerators (NATC / TCAM / CNPL / QM / FPM / SBPM) & raw telemetry"
+msgstr "UNIMAC / LPORT 物理网口、SerDes、BBUS 硬件加速器（NATC / TCAM / CNPL / QM / FPM / SBPM）与原始遥测"
+
+msgid "FPM %d MiB Active"
+msgstr "FPM %d MiB 已启用"
+
+msgid "Port %s · %s"
+msgstr "端口 %s · %s"
+
+msgid "XRDP Network Interface"
+msgstr "XRDP 网络接口"
+
+msgid "Ethernet & PON Physical Interfaces"
+msgstr "以太网与 PON 物理网口"
+
+msgid "Live link speed, traffic counters, TC_SETUP_FT flowtable bindings, and PHY/MAC telemetry"
+msgstr "实时链路速率、收发统计、TC_SETUP_FT 流表绑定与 PHY/MAC 硬件遥测"
+
+msgid "Direct hardware counters from NATC (IPv4 Tbl0 + IPv6 Tbl1), FPM DDR pool, SBPM PSRAM, QM, TCAM, CNPL QoS, and HASH FDB"
+msgstr "直接读取 NATC (IPv4 表 0 + IPv6 表 1)、FPM DDR 池、SBPM 片上内存、QM、TCAM、CNPL QoS 与 HASH FDB 实时硬件计数"
+
+msgid "RFC 2698 dual-bucket hardware token-bucket shaping (0x82e48000, on-chip SRAM, 0% overhead when unlimited)"
+msgstr "RFC 2698 双桶硬件令牌桶限速 (0x82e48000，片上 SRAM，不限速时零开销)"
+
+msgid "HASH On-Chip L2 FDB Engine"
+msgstr "HASH 片上 L2 FDB 硬件引擎"
+
+msgid "Optical DDM"
+msgstr "光模块 DDM"
+
+msgid "Optical Transceiver DDM"
+msgstr "光模块收发器 DDM"
+
+msgid "Architecture"
+msgstr "架构"
+
+msgid "DDR3 memory controller"
+msgstr "DDR3 内存控制器"
+
+msgid "USB 3.0 / 2.0 XHCI host controller"
+msgstr "USB 3.0 / 2.0 XHCI 主机控制器"
+
+msgid "XRDP / Runner PLL"
+msgstr "XRDP / Runner 锁相环 PLL"
+
+msgid "UNIMAC / LPORT reference PLL"
+msgstr "UNIMAC / LPORT 以太网参考锁相环 PLL"
+
+msgid "PCIe root complex port 0"
+msgstr "PCIe 根复合体端口 0"
+
+msgid "PCIe root complex port 1"
+msgstr "PCIe 根复合体端口 1"
+
+msgid "PCIe root complex port 2"
+msgstr "PCIe 根复合体端口 2"
+
+msgid "SPU hardware crypto / IPsec engine"
+msgstr "SPU 硬件加解密 / IPsec 引擎"
+
+msgid "SATA controller (unpopulated on PCB)"
+msgstr "SATA 控制器（主板未焊出接口）"
+
+msgid "LPORT 10G/1G MAC & Dual SerDes (feeds eth0..eth3 — Protected)"
+msgstr "LPORT 10G/1G MAC 与双 SerDes（驱动 eth0..eth3，受保护）"
+
+msgid "XRDP Queue Manager (288 queues — Protected)"
+msgstr "XRDP 硬件队列管理器（288 队列，受保护）"
+
+msgid "Runner Quad 0 (Cores 0..3 — live Ethernet & NATC fastpath — Protected)"
+msgstr "Runner Quad 0（核心 0..3 — 以太网与 NATC 硬件快路径，受保护）"
+
+msgid "Runner Quad 1 (Cores 4..7 — programmable coprocessor workers)"
+msgstr "Runner Quad 1（核心 4..7 — 可编程协处理器工作核）"
+
+msgid "Runner Quad 2 (Cores 8..11 — programmable coprocessor workers)"
+msgstr "Runner Quad 2（核心 8..11 — 可编程协处理器工作核）"
+
+msgid "Runner Quad 3 (Cores 12..15 — programmable coprocessor workers)"
+msgstr "Runner Quad 3（核心 12..15 — 可编程协处理器工作核）"
+
+msgid "Brahma-B53 ARMv8 CPU core 0 (Protected)"
+msgstr "Brahma-B53 ARMv8 CPU 核心 0（受保护）"
+
+msgid "Brahma-B53 ARMv8 CPU core 1 (Protected)"
+msgstr "Brahma-B53 ARMv8 CPU 核心 1（受保护）"
+
+msgid "Brahma-B53 ARMv8 CPU core 2 (Protected)"
+msgstr "Brahma-B53 ARMv8 CPU 核心 2（受保护）"
+
+msgid "Brahma-B53 ARMv8 CPU core 3 (Protected)"
+msgstr "Brahma-B53 ARMv8 CPU 核心 3（受保护）"
+
+msgid "Brahma-B53 shared L2 cache & SCU (Protected)"
+msgstr "Brahma-B53 共享二级缓存与 SCU 一致性单元（受保护）"
+
+msgid "Brahma-B53 ARS ring oscillators (AVS telemetry)"
+msgstr "Brahma-B53 ARS 环振传感单元（AVS 遥测）"
+
+msgid "CPU BIU_PLL clock synthesizer (Protected)"
+msgstr "CPU BIU_PLL 时钟锁相环合成器（受保护）"
+
+msgid "CPU Bus Interface Unit & N/32 divider (Protected)"
+msgstr "CPU 总线接口单元与 N/32 占空比调频器（受保护）"
+
+msgid "WAN / PON / QEGPHY SerDes (Protected)"
+msgstr "WAN / PON / QEGPHY SerDes（受保护）"
+
+msgid "Brahma-B53 CPU clock switched glitch-free to %d MHz (Runner %d MHz & CCI-400 %d MHz untouched)"
+msgstr "Brahma-B53 CPU 已无毛刺切换至 %d MHz（Runner %d MHz 与 CCI-400 %d MHz 保持不变）"
+
+msgid "BCM685xx PMC / PVT sensor telemetry, CPU frequency scaling, BPCM power gating, CCI-400 S3 & Dying Gasp"
+msgstr "BCM685xx PMC / PVT 传感遥测、CPU 调频、BPCM 硬件电源门控、CCI-400 S3 与掉电保护"
+
+msgid "Reset: —"
+msgstr "复位：—"
+
+msgid "Optical Transceiver"
+msgstr "光模块收发器"
+
+msgid "Core & WAN domains hardware-protected"
+msgstr "主核心与 WAN 域硬件锁定受保护"
+
+msgid "BIU_PLL VCO / Ch0"
+msgstr "BIU_PLL VCO / Ch0"
+
+msgid "PMC Closed-Loop AVS"
+msgstr "PMC 硬件闭环 AVS"
+
+msgid "1.0D Vcore Telemetry"
+msgstr "1.0D 核心电压遥测"
+
+msgid "Eco"
+msgstr "节能"
+
+msgid "Ultra-Cool"
+msgstr "低温"
+
+msgid "Min Idle"
+msgstr "极低空闲"
+
+msgid "CPU Scaling & PMC AVS"
+msgstr "CPU 调频与 PMC AVS"
+
+msgid "Brahma-B53 CPU Clock Scaling & PMC AVS"
+msgstr "Brahma-B53 CPU 硬件调频与 PMC AVS"
+
+msgid "Real-time ARMv8 PMUv3 clock verification, glitch-free CPU frequency scaling, and PMC hardware AVS telemetry"
+msgstr "实时 ARMv8 PMUv3 主频校准、无毛刺 CPU 调频与 PMC 硬件闭环 AVS 遥测"
+
+msgid "PMC / PVT Voltage Rails"
+msgstr "PMC / PVT 硬件电压轨"
+
+msgid "Lock-free hardware ADC telemetry via PMC / PROCMON PVT sensors"
+msgstr "经 PMC / PROCMON PVT 传感器无锁读取片上硬件 ADC 电压遥测"
+
+msgid "BPCM Hardware Power Gating"
+msgstr "BPCM 硬件电源门控矩阵"
+
+msgid "Hardware island power-gating via PMC PMB; core buses, LPORT, and WAN SerDes are locked against gating"
+msgstr "通过 PMC PMB 实现片上硬件岛独立断电；核心总线、LPORT 与 WAN SerDes 已锁定防误断电"
+
+msgid "%s PMC %s / PVT telemetry, CPU frequency scaling, %d-domain BPCM power gating, CCI-400 S3 & Dying Gasp"
+msgstr "%s PMC %s / PVT 传感遥测、CPU 调频、%d 域 BPCM 硬件电源门控、CCI-400 S3 与掉电保护"
+
+msgid "CPU Overclocking (Up to %d MHz)"
+msgstr "CPU 超频与调压（最高 %d MHz）"
+
+msgid "BIU_PLL %s · %d MHz"
+msgstr "BIU_PLL %s · %d MHz"
+
+msgid "BIU_PLL (%s) VCO / Ch0"
+msgstr "BIU_PLL（%s）VCO / Ch0"
+
+msgid "BIU"
+msgstr "BIU 占空比"
+
+msgid "PMC v2 DQM Hardware AVS"
+msgstr "PMC v2 DQM 硬件闭环 AVS"
+
+msgid "Online · Rev %s"
+msgstr "在线 · 固件 Rev %s"
+
+msgid "PMC DQM Offline"
+msgstr "PMC DQM 离线"
+
+msgid "PVT 1.0D Core Rail"
+msgstr "PVT 1.0D 核心供电轨"
+
+msgid "Hardware Closed-Loop AVS"
+msgstr "硬件闭环自动调压 (AVS)"
+
+msgid "Glitch-free BIU N/32 duty-cycle scaling keeps VCO (%d MHz), CCI-400 (%d MHz), all %d Runner cores (%d MHz RDPPLL), and PMC v2 AVS completely untouched — zero packet drop and zero PLL unlock."
+msgstr "无毛刺 BIU N/32 占空比调频不会解锁 VCO（%d MHz），CCI-400（%d MHz）、%d 核 Runner（%d MHz RDPPLL）与 PMC v2 硬件 AVS 全程不受影响——零丢包、零锁相环失锁。"
+
+msgid "Glitch-free BIU_PLL Ch0 post-divider scaling keeps VCO (%d MHz), CCI-400 (%d MHz), all %d Runner cores (%d MHz RDPPLL), and PMC v3.1 AVS completely untouched — zero packet drop and zero PLL unlock."
+msgstr "无毛刺 BIU_PLL Ch0 后分频调节不会解锁 VCO（%d MHz），CCI-400（%d MHz）、%d 核 Runner（%d MHz RDPPLL）与 PMC v3.1 闭环 AVS 全程不受影响——零丢包、零锁相环失锁。"
+
+msgid "Armed (Thermal Step-Down Guard)"
+msgstr "已就绪（高温阶梯降频保护）"
+
+msgid "PMC v2 DQM (0x80200000)"
+msgstr "PMC v2 DQM (0x80200000)"
+
+msgid "N/A (PHY/Linux LEDs)"
+msgstr "不适用（PHY / Linux LED 驱动）"
+
+msgid "Not Populated"
+msgstr "硬件未搭载"
+
+msgid "Power State"
+msgstr "供电状态"
+
+msgid "Auto (0–23)"
+msgstr "自动分配（0–23）"
+
+msgid "No Queue Override"
+msgstr "不覆写队列"
+
+msgid "Priority slot must be a number between 0 and 23 (slots 24–63 are reserved for Multi-WAN & Smart QoS)."
+msgstr "优先级槽位必须是 0 到 23 之间的整数（槽位 24–63 保留给 Multi-WAN 与智能 QoS）。"
+
+msgid "Programming 256-bit ternary entry into BCM685xx TCAM hardware…"
+msgstr "正在将 256 位三态表项写入 BCM685xx 硬件 TCAM…"
+
+msgid "Remove hardware TCAM rule #%d%s from BCM685xx TCAM banks and UCI config?"
+msgstr "确认从 BCM685xx 硬件 TCAM 存储体与 UCI 配置中删除规则 #%d%s？"
+
+msgid "Click Use to pre-fill common home-gateway wire-speed rules into the editor below"
+msgstr "点击「载入」将常见家庭网关线速规则填入下方编辑器，可按需修改后写入硬件"
+
+msgid "0/8 HW Banks"
+msgstr "0/8 硬件存储体"
+
+msgid "BCM685xx 256-bit On-Chip Ternary Classifier (0x82e00000) · Shared BBUS Accelerator (0 Extra Runner Cores)"
+msgstr "BCM685xx 256 位片上三态硬件分类器（0x82e00000）· 共享 BBUS 加速器（零额外核心占用）"
+
+msgid "%s %s × 256-bit On-Chip Ternary Classifier (0x82e00000) · Shared BBUS Accelerator (0 Extra Runner Cores)"
+msgstr "%s %s × 256 位片上三态硬件分类器（0x82e00000）· 共享 BBUS 加速器（零额外核心占用）"
+
+msgid "Managed"
+msgstr "系统托管"
+
+msgid "Slots #24–#63 are managed automatically by Multi-WAN & Smart QoS"
+msgstr "槽位 #24–#63 由 Multi-WAN 与智能 QoS 自动管理"
+
+msgid "Verifying reserved slot #%d ternary CIDR write, CPU indirect COMPARE, 16B Context RAM readback & invalidate…"
+msgstr "正在校验保留槽位 #%d 三态 CIDR 写入、CPU 间接查表、16B 上下文回读与表项失效…"
+
+msgid "Non-destructive silicon self-test on reserved slot #%d (does not disturb active user rules #0–#63)."
+msgstr "在保留槽位 #%d 上执行无损硅片自检（完全不影响已生效的 #0–#63 用户规则）。"

@@ -8,7 +8,7 @@
 'require bcm6856-rnr.ui as rui';
 
 var POLL_SECONDS = 3;
-var CACHE_KEY = 'bcm6856_accel_pipeline_v2';
+var CACHE_KEY = 'bcm6856_accel_pipeline_v3';
 
 var RATE_OPTS = [
 	{ v: 0, label: _('Unlimited') },
@@ -17,7 +17,10 @@ var RATE_OPTS = [
 	{ v: 200, label: '200 Mbps' },
 	{ v: 500, label: '500 Mbps' },
 	{ v: 1000, label: '1000 Mbps' },
-	{ v: 2000, label: '2000 Mbps' }
+	{ v: 2000, label: '2000 Mbps' },
+	{ v: 2500, label: '2500 Mbps' },
+	{ v: 5000, label: '5000 Mbps' },
+	{ v: 10000, label: '10000 Mbps' }
 ];
 
 return view.extend({
@@ -102,12 +105,13 @@ return view.extend({
 			var hp = (res && res.host_path) || {};
 			var ifaces = (res && res.unimac && res.unimac.interfaces) || [];
 			var upCnt = ifaces.filter(function (it) { return it && it.carrier; }).length;
+			var fpmMb = hp.fpm_size_mb || 32;
 			dom.content(headerSlot, rui.header(_('Hardware Pipeline (XRDP)'), {
 				icon: 'layers',
-				subtitle: _('UNIMAC 2.5G/1G physical interfaces, SGMIIPLUS2 SerDes, BBUS accelerators (NATC / TCAM / CNPL / QM / FPM / SBPM) & raw telemetry'),
+				subtitle: _('UNIMAC / LPORT physical interfaces, SerDes, BBUS accelerators (NATC / TCAM / CNPL / QM / FPM / SBPM) & raw telemetry'),
 				badges: [
 					rui.pill(_('%d Ports Up').format(upCnt), upCnt > 0 ? 'ok' : ''),
-					rui.pill(hp.fpm_tx_ready ? _('FPM 32 MiB Active') : _('FPM Idle'), hp.fpm_tx_ready ? 'accent' : ''),
+					rui.pill(hp.fpm_tx_ready ? _('FPM %d MiB Active').format(fpmMb) : _('FPM Idle'), hp.fpm_tx_ready ? 'accent' : ''),
 					rui.pill('SBPM ' + (hp.sbpm_gl_bac || '0x0'), '', { dot: false })
 				],
 				actions: [
@@ -124,31 +128,30 @@ return view.extend({
 			((res && res.unimac && res.unimac.interfaces) || []).forEach(function (it) {
 				if (it && it.name) ifaceMap[it.name] = it;
 			});
-			var meta = {
-				eth0: { desc: _('Port 5 · SGMIIPLUS2 -> YT8821C 2.5G'), led: 'GPIO 14/15' },
-				eth1: { desc: _('Port 2 · Internal QEGPHY 1G'), led: _('HW LED bit 8 (GPIO 53)') },
-				eth2: { desc: _('Port 1 · Internal QEGPHY 1G'), led: _('HW LED bit 6 (GPIO 51)') },
-				eth3: { desc: _('Port 0 · Internal QEGPHY 1G'), led: _('HW LED bit 3 (GPIO 48)') },
-				pon0: { desc: _('Port 6 · XRDP PON WAN MAC/SerDes'), led: 'GPIO 17 (PON)' }
-			};
+			var portMap = {};
+			((res && res.unimac && res.unimac.port_map) || []).forEach(function (pm) {
+				if (pm && pm.label) portMap[pm.label] = pm;
+			});
 
-			var names = ['eth0', 'eth1', 'eth2', 'eth3'];
-			if (ifaceMap.pon0) names.push('pon0');
+			var names = Object.keys(ifaceMap).length ? Object.keys(ifaceMap).sort() : ['eth0', 'eth1', 'eth2', 'eth3'];
 
 			var tiles = names.map(function (name) {
 				var it = ifaceMap[name] || {};
+				var pm = portMap[name] || {};
 				var up = !!it.carrier;
 				var bound = !!ftSet[name];
 				var spd = it.speed_mbps ? (it.speed_mbps >= 1000 ? (it.speed_mbps / 1000) + 'G' : it.speed_mbps + 'M') : 'UP';
 				var dupLabel = it.duplex === 'half' ? _('Half Duplex') : _('Full Duplex');
+				var desc = pm.phy ? (_('Port %s · %s').format(String(pm.port != null ? pm.port : '?'), pm.phy)) : _('XRDP Network Interface');
+				var modeTxt = pm.mode ? pm.mode.toUpperCase() : (name === 'pon0' ? 'PON' : 'ETH');
 				return E('div', { 'class': 'rnr-port-tile' + (up ? ' is-up' : '') }, [
 					E('div', { 'class': 'rnr-between' }, [
 						E('span', { 'class': 'rnr-mono', style: 'font-weight:600;font-size:13.5px' }, [name]),
 						rui.pill(up ? (spd + ' ' + dupLabel) : _('Link Down'), up ? 'ok' : '')
 					]),
-					E('span', { style: 'font-size:11.5px;color:var(--rnr-text-3)' }, [meta[name].desc]),
+					E('span', { style: 'font-size:11.5px;color:var(--rnr-text-3)' }, [desc]),
 					E('div', { 'class': 'rnr-between', style: 'font-size:11px;color:var(--rnr-text-3)' }, [
-						E('span', {}, [meta[name].led]),
+						E('span', {}, [modeTxt]),
 						E('span', { style: bound ? 'color:var(--rnr-accent);font-weight:600' : '' }, [bound ? _('TC_SETUP_FT Bound') : _('Unbound')])
 					]),
 					E('div', { 'class': 'rnr-num rnr-mono', style: 'font-size:11.5px;color:var(--rnr-text-2)' }, [
@@ -157,12 +160,12 @@ return view.extend({
 				]);
 			});
 
-			dom.content(portsSlot, rui.card(_('UNIMAC & PON Physical Interfaces'), [
+			dom.content(portsSlot, rui.card(_('Ethernet & PON Physical Interfaces'), [
 				E('div', { 'class': 'rnr-port-strip' }, tiles)
 			], {
 				compact: true,
 				icon: 'network',
-				subtitle: _('Live link speed, traffic counters, TC_SETUP_FT flowtable bindings, and hardware LED mapping')
+				subtitle: _('Live link speed, traffic counters, TC_SETUP_FT flowtable bindings, and PHY/MAC telemetry')
 			}));
 		}
 
@@ -181,7 +184,8 @@ return view.extend({
 
 			var fpmErr = (rui.toNum(fpm.ovrfl) || 0) + (rui.toNum(fpm.undrfl) || 0) +
 				(rui.toNum(fpm.invalid_free) || 0) + (rui.toNum(fpm.invalid_multi) || 0);
-			var qmDrops = (rui.toNum(qm.wred_drops) || 0) + (rui.toNum(qm.fpm_congest_drops) || 0);
+			var qmRegBad = !!(qm.regs_inaccessible || qm.enable_ctrl === '0xdeadbeaf' || qm.good_lvl1_pkts === 3735928495);
+			var qmDrops = qmRegBad ? 0 : ((rui.toNum(qm.wred_drops) || 0) + (rui.toNum(qm.fpm_congest_drops) || 0));
 			var sbpmBac = rui.toNum(sbpm.gl_bac) || 0;
 			var tcamBanks = rui.popcount8(tcam.bank_en);
 
@@ -203,7 +207,7 @@ return view.extend({
 					'v6_flows=' + (natc.active_v6 || 0) + ' · tbl_ctrl=' + (natc.tbl_ctrl || '0x0')
 				],
 				[
-					'FPM 32 MiB DDR (0x82a00000)',
+					'FPM DDR Pool (0x82a00000)',
 					rui.pill(fpm.pool1_en ? _('Pool 1 ON') : _('Disabled'), fpm.pool1_en ? 'ok' : 'warn'),
 					_('%s TX').format(rui.fmtNum(hp.fpm_pkts || 0)),
 					_('%s free').format(rui.fmtNum(fpm.pool1_tokens_avail || 0)),
@@ -211,23 +215,25 @@ return view.extend({
 					'phys=' + (hp.fpm_phys || '—') + ' · low_wtmk=' + rui.fmtNum(fpm.low_wtmk || 0) + ' · xon_xoff=' + (fpm.xon_xoff || '0x0')
 				],
 				[
-					'SBPM 255.5 KiB PSRAM (0x82d99000)',
+					'SBPM PSRAM (' + rui.fmtNum(sbpm.max_bns || 2044) + ' BNs)',
 					rui.pill(_('Online'), 'ok'),
-					rui.fmtNum(sbpmBac) + ' / 2,044',
+					rui.fmtNum(sbpmBac) + ' / ' + rui.fmtNum(sbpm.max_bns || 2044),
 					'ug0=' + (sbpm.ug0_bac || '0x0'),
 					'isr=' + (sbpm.isr || '0x0'),
 					'gl_bat=' + (sbpm.gl_bat || 2047) + ' · gl_bah=' + (sbpm.gl_bah || 10) + ' · ug_st=' + (sbpm.ug_status || '0x0')
 				],
 				[
-					'QM / DQM (0x82100000)',
-					rui.pill(_('Online'), 'ok'),
-					_('%s pkts').format(rui.fmtNum(qm.good_lvl1_pkts || 0)),
-					rui.fmtBytes(qm.good_lvl1_bytes || 0),
-					rui.fmtNum(qmDrops),
-					'en=' + (qm.enable_ctrl || '0x0') + ' · fpm_base=' + (qm.fpm_base || '0x0')
+					'QM / DQM ' + String(qm.queues || 160) + 'Q (0x82100000)',
+					rui.pill(qmRegBad ? _('Standby') : _('Online'), qmRegBad ? '' : 'ok'),
+					qmRegBad ? '—' : _('%s pkts').format(rui.fmtNum(qm.good_lvl1_pkts || 0)),
+					qmRegBad ? '—' : rui.fmtBytes(qm.good_lvl1_bytes || 0),
+					qmRegBad ? '—' : rui.fmtNum(qmDrops),
+					qmRegBad
+						? ('queues=' + (qm.queues || 288) + ' · abs_drop_q=' + (qm.abs_drop_q || 0) + ' · dqm_shift=' + (qm.dqm_shift || '0x0'))
+						: ('en=' + (qm.enable_ctrl || '0x0') + ' · fpm_base=' + (qm.fpm_base || '0x0'))
 				],
 				[
-					'TCAM (0x82e00000)',
+					'TCAM ' + String(tcam.capacity || 512) + '×256b (0x82e00000)',
 					rui.pill(_('%d/8 Banks').format(tcamBanks), tcamBanks > 0 ? 'ok' : ''),
 					rui.fmtNum(tcam.hit_256 || 0) + ' / ' + rui.fmtNum(tcam.srch_256 || 0),
 					rui.fmtNum(tcam.hit_512 || 0) + ' / ' + rui.fmtNum(tcam.srch_512 || 0),
@@ -243,7 +249,7 @@ return view.extend({
 					'per_up=' + (qos.per_up_en ? 'ON' : 'OFF') + ' (' + (qos.period_us || 3998) + ' us) · err=' + (qos.pl_up_err || cnpl.pl_up_err || 0)
 				],
 				[
-					'HASH 2,112-Entry FDB (0x82e20000)',
+					'HASH ' + rui.fmtNum(hash.total_cap || 2112) + '-Entry FDB (0x82e20000)',
 					rui.pill(hash.ready ? _('Online') : _('Standby'), hash.ready ? 'ok' : ''),
 					_('%s verified').format(rui.fmtNum(hash.verify_hits || 0)),
 					String(hash.cam_used || 0) + ' / ' + String(hash.total_cap || 2112),
@@ -264,7 +270,7 @@ return view.extend({
 			], {
 				compact: true,
 				icon: 'layers',
-				subtitle: _('Direct hardware counters from NATC (IPv4 Tbl0 + IPv6 Tbl1), FPM 32 MiB DDR pool, SBPM 255.5 KiB PSRAM, QM, TCAM, CNPL QoS, and HASH FDB')
+				subtitle: _('Direct hardware counters from NATC (IPv4 Tbl0 + IPv6 Tbl1), FPM DDR pool, SBPM PSRAM, QM, TCAM, CNPL QoS, and HASH FDB')
 			}));
 		}
 
@@ -302,11 +308,11 @@ return view.extend({
 			compact: true,
 			icon: 'sliders',
 			badge: cnplPerUpPill,
-			subtitle: _('RFC 2698 dual-bucket hardware token-bucket shaping (0x82e48000, 12 KiB SRAM, 0% overhead when unlimited)')
+			subtitle: _('RFC 2698 dual-bucket hardware token-bucket shaping (0x82e48000, on-chip SRAM, 0% overhead when unlimited)')
 		});
 
 		var hashStatePill = rui.pill(_('Standby'), '');
-		var hashCapPill = rui.pill(_('2048 RAM + 64 CAM = 2112 Entries'), '');
+		var hashCapPill = rui.pill('—', '');
 		var hashCamVal = E('span', {}, ['0 / 64 · 0 verified / 0 miss']);
 		var hashErrPill = rui.pill('0', 'ok');
 		var hashTestPill = rui.pill(_('Not Run'), '');
@@ -319,7 +325,7 @@ return view.extend({
 			click: runHashSelftest
 		}, [rui.icon('activity', 13), hashTestBtnTxt]);
 
-		var hashCard = rui.card(_('HASH 2,112-Entry On-Chip L2 FDB Engine'), [
+		var hashCard = rui.card(_('HASH On-Chip L2 FDB Engine'), [
 			rui.kvList([
 				[_('Hardware Capacity'), hashCapPill],
 				[_('Key Format / Latency'), _('60-bit (12b VID + 48b MAC) · Zero DDR Access')],
@@ -396,7 +402,7 @@ return view.extend({
 			var hash = (res && res.hash) || {};
 			rui.updatePill(cnplPerUpPill, qos.per_up_en ? _('PER_UP %d µs').format(qos.period_us || 3998) : _('PER_UP Off'), qos.per_up_en ? 'ok' : 'warn');
 
-			var portOrder = [6, 5, 2, 1, 0];
+			var portOrder = [6, 4, 5, 2, 1, 0];
 			var portById = {};
 			(Array.isArray(qos.ports) ? qos.ports : []).forEach(function (p) {
 				if (p && p.port != null) portById[p.port] = p;
@@ -485,24 +491,31 @@ return view.extend({
 			var optTx = rui.isSet(opt.tx_power_dbm) ? (Number(opt.tx_power_dbm).toFixed(2) + ' dBm') : _('OFF');
 			var optRx = rui.isSet(opt.rx_power_dbm) ? (Number(opt.rx_power_dbm).toFixed(2) + ' dBm') : _('No RX');
 
-			dom.content(companionSlot, E('div', { 'class': 'rnr-grid rnr-grid-2' }, [
-				rui.card(_('GN28L97B BoB Optical DDM'), [
-					rui.kvList([
-						[_('Laser Safety'), rui.pill(laserOff ? _('Laser OFF (Safe)') : _('Laser ON'), laserOff ? 'ok' : 'warn')],
-						[_('Temperature / Supply'), optTemp + ' · ' + optVcc],
-						[_('TX / RX Optical Power'), optTx + ' / ' + optRx],
-						[_('LOS / Telemetry Source'), 'LOS=' + (opt.los ? '1' : '0') + ' · ' + (opt.source || '—')]
-					])
-				], { compact: true, icon: 'activity' }),
-				rui.card(_('Si32192-FM1 FXS Voice'), [
-					rui.kvList([
-						[_('Device Tree / Driver'), rui.pill(voice.driver_bound ? _('Bound') : (voice.dt_present ? _('DT Ready') : _('Not Detected')), voice.driver_bound || voice.dt_present ? 'ok' : '')],
-						[_('Bus / Reset GPIO'), (voice.hsspi_cs || 'CS1') + ' · GPIO ' + String(voice.reset_gpio != null ? voice.reset_gpio : 24)],
-						[_('PCM / ISI GPIOs'), Array.isArray(voice.pcm_isi_gpios) ? voice.pcm_isi_gpios.join(' / ') : '45 / 46 / 47 / 75'],
-						[_('Architecture'), _('Pure-source ROM DSP (zero PRAM blobs)')]
-					])
-				], { compact: true, icon: 'server' })
-			]));
+			var optTitle = (opt.part && opt.part !== '-') ? (opt.part + ' · ' + _('Optical DDM')) : _('Optical Transceiver DDM');
+			var optCard = rui.card(optTitle, [
+				rui.kvList([
+					[_('Laser Safety'), rui.pill(laserOff ? _('Laser OFF (Safe)') : _('Laser ON'), laserOff ? 'ok' : 'warn')],
+					[_('Temperature / Supply'), optTemp + ' · ' + optVcc],
+					[_('TX / RX Optical Power'), optTx + ' / ' + optRx],
+					[_('LOS / Telemetry Source'), 'LOS=' + (opt.los ? '1' : '0') + ' · ' + (opt.source || '—')]
+				])
+			], { compact: true, icon: 'activity' });
+
+			if (voice.driver_bound || voice.dt_present) {
+				dom.content(companionSlot, E('div', { 'class': 'rnr-grid rnr-grid-2' }, [
+					optCard,
+					rui.card(_('Si32192-FM1 FXS Voice'), [
+						rui.kvList([
+							[_('Device Tree / Driver'), rui.pill(voice.driver_bound ? _('Bound') : _('DT Ready'), 'ok')],
+							[_('Bus / Reset GPIO'), (voice.hsspi_cs || 'CS1') + ' · GPIO ' + String(voice.reset_gpio != null ? voice.reset_gpio : 24)],
+							[_('PCM / ISI GPIOs'), Array.isArray(voice.pcm_isi_gpios) ? voice.pcm_isi_gpios.join(' / ') : '45 / 46 / 47 / 75'],
+							[_('Architecture'), _('Pure-source ROM DSP (zero PRAM blobs)')]
+						])
+					], { compact: true, icon: 'server' })
+				]));
+			} else {
+				dom.content(companionSlot, optCard);
+			}
 		}
 
 		var diagPre = E('pre', { 'class': 'rnr-pre' }, ['']);
@@ -512,7 +525,8 @@ return view.extend({
 				var ts = new Date().toISOString().replace(/[:.]/g, '-');
 				rui.callSafe(function () { return rui.callStatus('all'); }).then(function (full) {
 					var payload = (full && !full.__rpcError) ? full : (lastRes || {});
-					rui.downloadJson({ captured_at: new Date().toISOString(), status: payload }, 'bcm6856-xrdp-' + ts + '.json');
+					var soc = ((payload.unimac && payload.unimac.soc) || (payload.cluster && payload.cluster.soc) || 'bcm685xx').toLowerCase();
+					rui.downloadJson({ captured_at: new Date().toISOString(), status: payload }, soc + '-xrdp-' + ts + '.json');
 				});
 			}
 		});

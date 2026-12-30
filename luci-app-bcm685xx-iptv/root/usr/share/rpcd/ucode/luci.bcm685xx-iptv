@@ -771,7 +771,7 @@ function set_runner_m2u(req) {
 	let ctrl = iptv.SYS_RNR + '/core_ctrl';
 	let bpcm = iptv.SYS_PLAT + '/bpcm_gate';
 	if (!access(ctrl, 'w'))
-		return { ok: false, error: 'BCM6856 Runner core_ctrl sysfs unavailable' };
+		return { ok: false, error: 'BCM685xx Runner core_ctrl sysfs unavailable' };
 	let bpcm_on = false;
 	if (enabled && access(bpcm, 'w')) {
 		bpcm_on = write_sysfs_checked(bpcm, 'xrdp_rc6 on\n');
@@ -816,7 +816,7 @@ function set_m2u_subscriber(req) {
 
 	let m2u_sys = iptv.SYS_RNR + '/m2u_status';
 	if (!access(m2u_sys, 'w'))
-		return { ok: false, error: 'BCM6856 m2u_status sysfs unavailable (ensure Runner Core 6 is active)' };
+		return { ok: false, error: 'BCM685xx m2u_status sysfs unavailable (ensure Runner Core 6 is active)' };
 	if (!write_sysfs_checked(m2u_sys, built.cmd + '\n'))
 		return { ok: false, error: 'kernel rejected m2u_status command' };
 	return { ok: true, m2u: iptv.parse_m2u_status_raw(readfile(m2u_sys)) };
@@ -947,6 +947,8 @@ function overview() {
 	let cfg = msd_state.global || {};
 	return {
 		ok: true,
+		is_6858: iptv.IS_BCM6858,
+		port_map: iptv.BCM6856_PORT_MAP,
 		msd: msd_state,
 		engines: read_engines(),
 		interfaces: iptv.detect_bcm_ifaces(),

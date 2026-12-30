@@ -1,8 +1,8 @@
 #!/usr/bin/ucode
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * BCM68560_B1 (TEWA-1108V) PON & LOS LED controller.
- * Drives /sys/class/leds/green:pon and /sys/class/leds/red:los from live
+ * Broadcom BCM685xx PON & LOS LED controller.
+ * Drives board PON/LINE and LOS/ALARM LEDs from live
  * /sys/kernel/bcm6856_pon telemetry and UCI state.
  */
 'use strict';

@@ -19,11 +19,28 @@ export const NATC_FEAT_L3_BIT    = 0;
 export const NATC_FEAT_VLAN_BIT  = 3;
 export const NATC_FEAT_PPPOE_BIT = 4;
 
-export const PORT_TO_IFACE = {
+function detect_is_bcm6858() {
+	let compat = readfile('/proc/device-tree/compatible') || '';
+	if (index(compat, 'bcm6858') >= 0)
+		return true;
+	let sn = readfile(SYS_RNR + '/soc_name') || readfile(SYS_PLAT + '/soc_name') || '';
+	return index(sn, '6858') >= 0;
+}
+
+export const IS_BCM6858 = detect_is_bcm6858();
+
+export const PORT_TO_IFACE = IS_BCM6858 ? {
+	'0': 'eth0',
+	'1': 'eth1',
+	'2': 'eth2',
+	'4': 'eth3',
+	'6': 'pon0'
+} : {
 	'0': 'eth3',
 	'1': 'eth2',
 	'2': 'eth1',
-	'5': 'eth0'
+	'5': 'eth0',
+	'6': 'pon0'
 };
 
 export const VALID_SERVICE_TYPES = ['internet', 'iptv', 'voip', 'tr069', 'transparent', 'custom'];
@@ -376,8 +393,8 @@ export function parse_rnr_state(enable_raw, features_raw, natc_raw, cores_raw) {
 	let fmask = parse_num(features_raw ?? '0x0');
 	let bound_mask = parse_num(nkv.ft_bound_mask ?? '0x0');
 	let ft_ifaces = [];
-	for (let p in [5, 2, 1, 0]) {
-		if (bound_mask & (1 << p))
+	for (let p in (IS_BCM6858 ? [6, 4, 2, 1, 0] : [6, 5, 2, 1, 0])) {
+		if ((bound_mask & (1 << p)) && PORT_TO_IFACE['' + p])
 			push(ft_ifaces, PORT_TO_IFACE['' + p]);
 	}
 

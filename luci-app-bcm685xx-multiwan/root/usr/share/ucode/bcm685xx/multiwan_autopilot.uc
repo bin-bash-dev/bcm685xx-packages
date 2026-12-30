@@ -884,7 +884,7 @@ export function export_config_payload(raw_cfg, ap, opts) {
 	if (scope == 'autopilot') {
 		if (fmt == 'uci') {
 			let hdr = [
-				'# BCM6856 Multi-WAN Auto-Pilot Export (UCI Format)',
+				'# BCM685xx Multi-WAN Auto-Pilot Export (UCI Format)',
 				sprintf('# Exported rules: %d (editable — paste into /etc/config/bcm685xx_multiwan or import JSON)', length(ap_rules)),
 				''
 			];
@@ -933,7 +933,7 @@ export function export_config_payload(raw_cfg, ap, opts) {
 
 	if (fmt == 'uci') {
 		let lines = [
-			'# BCM6856 Multi-WAN Policy & Auto-Pilot Export (UCI Format)',
+			'# BCM685xx Multi-WAN Policy & Auto-Pilot Export (UCI Format)',
 			''
 		];
 		for (let p in clean_cfg.pools) {

@@ -137,7 +137,7 @@ var PON_MODES = {
 	'epon-d10g': _('10G EPON (Asymmetric)'),
 	'gpon': 'GPON',
 	'epon': 'EPON',
-	'xgspon': _('XGS-PON (Unsupported TX)')
+	'xgspon': _('XGS-PON (10G/10G)')
 };
 
 var SHORT_MODES = {
@@ -320,7 +320,7 @@ function shortModeLabel(mode) {
 }
 
 function supportedModesFrom(stRes, facRes) {
-	var valid = { 'auto': true, 'xgpon': true, 'epon-d10g': true, 'gpon': true, 'epon': true };
+	var valid = { 'auto': true, 'xgspon': true, 'xgpon': true, 'epon-d10g': true, 'gpon': true, 'epon': true };
 	var raw = (stRes && stRes.supported_modes) ||
 		(facRes && facRes.supported_modes) ||
 		(stRes && stRes.factory_identity && stRes.factory_identity.supported_modes) ||
@@ -353,6 +353,8 @@ function supportedModesFrom(stRes, facRes) {
 
 function txHwCapLabel(cap, wavelength) {
 	var key = String(cap || '').toLowerCase();
+	if (key === '10g_sym_1577_1270nm' || key === '10g_sym' || key === 'xgspon_10g_sym')
+		return _('1577/1270 nm · 10G DS / 10G US (XGS-PON Symmetric)');
 	if (key === '2.5g_asym_1577_1270nm' || key === '2.5g_us_1577_1270nm' || key === '2.5g_asym')
 		return _('1577/1270 nm · 10G DS / 2.5G Max US (Asymmetric)');
 	if (key === '1.25g_1490_1310nm')
@@ -703,7 +705,7 @@ function openLaserConfirmModal(onDone) {
 			E('div', { class: 'tyf-hazard-box' }, [
 				E('strong', {}, [ _('CLASS 1 / 1M INVISIBLE LASER RADIATION (1270 nm)') ]),
 				E('p', { style: 'margin:6px 0 0' }, [
-					_('Enabling optical TX energizes the Semtech GN28L97B 1270 nm upstream burst laser. Invisible infrared radiation can cause permanent eye injury. NEVER inspect an unterminated fiber end-face or open SC/APC receptacle with the naked eye or optical magnifiers.')
+					_('Enabling optical TX energizes the 1270 nm upstream burst laser in the installed optical transceiver. Invisible infrared radiation can cause permanent eye injury. NEVER inspect an unterminated fiber end-face or open SC/APC receptacle with the naked eye or optical magnifiers.')
 				])
 			]),
 			E('p', { style: 'font-size:13px;line-height:1.6' }, [
@@ -1014,8 +1016,16 @@ function collectPorts(netDevs, rnrStatus) {
 			rnrIfaces[item.name] = item;
 	});
 
-	var portRoles = {
-		eth0: '2.5G YT8821C',
+	var socName = (rnrStatus && rnrStatus.soc && rnrStatus.soc.soc_name) || '';
+	var is6858 = /6858/.test(socName);
+	var portRoles = is6858 ? {
+		eth0: '1G QEGPHY',
+		eth1: '1G QEGPHY',
+		eth2: '1G QEGPHY',
+		eth3: '10G XFI',
+		pon0: '10G PON'
+	} : {
+		eth0: '2.5G HSGMII',
 		eth1: '1G EGPHY',
 		eth2: '1G EGPHY',
 		eth3: '1G EGPHY',
@@ -1152,7 +1162,9 @@ function coreTooltip(c) {
 }
 
 function buildRunnerHeartPanel(rnr, fp, cores, coreMap) {
-	var totalCores = 8;
+	var soc = (rnr && rnr.soc) || {};
+	var totalCores = toNum(soc.num_cores) || (Array.isArray(cores) && cores.length > 8 ? cores.length : 8);
+	var totalThreads = totalCores * 16;
 	var onlineCores = 0;
 	for (var i = 0; i < totalCores; i++) {
 		if (coreMap[i] && coreMap[i].en)
@@ -1180,22 +1192,23 @@ function buildRunnerHeartPanel(rnr, fp, cores, coreMap) {
 		'\nfw=' + (fp.fw_source || 'rnr_natc_fastpath.bin') +
 		' · hits=' + hits + ' freed=' + freed + ' miss=' + miss + ' nonip=' + nonip + ' txfull=' + txfull;
 
-	var fwLabel = (fp.fw_source || 'rnr_natc_fastpath.bin') + ' (555W / 2220B)';
+	var fwLabel = (fp.fw_source || 'rnr_natc_fastpath.bin');
 
 	var roleHints = {
-		1: 'WAN/PON',
-		2: 'WAN/PON',
-		3: 'QoS/M2U',
-		4: 'QoS/M2U',
-		5: 'Tunnel/FXS',
-		6: 'Tunnel/FXS',
-		7: 'Tunnel/FXS'
+		1: 'QoS/TX',
+		2: 'L7 DPI',
+		3: 'IPTV/M2U',
+		4: 'HASH FDB',
+		5: 'DoS/ACL',
+		6: 'Tunnel',
+		7: 'Diag/Aux'
 	};
 
 	var poolTiles = [];
-	for (var cid = 1; cid <= 7; cid++) {
+	for (var cid = 1; cid < totalCores; cid++) {
 		var c = coreMap[cid] || { id: cid, en: 0 };
 		var hasWarn = (toNum(c.overrun) || 0) > 0;
+		var roleTxt = (c.role && c.role !== 'idle') ? c.role : (roleHints[cid] || ('Q' + Math.floor(cid / 4)));
 		var tileCls = 'tyf-xrdp-core-tile' + (hasWarn ? ' is-warn' : (c.en ? ' is-online' : ''));
 		poolTiles.push(E('div', { class: tileCls, title: coreTooltip(c) }, [
 			E('div', { class: 'tyf-xrdp-ctop' }, [
@@ -1207,20 +1220,22 @@ function buildRunnerHeartPanel(rnr, fp, cores, coreMap) {
 			]),
 			E('div', { class: 'tyf-xrdp-cbot' }, [
 				E('span', {}, [ '16T' ]),
-				E('span', { class: 'tyf-xrdp-crole', title: roleHints[cid] }, [ roleHints[cid] ])
+				E('span', { class: 'tyf-xrdp-crole', title: roleTxt }, [ roleTxt ])
 			])
 		]));
 	}
+	var clkMhz = toNum(soc.clock_mhz) || (totalCores > 8 ? 1000 : 1400);
+	var clkGhz = (clkMhz / 1000).toFixed(1);
 	poolTiles.push(E('div', {
 		class: 'tyf-xrdp-core-tile is-summary',
-		title: _('8× Runner GEN4 v41 @ 1.4 GHz · 16 HW threads/core = 128 threads')
+		title: _('%d× Runner GEN4 @ %s GHz · 16 HW threads/core = %d threads').format(totalCores, clkGhz, totalThreads)
 	}, [
-		E('div', { class: 'tyf-xrdp-ctop' }, [ '8C · 128T' ]),
-		E('div', { class: 'tyf-xrdp-cbot' }, [ 'GEN4 v41' ])
+		E('div', { class: 'tyf-xrdp-ctop' }, [ totalCores + 'C · ' + totalThreads + 'T' ]),
+		E('div', { class: 'tyf-xrdp-cbot' }, [ 'GEN4' ])
 	]));
 
 	var heartTone = !rnr.driver_loaded ? '' : (onlineCores > 0 ? (zeroLeak ? 'is-good' : 'is-warn') : 'is-accent');
-	var headerTitle = _('8-Core Runner GEN4 v41 Programmable Cluster (%d/8 Online · 1.4 GHz)').format(onlineCores);
+	var headerTitle = _('%d-Core Runner GEN4 Programmable Cluster (%d/%d Online · %s GHz)').format(totalCores, onlineCores, totalCores, clkGhz);
 
 	return E('div', { class: 'tyf-xrdp-heart ' + heartTone }, [
 		E('div', { class: 'tyf-xrdp-heart-head' }, [
@@ -1260,22 +1275,22 @@ function buildRunnerHeartPanel(rnr, fp, cores, coreMap) {
 				])
 			]),
 
-			/* Right (~55%): Cores 1-7 Programmable Pool */
+			/* Right (~55%): Programmable Pool */
 			E('div', { class: 'tyf-xrdp-pool' }, [
 				E('div', { class: 'tyf-fe-mod-top' }, [
-					E('span', { class: 'tyf-fe-mod-name' }, [ _('Cores 1–7 Programmable Pool') ]),
-					E('span', { class: 'tyf-fe-mod-tag' }, [ _('112 HW Threads') ])
+					E('span', { class: 'tyf-fe-mod-name' }, [ _('Cores 1–%d Programmable Pool').format(totalCores - 1) ]),
+					E('span', { class: 'tyf-fe-mod-tag' }, [ _('%d HW Threads').format((totalCores - 1) * 16) ])
 				]),
 				E('div', { class: 'tyf-xrdp-core-matrix' }, poolTiles),
 				E('div', { class: 'tyf-xrdp-pool-note' }, [
-					_('100% pure-source assembled microcode · 16 HW threads/core (128 total)')
+					_('100% pure-source assembled microcode · 16 HW threads/core (%d total)').format(totalThreads)
 				])
 			])
 		])
 	]);
 }
 
-function buildCapabilitiesStrip(rnr, fp) {
+function buildCapabilitiesStrip(rnr, fp, ponData) {
 	var features = Array.isArray(rnr.features) ? rnr.features : [];
 	var shortNames = {
 		'natc_l3': 'NATC L3 IPv4',
@@ -1303,10 +1318,15 @@ function buildCapabilitiesStrip(rnr, fp) {
 			leftNodes.push(E('span', { class: 'tyf-off-tag' }, [ lbl ]));
 		});
 	}
-	leftNodes.push(E('span', { class: 'tyf-off-tag is-ok' }, [ 'YT8821C 2.5G' ]));
-	leftNodes.push(E('span', { class: 'tyf-off-tag is-ok' }, [ 'GN28L97B 10G AXPON' ]));
+	var socName = (rnr && rnr.soc && rnr.soc.soc_name) || (ponData && ponData.soc_name) || '';
+	var is6858 = /6858/.test(socName);
+	var ethTag = is6858 ? '10G XFI + 3×1G' : '2.5G HSGMII + 3×1G';
+	var optPart = (ponData && ponData.optical && ponData.optical.part) || '10G PON Optics';
+	leftNodes.push(E('span', { class: 'tyf-off-tag is-ok' }, [ ethTag ]));
+	leftNodes.push(E('span', { class: 'tyf-off-tag is-ok' }, [ optPart ]));
 	var voicePresent = rnr.voice && rnr.voice.dt_present;
-	leftNodes.push(E('span', { class: 'tyf-off-tag' + (voicePresent ? ' is-ok' : '') }, [ 'Si32192 FXS' ]));
+	if (voicePresent)
+		leftNodes.push(E('span', { class: 'tyf-off-tag is-ok' }, [ 'FXS Voice' ]));
 
 	var hits = toNum(fp.hits) || 0;
 	var freed = toNum(fp.freed) || 0;
@@ -1624,10 +1644,21 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 	/* Tier 1: DSPTCHR / BBH + SBPM / FPM */
 	var boundCnt = toNum(ft.bindings) || 0;
 	var boundIfs = (ft.interfaces && ft.interfaces.length) ? ft.interfaces.join(', ') : _('Not Bound');
+	var soc = (rnr && (rnr.soc || rnr.cluster)) || {};
+	var socName = soc.soc_name || soc.soc || (ponData && ponData.soc_name) || 'BCM685xx';
+	var is6858 = /6858/.test(socName);
+	var totalCores = toNum(soc.num_cores || soc.cores_total) || (Array.isArray(cores) && cores.length > 8 ? cores.length : (is6858 ? 16 : 8));
+	var cpuCores = is6858 ? 4 : 2;
+	var psramKib = toNum(soc.psram_kib || soc.sram_psram_kb) || (is6858 ? 512 : 256);
+	var psramLabel = (psramKib >= 1024 && (psramKib % 1024) === 0) ? ((psramKib / 1024) + ' MiB PSRAM') : (psramKib + ' KiB PSRAM');
+	var lanPortTag = is6858 ? _('LAN · LPORT P0/1/2/4') : _('LAN · UNIMAC P0/1/2/5');
+
 	var dsptchrTip = [
 		'DSPTCHR · BBH_RX/TX · DMA0/1 (16-VIQ Task Dispatch)',
-		'BBH_RX_LAN: VIQ 0–5 (UNIMAC eth0 2.5G / eth1–3 1G) · DMA0',
-		'BBH_RX_WAN: VIQ 6/13 (PON MAC) · DMA1',
+		is6858
+			? 'BBH_RX_LAN: VIQ 0–4 (LPORT eth0–2 1G / eth3 10G XFI) · DMA0'
+			: 'BBH_RX_LAN: VIQ 0–5 (UNIMAC eth0 2.5G / eth1–3 1G) · DMA0',
+		is6858 ? 'BBH_RX_WAN: VIQ 8 (10G PON MAC) · DMA1' : 'BBH_RX_WAN: VIQ 6/13 (PON MAC) · DMA1',
 		'TC_SETUP_FT bound: ' + boundCnt + ' (' + boundIfs + ', mask ' + value(ft.mask) + ')'
 	].join('\n');
 
@@ -1703,7 +1734,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 				(lsr.emitting ? _('Laser TX Active') : _('Standby · Laser OFF'))));
 
 	var rnrHeart = buildRunnerHeartPanel(rnr, fp, cores, coreMap);
-	var capStrip = buildCapabilitiesStrip(rnr, fp);
+	var capStrip = buildCapabilitiesStrip(rnr, fp, ponData);
 	var bbusPair = function() {
 		return E('div', { class: 'tyf-fe-vpair' }, [
 			verticalConduit('is-ttb', 'is-up', upSpeed, 'is-short'),
@@ -1721,7 +1752,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 					E('span', { class: 'tyf-fe-cpu-tip is-up ' + cpuCls, 'aria-hidden': 'true' }),
 					E('span', { class: 'tyf-fe-cpu-tip is-down ' + cpuCls, 'aria-hidden': 'true' }),
 					E('div', { class: 'tyf-fe-cpu-pill ' + (hwReady ? '' : 'is-active') }, [
-						E('span', { class: 'tyf-fe-cpu-name' }, [ _('CPU · Brahma-B53 ×2 (1.5 GHz) · Linux Netfilter / Control Plane') ]),
+						E('span', { class: 'tyf-fe-cpu-name' }, [ _('CPU · Brahma-B53 ×%d (1.5 GHz) · Linux Netfilter / Control Plane').format(cpuCores) ]),
 						E('span', { class: 'tyf-fe-cpu-desc' }, [
 							hwReady
 								? _('First-packet learning & TC_SETUP_FT flow programming · Slow-path control frames')
@@ -1749,7 +1780,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 				E('div', { class: 'tyf-fe-arch-grid' }, [
 					/* Left Endpoint: LAN UNIMAC */
 					E('div', { class: 'tyf-fe-endpoint ' + (lanInfo.upCount ? 'is-up' : ''), title: lanInfo.tip }, [
-						E('div', { class: 'tyf-fe-node-head' }, [ E('i', { class: 'tyf-fe-ndot' }), E('span', {}, [ _('LAN · UNIMAC P0/1/2/5') ]) ]),
+						E('div', { class: 'tyf-fe-node-head' }, [ E('i', { class: 'tyf-fe-ndot' }), E('span', {}, [ lanPortTag ]) ]),
 						E('div', { class: 'tyf-fe-node-val', title: lanInfo.top }, [ lanInfo.top ]),
 						E('div', { class: 'tyf-fe-node-sub', title: lanInfo.sub }, [ lanInfo.sub ]),
 						E('div', { class: 'tyf-fe-node-meta' }, [ 'DMA0 · BBH_LAN' ])
@@ -1764,7 +1795,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 					/* Center BCM68560_B1 XRDP Silicon Frame (True 3-Tier Broadcom XRDP Topology) */
 					E('div', { class: 'tyf-fe-soc ' + socTone }, [
 						E('div', { class: 'tyf-fe-soc-head' }, [
-							E('span', { class: 'tyf-fe-soc-title' }, [ 'Broadcom BCM68560_B1 XRDP' ]),
+							E('span', { class: 'tyf-fe-soc-title' }, [ 'Broadcom ' + socName + ' XRDP' ]),
 							E('span', { class: 'tyf-fe-core-chip ' + chipTone }, [ chipText ])
 						]),
 
@@ -1777,7 +1808,9 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 									E('span', { class: 'tyf-fe-mod-tag' }, [ _('16-VIQ Task Dispatch') ])
 								]),
 								E('div', { class: 'tyf-fe-mod-sub' }, [
-									_('BBH_RX_LAN (VIQ 0–5) · BBH_RX_WAN (VIQ 6/13) → Runner Thread Wakeup · BBH_TX Egress')
+									is6858
+										? _('BBH_RX_LAN (VIQ 0–4) · BBH_RX_WAN (VIQ 8) → Runner Thread Wakeup · BBH_TX Egress')
+										: _('BBH_RX_LAN (VIQ 0–5) · BBH_RX_WAN (VIQ 6/13) → Runner Thread Wakeup · BBH_TX Egress')
 								]),
 								E('div', { class: 'tyf-xrdp-sbpm-foot' }, [
 									E('span', {}, [ _('Bound %d ports (%s)').format(boundCnt, boundIfs) ]),
@@ -1789,7 +1822,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 							E('div', { class: 'tyf-xrdp-card ' + sbpmTone, title: sbpmTip }, [
 								E('div', { class: 'tyf-fe-mod-top' }, [
 									E('span', { class: 'tyf-fe-mod-name' }, [ _('SBPM + FPM Zero-Copy Pool') ]),
-									E('span', { class: 'tyf-fe-mod-tag' }, [ _('2 MiB PSRAM + DDR') ])
+									E('span', { class: 'tyf-fe-mod-tag' }, [ psramLabel + ' + DDR' ])
 								]),
 								E('div', { class: 'tyf-fe-mod-meta-line' }, [
 									_('SBPM BAC %s / %s (%s)').format(glBac !== null ? glBac : '—', glBat, glBacHex)
@@ -1949,7 +1982,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 		E('div', { class: 'tyf-fe-legend' }, [
 			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-up' }), _('Upstream: LAN (UNIMAC) → BBH_RX/DSPTCHR → Runner Core 0 (↔ NATC/TCAM/CNPL) → QM/BBH_TX → PON') ]),
 			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-down' }), _('Downstream: PON (BBH_RX_WAN) → DSPTCHR (VIQ 6/13) → Runner (↔ NATC/SBPM) → UNIMAC → LAN') ]),
-			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-cpu' }), _('CPU (Brahma-B53 ×2): TC_SETUP_FT → NATC/Runner IMEM · Slow-path RX/TX') ]),
+			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-cpu' }), _('CPU (Brahma-B53 ×%d): TC_SETUP_FT → NATC/Runner IMEM · Slow-path RX/TX').format(cpuCores) ]),
 			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-rnr' }), _('XRDP BBUS: Parallel HW Accelerators (NATC / TCAM / CNPL / QM) invoked by Runner') ])
 		])
 	]);
@@ -1959,7 +1992,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 	var enFeatCnt = features.filter(function(f) { return !!f.enabled; }).length;
 	var totFeatCnt = features.length || 6;
 	var onlineCores = 0;
-	for (var ci = 0; ci < 8; ci++) {
+	for (var ci = 0; ci < totalCores; ci++) {
 		if (coreMap[ci] && coreMap[ci].en) onlineCores++;
 	}
 	var c0Pc = (coreMap[0] && coreMap[0].pc) || fp.core0_pc || '—';
@@ -1973,9 +2006,10 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 			' · ' + (hwReady ? _('NATC Fastpath') : (loaded ? _('Disabled') : _('Unavailable'))) +
 			(fp.fw_source ? (' (' + fp.fw_source + ')') : '') +
 			' · ' + _('%d/%d Features').format(enFeatCnt, totFeatCnt) ],
-		[ _('8-Core Runner GEN4'), E('span', {}, [
-			_('%d/8 Online · Core 0 PC %s · Hits %s / Freed %s (%s) · Miss %s · Non-IP %s · TX-Full %s').format(
+		[ _('%d-Core Runner GEN4').format(totalCores), E('span', {}, [
+			_('%d/%d Online · Core 0 PC %s · Hits %s / Freed %s (%s) · Miss %s · Non-IP %s · TX-Full %s').format(
 				onlineCores,
+				totalCores,
 				c0Pc,
 				fmtInt(hits),
 				fmtInt(freed),
@@ -1998,9 +2032,10 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 		[ _('Up / Down Rates'), '↑ ' + (upRateStr ? (upRateStr + ' LAN RX') : _('Sampling…')) +
 			'  |  ↓ ' + (downRateStr ? (downRateStr + ' LAN TX') : _('Sampling…')) ],
 		[ _('Hardware Subsystems (SBPM / QM / FPM / TCAM / CNPL)'),
-			_('SBPM BAC %s/%s (2 MiB PSRAM) · QM WRED %s · FPM %s tok · TCAM %d/8 Banks (%s) · CNPL %s err').format(
+			_('SBPM BAC %s/%s (%s) · QM WRED %s · FPM %s tok · TCAM %d/8 Banks (%s) · CNPL %s err').format(
 				glBac !== null ? glBac : '—',
 				glBat,
+				psramLabel,
 				wredDrops,
 				fpmTok !== null ? fmtInt(fpmTok) : '—',
 				tcamBanks,

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Native ImmortalWrt LuCI System Overview architecture & temperature line
-# for Broadcom BCM68560_B1 (Tianyi TEWA-1108V).
+# for Broadcom BCM685xx (BCM68560_B1 TEWA-1108V & BCM68580_B0 Sony NSD-G3000T).
 
 fmt_mc() {
 	local mc="$1" d
@@ -18,45 +18,112 @@ fmt_mc() {
 	fi
 }
 
+soc_label="Broadcom BCM685xx"
+soc_raw=""
+if [ -r /sys/kernel/bcm6856_sys/soc_name ]; then
+	read -r soc_raw < /sys/kernel/bcm6856_sys/soc_name 2>/dev/null
+elif [ -r /sys/kernel/bcm6856_rnr/soc_name ]; then
+	read -r soc_raw < /sys/kernel/bcm6856_rnr/soc_name 2>/dev/null
+fi
+case "$soc_raw" in
+BCM6858*) soc_label="Broadcom BCM68580" ;;
+BCM6856*) soc_label="Broadcom BCM68560" ;;
+*)
+	if [ -r /proc/device-tree/compatible ]; then
+		dt_compat="$(tr '\000' ' ' < /proc/device-tree/compatible 2>/dev/null)"
+		case "$dt_compat" in
+		*bcm6858*|*bcm96858*) soc_label="Broadcom BCM68580" ;;
+		*bcm6856*|*bcm96856*) soc_label="Broadcom BCM68560" ;;
+		esac
+	fi
+	;;
+esac
+
+cpu_cores=""
+if [ -r /sys/kernel/bcm6856_sys/cpu_cores ]; then
+	read -r cpu_cores < /sys/kernel/bcm6856_sys/cpu_cores 2>/dev/null
+fi
+case "$cpu_cores" in
+''|*[!0-9]*|0)
+	cpu_cores="$(grep -c '^processor[[:space:]]*:' /proc/cpuinfo 2>/dev/null)"
+	;;
+esac
+case "$cpu_cores" in
+''|*[!0-9]*|0) cpu_cores=2 ;;
+esac
+
 soc_temp=""
 if [ -r /sys/class/thermal/thermal_zone0/temp ]; then
 	read -r t < /sys/class/thermal/thermal_zone0/temp 2>/dev/null
 	soc_temp="$(fmt_mc "$t")"
 fi
 
-bosa_temp=""
+opt_temp=""
+opt_label="BOSA"
 if [ -r /sys/kernel/bcm6856_pon/optical ]; then
 	present=0
 	bmc=""
+	trx=""
 	while IFS='=' read -r k v; do
 		case "$k" in
 		present) present="$v" ;;
 		temperature_mc) bmc="$v" ;;
+		trx_type) trx="$v" ;;
 		esac
 	done < /sys/kernel/bcm6856_pon/optical
-	[ "$present" = "1" ] && bosa_temp="$(fmt_mc "$bmc")"
+	[ "$trx" = "sfp_sff8472" ] && opt_label="PON"
+	[ "$present" = "1" ] && opt_temp="$(fmt_mc "$bmc")"
+fi
+
+phy_temp=""
+for h in /sys/class/hwmon/hwmon*; do
+	[ -r "$h/name" ] && [ -r "$h/temp1_input" ] || continue
+	read -r hname < "$h/name" 2>/dev/null
+	case "$hname" in
+	bcm84891*|bcm8488*)
+		read -r pt < "$h/temp1_input" 2>/dev/null
+		phy_temp="$(fmt_mc "$pt")"
+		[ -n "$phy_temp" ] && break
+		;;
+	esac
+done
+
+temp_parts=""
+if [ -n "$soc_temp" ]; then
+	if [ -n "$opt_temp" ] || [ -n "$phy_temp" ]; then
+		temp_parts="SoC ${soc_temp}"
+	else
+		temp_parts="${soc_temp}"
+	fi
+fi
+if [ -n "$opt_temp" ]; then
+	temp_parts="${temp_parts:+${temp_parts} / }${opt_label} ${opt_temp}"
+fi
+if [ -n "$phy_temp" ]; then
+	temp_parts="${temp_parts:+${temp_parts} / }10G PHY ${phy_temp}"
 fi
 
 temp_str=""
-if [ -n "$soc_temp" ] && [ -n "$bosa_temp" ]; then
-	temp_str=", SoC ${soc_temp} / BOSA ${bosa_temp}"
-elif [ -n "$soc_temp" ]; then
-	temp_str=", ${soc_temp}"
-elif [ -n "$bosa_temp" ]; then
-	temp_str=", BOSA ${bosa_temp}"
-fi
+[ -n "$temp_parts" ] && temp_str=", ${temp_parts}"
 
 freq_str="1.50 GHz"
+fmhz=""
 if [ -r /sys/kernel/bcm6856_sys/cpu_freq_mhz ]; then
 	read -r fmhz < /sys/kernel/bcm6856_sys/cpu_freq_mhz 2>/dev/null
-	case "$fmhz" in
+elif [ -r /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq ]; then
+	read -r fkhz < /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>/dev/null
+	case "$fkhz" in
 	''|*[!0-9]*) ;;
-	*)
-		if [ "$fmhz" -ge 100 ] && [ "$fmhz" -le 3000 ]; then
-			freq_str="$(printf '%d.%02d GHz' $((fmhz / 1000)) $(((fmhz % 1000) / 10)))"
-		fi
-		;;
+	*) fmhz=$((fkhz / 1000)) ;;
 	esac
 fi
+case "$fmhz" in
+''|*[!0-9]*) ;;
+*)
+	if [ "$fmhz" -ge 100 ] && [ "$fmhz" -le 3000 ]; then
+		freq_str="$(printf '%d.%02d GHz' $((fmhz / 1000)) $(((fmhz % 1000) / 10)))"
+	fi
+	;;
+esac
 
-printf 'Broadcom BCM68560 · 2× Brahma-B53 (%s%s)' "$freq_str" "$temp_str"
+printf '%s · %s× Brahma-B53 (%s%s)' "$soc_label" "$cpu_cores" "$freq_str" "$temp_str"

@@ -10,7 +10,7 @@
 'require bcm6856-rnr.ui as rui';
 
 var POLL_SECONDS = 3;
-var CACHE_KEY = 'bcm6856_rnr_status_v13';
+var CACHE_KEY = 'bcm6856_rnr_status_v14';
 
 var SCH_NAME_MAP = {
 	0: '2SP+14RR',
@@ -81,15 +81,17 @@ function threadTaskDesc(rec, t) {
 
 function normalizeCores(res) {
 	var rawCores = (res && res.runner && Array.isArray(res.runner.cores)) ? res.runner.cores : [];
+	var cl = (res && res.cluster) || {};
 	var fp = (res && res.fastpath) || {};
 	var mode = (res && res.mode) || 'natc_fastpath';
 	var map = {};
 	rawCores.forEach(function (c) {
 		if (c && c.id != null) map[c.id] = c;
 	});
+	var totalCores = rui.isNum(cl.cores_total) ? cl.cores_total : (rawCores.length || 8);
 
 	var list = [];
-	for (var id = 0; id < 8; id++) {
+	for (var id = 0; id < totalCores; id++) {
 		var src = map[id] || {};
 		var online = src.online != null ? !!src.online : !!src.en;
 		var clockOn = src.clock_on != null ? !!src.clock_on : online;
@@ -120,7 +122,7 @@ function normalizeCores(res) {
 
 		list.push({
 			id: id,
-			quad: src.quad != null ? src.quad : (id < 4 ? 0 : 1),
+			quad: src.quad != null ? src.quad : Math.floor(id / 4),
 			present: src.present != null ? !!src.present : !!map[id],
 			powered: poweredVal,
 			en: !!src.en,
@@ -163,6 +165,8 @@ function normalizeCores(res) {
 function normalizeCluster(res, cores) {
 	var cl = (res && res.cluster) || {};
 	var fp = (res && res.fastpath) || {};
+	var coresTotal = rui.isNum(cl.cores_total) ? cl.cores_total : (cores.length || 8);
+	var quadsTotal = rui.isNum(cl.quads_total) ? cl.quads_total : Math.max(2, Math.ceil(coresTotal / 4));
 	var online = cores.filter(function (c) { return c.online; }).length;
 	var utilVals = cores.filter(function (c) { return c.util_pct != null; }).map(function (c) { return c.util_pct; });
 	var avgUtil = rui.isNum(cl.avg_util_pct)
@@ -170,36 +174,50 @@ function normalizeCluster(res, cores) {
 		: (utilVals.length ? (utilVals.reduce(function (a, b) { return a + b; }, 0) / utilVals.length) : 0);
 
 	var thrBound = 0, thrReady = 0, thrGated = 0;
-	var q0On = 0, q1On = 0, q0B = 0, q1B = 0;
+	var qOn = [], qB = [];
+	for (var q = 0; q < quadsTotal; q++) { qOn.push(0); qB.push(0); }
 	cores.forEach(function (c) {
 		var tb = c.threads_bound || 0;
-		if (c.online) { if (c.quad === 0) q0On++; else q1On++; }
-		if (c.quad === 0) q0B += tb; else q1B += tb;
+		var qi = (c.quad != null && c.quad < quadsTotal) ? c.quad : 0;
+		if (c.online) qOn[qi]++;
+		qB[qi] += tb;
 		if (!c.powered) thrGated += 16;
 		else { thrBound += tb; thrReady += (16 - tb); }
 	});
 
-	var psramKb = rui.isNum(cl.sram_psram_kb) ? cl.sram_psram_kb : 256;
-	var imemKb = rui.isNum(cl.sram_imem_kb) ? cl.sram_imem_kb : 256;
+	var fallbackQuads = [];
+	for (var qi2 = 0; qi2 < quadsTotal; qi2++) {
+		fallbackQuads.push({
+			id: qi2,
+			base: quadsTotal > 2
+				? ('0x' + (0x82288000 + qi2 * 0x100000).toString(16))
+				: ('0x' + (0x82d08400 + qi2 * 0x1000).toString(16)),
+			cores_online: qOn[qi2],
+			cores_total: 4,
+			threads_bound: qB[qi2],
+			threads_total: 64,
+			sram_kb: 202
+		});
+	}
+
+	var psramKb = rui.isNum(cl.sram_psram_kb) ? cl.sram_psram_kb : (quadsTotal > 2 ? 512 : 256);
+	var imemKb = rui.isNum(cl.sram_imem_kb) ? cl.sram_imem_kb : (coresTotal * 32);
 	var dmemCtxKb = (rui.isNum(cl.sram_dmem_kb) || rui.isNum(cl.sram_ctx_kb))
-		? ((cl.sram_dmem_kb || 0) + (cl.sram_ctx_kb || 0)) : 148;
+		? ((cl.sram_dmem_kb || 0) + (cl.sram_ctx_kb || 0)) : Math.round(coresTotal * 18.5);
 	var totalKb = rui.isNum(cl.sram_total_kb) ? cl.sram_total_kb : (psramKb + imemKb + dmemCtxKb);
 
 	return {
-		soc: cl.soc || 'BCM68560_B1',
+		soc: cl.soc || 'BCM685xx',
 		arch: cl.arch || 'Runner GEN4 v41',
-		quads_total: rui.isNum(cl.quads_total) ? cl.quads_total : 2,
-		cores_total: rui.isNum(cl.cores_total) ? cl.cores_total : 8,
+		quads_total: quadsTotal,
+		cores_total: coresTotal,
 		cores_online: rui.isNum(cl.cores_online) ? cl.cores_online : online,
 		threads_per_core: rui.isNum(cl.threads_per_core) ? cl.threads_per_core : 16,
-		threads_total: rui.isNum(cl.threads_total) ? cl.threads_total : 128,
+		threads_total: rui.isNum(cl.threads_total) ? cl.threads_total : (coresTotal * 16),
 		threads_bound: rui.isNum(cl.threads_bound) ? cl.threads_bound : thrBound,
 		threads_ready: rui.isNum(cl.threads_ready) ? cl.threads_ready : thrReady,
 		threads_gated: rui.isNum(cl.threads_gated) ? cl.threads_gated : thrGated,
-		quads: Array.isArray(cl.quads) && cl.quads.length === 2 ? cl.quads : [
-			{ id: 0, base: '0x82d08400', cores_online: q0On, cores_total: 4, threads_bound: q0B, threads_total: 64, sram_kb: 202 },
-			{ id: 1, base: '0x82d09400', cores_online: q1On, cores_total: 4, threads_bound: q1B, threads_total: 64, sram_kb: 202 }
-		],
+		quads: (Array.isArray(cl.quads) && cl.quads.length === quadsTotal) ? cl.quads : fallbackQuads,
 		clock_mhz: rui.isNum(cl.clock_mhz) ? cl.clock_mhz : 1400,
 		fw_name: cl.fw_name || fp.fw_source || 'rnr_natc_fastpath.bin',
 		fw_bytes: rui.isNum(cl.fw_bytes) ? cl.fw_bytes : 4976,
@@ -208,7 +226,10 @@ function normalizeCluster(res, cores) {
 		sram_imem_kb: imemKb,
 		sram_dmem_ctx_kb: dmemCtxKb,
 		sram_total_kb: totalKb,
-		ddr_fpm_mb: rui.isNum(cl.ddr_fpm_mb) ? cl.ddr_fpm_mb : 32,
+		ddr_fpm_mb: rui.isNum(cl.ddr_fpm_mb) ? cl.ddr_fpm_mb : (quadsTotal > 2 ? 64 : 32),
+		tcam_entries: rui.isNum(cl.tcam_entries) ? cl.tcam_entries : (quadsTotal > 2 ? 1024 : 512),
+		hash_entries: rui.isNum(cl.hash_entries) ? cl.hash_entries : (quadsTotal > 2 ? 6208 : 2112),
+		qm_queues: rui.isNum(cl.qm_queues) ? cl.qm_queues : (quadsTotal > 2 ? 288 : 160),
 		avg_util_pct: avgUtil,
 		worker_ctrl_available: cl.worker_ctrl_available != null ? !!cl.worker_ctrl_available : true
 	};
@@ -279,11 +300,11 @@ return view.extend({
 
 		/* 1. Persistent Header (built ONCE, pills updated in-place) */
 		var hdrSub = E('p', { 'class': 'rnr-subtitle' }, [
-			_('%s XRDP %s · 2 Quads × 4 Cores × 16 HW Threads (128 Contexts)').format('BCM68560_B1', 'Runner GEN4 v41')
+			_('Broadcom XRDP Runner Coprocessor Topology & Telemetry')
 		]);
-		var hdrPillCores = rui.pill(_('2×Quad · 0 / 8 Cores'), 'warn');
-		var hdrPillThr = rui.pill(_('Bound 0 / 128 Threads'), 'accent');
-		var hdrPillClk = rui.pill('1400 MHz', 'ok');
+		var hdrPillCores = rui.pill('—', '');
+		var hdrPillThr = rui.pill('—', 'accent');
+		var hdrPillClk = rui.pill('—', 'ok');
 		var hdrPillTemp = rui.pill('', 'ok');
 		hdrPillTemp.style.display = 'none';
 
@@ -292,7 +313,7 @@ return view.extend({
 			onClick: function () {
 				rui.confirmModal(
 					_('Sleep Idle Cores'),
-					_('Halt all idle Runner worker cores (Cores 1–7) that are not actively serving a role? Core 0 fastpath stays protected.'),
+					_('Halt all idle Runner worker cores that are not actively serving a role? Core 0 fastpath stays protected.'),
 					{ confirmLabel: _('Sleep Now'), danger: true }
 				).then(function (ok) {
 					if (!ok) return;
@@ -331,8 +352,10 @@ return view.extend({
 
 		function updateHeader(res, cluster) {
 			var th = (res && res.sys && res.sys.thermals) || {};
-			hdrSub.textContent = _('%s XRDP %s · 2 Quads × 4 Cores × 16 HW Threads (128 Contexts)').format(cluster.soc, cluster.arch);
-			rui.updatePill(hdrPillCores, _('2×Quad · %d / %d Cores').format(cluster.cores_online, cluster.cores_total),
+			hdrSub.textContent = _('%s XRDP %s · %d Quads × 4 Cores × 16 HW Threads (%d Contexts)').format(
+				cluster.soc, cluster.arch, cluster.quads_total, cluster.threads_total);
+			rui.updatePill(hdrPillCores, _('%d×Quad · %d / %d Cores').format(
+				cluster.quads_total, cluster.cores_online, cluster.cores_total),
 				cluster.cores_online > 0 ? 'ok' : 'warn');
 			rui.updatePill(hdrPillThr, _('Bound %d / %d Threads').format(cluster.threads_bound, cluster.threads_total), 'accent');
 			rui.updatePill(hdrPillClk, String(cluster.clock_mhz) + ' MHz', 'ok');
@@ -360,8 +383,8 @@ return view.extend({
 			return { el: el, val: valEl, unit: unitEl, sub: subEl };
 		}
 
-		var kpiCores = makeLiveKpi(_('Dual-Quad Online Cores'), 'cpu');
-		var kpiThr = makeLiveKpi(_('128 HW Thread Contexts'), 'layers');
+		var kpiCores = makeLiveKpi(_('Runner Online Cores'), 'cpu');
+		var kpiThr = makeLiveKpi(_('HW Thread Contexts'), 'layers');
 		var kpiMem = makeLiveKpi(_('On-Chip + DDR3 HW Pools'), 'server');
 		var kpiLoad = makeLiveKpi(_('HW Profiler Avg Load'), 'activity');
 		var kpiEl = E('div', { 'class': 'rnr-grid rnr-grid-4' }, [
@@ -376,12 +399,13 @@ return view.extend({
 			var miss = rui.toNum(fp.miss) || 0;
 			var hitRate = (hits + miss) > 0 ? ((hits / (hits + miss)) * 100).toFixed(1) + '%' : '—';
 			var denom = activeCount > 0 ? activeCount : cluster.cores_total;
-			var q0 = cluster.quads[0] || { cores_online: 0 };
-			var q1 = cluster.quads[1] || { cores_online: 0 };
+			var qParts = (cluster.quads || []).map(function (q) {
+				return 'Q' + q.id + ':' + (q.cores_online || 0) + '/4';
+			});
 
 			kpiCores.val.textContent = String(cluster.cores_online);
 			kpiCores.unit.textContent = '/ ' + cluster.cores_total;
-			kpiCores.sub.textContent = _('Quad 0: %d/4 · Quad 1: %d/4 · %d MHz').format(q0.cores_online, q1.cores_online, cluster.clock_mhz);
+			kpiCores.sub.textContent = qParts.join(' · ') + ' · ' + cluster.clock_mhz + ' MHz';
 
 			kpiThr.val.textContent = String(cluster.threads_bound);
 			kpiThr.unit.textContent = '/ ' + cluster.threads_total;
@@ -389,51 +413,47 @@ return view.extend({
 
 			kpiMem.val.textContent = rui.fmtNum(cluster.sram_total_kb) + ' KiB';
 			kpiMem.unit.textContent = '';
-			kpiMem.sub.textContent = _('+32 MiB FPM DDR3 TX · SBPM Used %s').format(glBac !== null ? rui.fmtNum(glBac) : '—');
+			kpiMem.sub.textContent = _('+%d MiB FPM DDR3 TX · SBPM Used %s').format(cluster.ddr_fpm_mb || 32, glBac !== null ? rui.fmtNum(glBac) : '—');
 
 			kpiLoad.val.textContent = cluster.avg_util_pct.toFixed(1) + '%';
 			kpiLoad.unit.textContent = '';
 			kpiLoad.sub.textContent = _('%d/%d Packet Engines Ready · Hit Rate %s').format(wdogOkCount, denom, hitRate);
 		}
 
-		/* 3. Persistent Quad Header Pills + Grids */
-		var q0PillOn = rui.pill(_('Online 0 / 4'), '');
-		var q0PillThr = rui.pill(_('Bound 0 / 64T'), 'accent');
-		var q0PillSram = rui.pill(_('Private SRAM 202 KiB'), '', { dot: false });
-		var q1PillOn = rui.pill(_('Online 0 / 4'), '');
-		var q1PillThr = rui.pill(_('Bound 0 / 64T'), 'accent');
-		var q1PillSram = rui.pill(_('Private SRAM 202 KiB'), '', { dot: false });
-		var quad0Grid = E('div', { 'class': 'rnr-grid rnr-grid-4' });
-		var quad1Grid = E('div', { 'class': 'rnr-grid rnr-grid-4' });
+		/* 3. Dynamic Quad Containers (2 Quads on BCM68560, 4 Quads on BCM68580) */
+		var quadBoxes = {};
+		var quadsSlot = E('div', { 'class': 'rnr-stack', style: 'gap:16px' });
 
-		var quadsSlot = E('div', { 'class': 'rnr-stack', style: 'gap:16px' }, [
-			E('section', { 'class': 'rnr-quad-box' }, [
+		var QUAD_DESC = {
+			0: _('Primary Packet Pipeline (NATC / TX Burst Pacer / L7 DPI / 128-Slot RX Q0)'),
+			1: _('L2 HASH FDB / 14-Check DoS Shield / IPTV M2U & VXLAN / 128-Slot RSS Q1'),
+			2: _('Extended Worker Pool (Cores 8–11 · 64 HW Threads)'),
+			3: _('Extended Worker Pool (Cores 12–15 · 64 HW Threads)')
+		};
+
+		function buildQuadSection(qInfo) {
+			var qid = qInfo.id;
+			var cStart = qid * 4;
+			var cEnd = cStart + 3;
+			var pillOn = rui.pill(_('Online 0 / 4'), '');
+			var pillThr = rui.pill(_('Bound 0 / 64T'), 'accent');
+			var pillSram = rui.pill(_('Private SRAM 202 KiB'), '', { dot: false });
+			var grid = E('div', { 'class': 'rnr-grid rnr-grid-4' });
+			var box = E('section', { 'class': 'rnr-quad-box' }, [
 				E('div', { 'class': 'rnr-quad-head' }, [
 					E('div', { 'class': 'rnr-card-title-wrap' }, [
 						E('span', { 'class': 'rnr-card-icon' }, [rui.icon('layers', 16)]),
 						E('div', {}, [
-							E('h3', { 'class': 'rnr-quad-title' }, [_('Runner Quad 0 · Cores 0–3 (64 HW Threads)')]),
-							E('div', { 'class': 'rnr-quad-sub rnr-mono' }, [_('RNR_QUAD0 0x82d08400 · Primary Packet Pipeline (NATC / TX Burst Pacer / L7 DPI / 128-Slot RX Q0)')])
+							E('h3', { 'class': 'rnr-quad-title' }, [_('Runner Quad %d · Cores %d–%d (64 HW Threads)').format(qid, cStart, cEnd)]),
+							E('div', { 'class': 'rnr-quad-sub rnr-mono' }, ['RNR_QUAD' + qid + ' ' + (qInfo.base || '') + ' · ' + (QUAD_DESC[qid] || '')])
 						])
 					]),
-					E('div', { 'class': 'rnr-row', style: 'gap:6px;flex-wrap:wrap' }, [q0PillOn, q0PillThr, q0PillSram])
+					E('div', { 'class': 'rnr-row', style: 'gap:6px;flex-wrap:wrap' }, [pillOn, pillThr, pillSram])
 				]),
-				quad0Grid
-			]),
-			E('section', { 'class': 'rnr-quad-box' }, [
-				E('div', { 'class': 'rnr-quad-head' }, [
-					E('div', { 'class': 'rnr-card-title-wrap' }, [
-						E('span', { 'class': 'rnr-card-icon' }, [rui.icon('layers', 16)]),
-						E('div', {}, [
-							E('h3', { 'class': 'rnr-quad-title' }, [_('Runner Quad 1 · Cores 4–7 (64 HW Threads)')]),
-							E('div', { 'class': 'rnr-quad-sub rnr-mono' }, [_('RNR_QUAD1 0x82d09400 · L2 HASH FDB / 14-Check DoS Shield / IPTV M2U & VXLAN / 128-Slot RSS Q1')])
-						])
-					]),
-					E('div', { 'class': 'rnr-row', style: 'gap:6px;flex-wrap:wrap' }, [q1PillOn, q1PillThr, q1PillSram])
-				]),
-				quad1Grid
-			])
-		]);
+				grid
+			]);
+			return { box: box, grid: grid, pillOn: pillOn, pillThr: pillThr };
+		}
 
 		function updateWatchdog(rec) {
 			var id = rec.id;
@@ -463,34 +483,44 @@ return view.extend({
 			var upCount = ifaces.filter(function (i) { return !!(i && i.carrier); }).length;
 			var totalPorts = ifaces.length || 4;
 			var activeFlows = rui.toNum(natc.active_flows) || 0;
-			var drops = (rui.toNum(fp.txfull) || 0) + (rui.toNum(qm.wred_drops) || 0) + (rui.toNum(qm.fpm_congest_drops) || 0);
+			var qmBad = !!(qm.regs_inaccessible || qm.enable_ctrl === '0xdeadbeaf');
+			var qmWred = (!qmBad && qm.wred_drops != null && qm.wred_drops !== 3735928495) ? (rui.toNum(qm.wred_drops) || 0) : 0;
+			var qmCong = (!qmBad && qm.fpm_congest_drops != null && qm.fpm_congest_drops !== 3735928495) ? (rui.toNum(qm.fpm_congest_drops) || 0) : 0;
+			var drops = (rui.toNum(fp.txfull) || 0) + qmWred + qmCong;
 
+			var portSummary = ifaces.length
+				? ifaces.map(function (it) {
+					var sp = it.speed_mbps ? (it.speed_mbps >= 1000 ? (it.speed_mbps / 1000) + 'G' : it.speed_mbps + 'M') : 'Down';
+					return it.name + ':' + (it.carrier ? sp : 'Down');
+				}).join(' · ')
+				: _('Live Ethernet & PON Ports');
+			var sbpmBns = cluster.sram_psram_kb >= 512 ? '4,092' : '2,044';
 			var flowNodes = [
 				{
-					title: 'UNIMAC / BBH_RX',
+					title: 'MAC / BBH_RX',
 					value: upCount > 0 ? _('%d Ports Up').format(upCount) : _('%d Physical Ports').format(totalPorts),
-					sub: 'YT8821C 2.5G + 3×1G EGPHY',
+					sub: portSummary,
 					tone: upCount > 0 ? 'ok' : '',
 					active: upCount > 0
 				},
 				{
 					title: 'DSPTCHR / REORDER / SBPM',
 					value: _('32 VIQ · 1,024 Reorder'),
-					sub: _('255.5 KiB PSRAM · 2,044×128B BNs'),
+					sub: _('%d KiB PSRAM · %s×128B BNs').format(cluster.sram_psram_kb, sbpmBns),
 					tone: 'ok',
 					active: !!(res && res.driver_loaded)
 				},
 				{
-					title: _('2×Runner Quad · 128 Threads'),
-					value: _('%d/8 Cores · %d/128 Bound').format(cluster.cores_online, cluster.threads_bound),
-					sub: _('Quad 0 (C0–3 · 64T) + Quad 1 (C4–7 · 64T)'),
+					title: _('%d×Runner Quad · %d Threads').format(cluster.quads_total, cluster.threads_total),
+					value: _('%d/%d Cores · %d/%d Bound').format(cluster.cores_online, cluster.cores_total, cluster.threads_bound, cluster.threads_total),
+					sub: _('%d Quads × 4 Cores × 16 HW Threads').format(cluster.quads_total),
 					tone: cluster.cores_online > 0 ? 'accent' : 'warn',
 					active: cluster.cores_online > 0
 				},
 				{
 					title: _('BBUS Shared Accelerators'),
-					value: _('NATC %d · HASH 2K · CNPL 96').format(activeFlows),
-					sub: _('Tbl0 v4 + Tbl1 v6 · TCAM · QM 160Q'),
+					value: _('NATC %d · HASH %s · TCAM %d').format(activeFlows, rui.fmtNum(cluster.hash_entries), cluster.tcam_entries),
+					sub: _('Tbl0 v4 + Tbl1 v6 · CNPL 96 · QM %dQ').format(cluster.qm_queues),
 					tone: natc.tables_ready ? 'ok' : 'warn',
 					active: !!natc.tables_ready
 				}
@@ -534,9 +564,9 @@ return view.extend({
 			}
 
 			var memSegs = [
-				{ label: 'SBPM PSRAM (0x82600000)', value: cluster.sram_psram_kb, text: '255.5 KiB', tone: 'accent' },
-				{ label: '8× IMEM (32K/Core)', value: cluster.sram_imem_kb, text: rui.fmtNum(cluster.sram_imem_kb) + ' KiB', tone: 'ok' },
-				{ label: _('8× DMEM + CNTXT + PRED (18.5K/Core)'), value: cluster.sram_dmem_ctx_kb, text: rui.fmtNum(cluster.sram_dmem_ctx_kb) + ' KiB', tone: 'warn', opacity: 0.85 }
+				{ label: 'SBPM PSRAM (0x82600000)', value: cluster.sram_psram_kb, text: rui.fmtNum(cluster.sram_psram_kb) + ' KiB', tone: 'accent' },
+				{ label: _('%d× IMEM (32K/Core)').format(cluster.cores_total), value: cluster.sram_imem_kb, text: rui.fmtNum(cluster.sram_imem_kb) + ' KiB', tone: 'ok' },
+				{ label: _('%d× DMEM + CNTXT + PRED (18.5K/Core)').format(cluster.cores_total), value: cluster.sram_dmem_ctx_kb, text: rui.fmtNum(cluster.sram_dmem_ctx_kb) + ' KiB', tone: 'warn', opacity: 0.85 }
 			];
 
 			var memBox = E('div', {
@@ -554,12 +584,14 @@ return view.extend({
 				rui.stackedBar(memSegs, cluster.sram_total_kb, { legend: true })
 			]);
 
-			dom.content(topoSlot, rui.card(_('Broadcom XRDP 2×Quad · 128-Thread Topology & Memory Hierarchy'), [
+			var quadSummaries = (cluster.quads || []).map(function (q) {
+				var qStart = q.id * 4;
+				return buildQuadSummary('Quad ' + q.id + ' · ' + (q.base || '') + ' (64T)', cores.slice(qStart, qStart + 4));
+			});
+
+			dom.content(topoSlot, rui.card(_('Broadcom XRDP %d×Quad · %d-Thread Topology & Memory Hierarchy').format(cluster.quads_total, cluster.threads_total), [
 				rui.topologyFlow(flowNodes),
-				E('div', { 'class': 'rnr-qsum-grid' }, [
-					buildQuadSummary('Quad 0 · 0x82d08400 (64T)', cores.slice(0, 4)),
-					buildQuadSummary('Quad 1 · 0x82d09400 (64T)', cores.slice(4, 8))
-				]),
+				E('div', { 'class': 'rnr-qsum-grid' }, quadSummaries),
 				memBox
 			], { compact: true, icon: 'layers' }));
 		}
@@ -610,10 +642,12 @@ return view.extend({
 				return;
 			lastProfSig = sig;
 
+			var totalCores = cores ? cores.length : 8;
+			var lastCoreIdx = Math.max(7, totalCores - 1);
 			var profDefs = [
-				{ id: 'balanced',    title: _('2.5G Balanced'),     desc: _('Cores 0–4 active (NATC + Burst Pacer/QoS + L7 DPI + 128-Slot RX Q0 + HASH FDB), Cores 5–7 BPCM off') },
-				{ id: 'performance', title: _('Full Performance'),  desc: _('All 8/8 cores active (+ 14-Check DoS Shield + IPTV M2U/VXLAN + Core 7 Dual-CPU RX RSS Q1 + QUIC HW drop)') },
-				{ id: 'eco',         title: _('Fanless Eco'),       desc: _('Core 0 only, Cores 1–7 BPCM zero-leak off') }
+				{ id: 'balanced',    title: _('Balanced'),          desc: _('Cores 0–4 active (NATC + Burst Pacer/QoS + L7 DPI + 128-Slot RX Q0 + HASH FDB), Cores 5–%d BPCM off').format(lastCoreIdx) },
+				{ id: 'performance', title: _('Full Performance'),  desc: _('All active worker roles online (Cores 0–7: + 14-Check DoS Shield + IPTV M2U/VXLAN + RX RSS Q1 + QUIC HW drop)') },
+				{ id: 'eco',         title: _('Fanless Eco'),       desc: _('Core 0 only, Cores 1–%d BPCM zero-leak off').format(lastCoreIdx) }
 			];
 
 			var profBtns = E('div', { 'class': 'rnr-grid rnr-grid-3', style: 'gap:10px' }, profDefs.map(function (p) {
@@ -693,7 +727,7 @@ return view.extend({
 			], {
 				compact: true,
 				icon: 'cpu',
-				subtitle: _('Switch 8-core BPCM power profiles or wake Core 7 on demand for ALU & dual-stack NATC verification (auto BPCM-OFF)')
+				subtitle: _('Switch %d-core BPCM power profiles or wake Core 7 on demand for ALU & dual-stack NATC verification (auto BPCM-OFF)').format(totalCores)
 			}));
 		}
 
@@ -1006,22 +1040,33 @@ return view.extend({
 		}
 
 		function ensureCards(cores, coreMeta, cluster) {
-			var key = cores.map(function (c) { return String(c.id); }).join(',');
+			var qList = (cluster && Array.isArray(cluster.quads) && cluster.quads.length) ? cluster.quads : [
+				{ id: 0, base: '0x82d08400', cores_online: 0, threads_bound: 0 },
+				{ id: 1, base: '0x82d09400', cores_online: 0, threads_bound: 0 }
+			];
+			var key = cores.map(function (c) { return String(c.id); }).join(',') + '|' + qList.length;
 			if (key !== lastKey) {
 				lastKey = key;
 				cards = {};
-				dom.content(quad0Grid, cores.slice(0, 4).map(buildCoreCard));
-				dom.content(quad1Grid, cores.slice(4, 8).map(buildCoreCard));
+				quadBoxes = {};
+				var boxNodes = qList.map(function (q) {
+					var qb = buildQuadSection(q);
+					quadBoxes[q.id] = qb;
+					var qCores = cores.slice(q.id * 4, q.id * 4 + 4);
+					dom.content(qb.grid, qCores.map(buildCoreCard));
+					return qb.box;
+				});
+				dom.content(quadsSlot, boxNodes);
 			}
 			cores.forEach(function (c) {
 				if (cards[c.id]) updateCoreCard(cards[c.id], c, coreMeta[c.id]);
 			});
-			var q0 = (cluster && cluster.quads && cluster.quads[0]) || { cores_online: 0, threads_bound: 0 };
-			var q1 = (cluster && cluster.quads && cluster.quads[1]) || { cores_online: 0, threads_bound: 0 };
-			rui.updatePill(q0PillOn, _('Online %d / 4').format(q0.cores_online || 0), (q0.cores_online || 0) > 0 ? 'ok' : '');
-			rui.updatePill(q0PillThr, _('Bound %d / 64T').format(q0.threads_bound || 0), 'accent');
-			rui.updatePill(q1PillOn, _('Online %d / 4').format(q1.cores_online || 0), (q1.cores_online || 0) > 0 ? 'ok' : '');
-			rui.updatePill(q1PillThr, _('Bound %d / 64T').format(q1.threads_bound || 0), 'accent');
+			qList.forEach(function (q) {
+				var qb = quadBoxes[q.id];
+				if (!qb) return;
+				rui.updatePill(qb.pillOn, _('Online %d / 4').format(q.cores_online || 0), (q.cores_online || 0) > 0 ? 'ok' : '');
+				rui.updatePill(qb.pillThr, _('Bound %d / 64T').format(q.threads_bound || 0), 'accent');
+			});
 		}
 
 		/* 5. Hardware Telemetry Table */
@@ -1058,7 +1103,8 @@ return view.extend({
 				];
 			});
 
-			dom.content(appStatsSlot, rui.card(_('Runner 2×Quad · 128-Thread Hardware Telemetry'), [
+			var qCnt = Math.max(2, Math.ceil(cores.length / 4));
+			dom.content(appStatsSlot, rui.card(_('Runner %d×Quad · %d-Thread Hardware Telemetry').format(qCnt, cores.length * 16), [
 				rui.table([
 					{ label: _('Quad / Core'), mono: true },
 					{ label: _('Role') },
@@ -1084,7 +1130,8 @@ return view.extend({
 				var ts = new Date().toISOString().replace(/[:.]/g, '-');
 				rui.callSafe(function () { return rui.callStatus('all'); }).then(function (full) {
 					var payload = (full && !full.__rpcError) ? full : (lastRes || {});
-					rui.downloadJson({ captured_at: new Date().toISOString(), status: payload }, 'bcm6856-rnr-' + ts + '.json');
+					var soc = ((payload.cluster && payload.cluster.soc) || 'bcm685xx').toLowerCase();
+					rui.downloadJson({ captured_at: new Date().toISOString(), status: payload }, soc + '-rnr-' + ts + '.json');
 				});
 			}
 		});
@@ -1197,8 +1244,6 @@ return view.extend({
 			diagFold
 		]);
 
-		var initialCores = normalizeCores({});
-		updateHeader({}, normalizeCluster({}, initialCores));
 		var cached = rui.cacheGet(CACHE_KEY, 300000);
 		if (cached) { try { apply(cached); } catch (e) {} }
 		refresh();

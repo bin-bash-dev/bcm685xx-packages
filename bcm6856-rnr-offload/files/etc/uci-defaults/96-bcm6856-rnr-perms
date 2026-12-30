@@ -9,8 +9,13 @@ chmod 755 /usr/share/rpcd/ucode/luci.bcm6856-rnr 2>/dev/null || true
 
 # Migrate preserved v2.x/v3.x core role names to v4.0 zero-gimmick specialist engines
 if [ -f /etc/config/bcm6856_rnr ]; then
+	is_6858=0
+	if grep -qiE 'bcm6858|bcm96858' /proc/device-tree/compatible 2>/dev/null; then
+		is_6858=1
+	fi
 	c1="$(uci -q get bcm6856_rnr.cores.core1)"
 	c2="$(uci -q get bcm6856_rnr.cores.core2)"
+	c3="$(uci -q get bcm6856_rnr.cores.core3)"
 	c7="$(uci -q get bcm6856_rnr.cores.core7)"
 	prof="$(uci -q get bcm6856_rnr.global.profile)"
 	changed=0
@@ -26,17 +31,30 @@ if [ -f /etc/config/bcm6856_rnr ]; then
 				uci -q set bcm6856_rnr.cores.core6='idle'
 				uci -q set bcm6856_rnr.cores.core7='idle'
 			elif [ "$prof" = "performance" ]; then
-				uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
+				if [ "$is_6858" = "1" ]; then
+					uci -q set bcm6856_rnr.cores.core1='idle'
+					uci -q set bcm6856_rnr.cores.core3='idle'
+					uci -q set bcm6856_rnr.cores.core5='idle'
+					uci -q set bcm6856_rnr.cores.core6='idle'
+					uci -q set bcm6856_rnr.cores.core7='idle'
+				else
+					uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
+					uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
+					uci -q set bcm6856_rnr.cores.core5='dos_shield'
+					uci -q set bcm6856_rnr.cores.core6='m2u_tunnel'
+					uci -q set bcm6856_rnr.cores.core7='rx_dma_rss'
+				fi
 				uci -q set bcm6856_rnr.cores.core2='l7_dpi'
-				uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
 				uci -q set bcm6856_rnr.cores.core4='hash_l2_fdb'
-				uci -q set bcm6856_rnr.cores.core5='dos_shield'
-				uci -q set bcm6856_rnr.cores.core6='m2u_tunnel'
-				uci -q set bcm6856_rnr.cores.core7='rx_dma_rss'
 			else
-				uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
+				if [ "$is_6858" = "1" ]; then
+					uci -q set bcm6856_rnr.cores.core1='idle'
+					uci -q set bcm6856_rnr.cores.core3='idle'
+				else
+					uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
+					uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
+				fi
 				uci -q set bcm6856_rnr.cores.core2='l7_dpi'
-				uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
 				uci -q set bcm6856_rnr.cores.core4='hash_l2_fdb'
 				uci -q set bcm6856_rnr.cores.core5='idle'
 				uci -q set bcm6856_rnr.cores.core6='idle'
@@ -45,11 +63,25 @@ if [ -f /etc/config/bcm6856_rnr ]; then
 			changed=1
 			;;
 	esac
+	if [ "$is_6858" = "1" ]; then
+		if [ "$c1" != "idle" ] && [ -n "$c1" ]; then
+			uci -q set bcm6856_rnr.cores.core1='idle'
+			changed=1
+		fi
+		if [ "$c3" != "idle" ] && [ -n "$c3" ]; then
+			uci -q set bcm6856_rnr.cores.core3='idle'
+			changed=1
+		fi
+		if [ "$c7" != "idle" ] && [ -n "$c7" ]; then
+			uci -q set bcm6856_rnr.cores.core7='idle'
+			changed=1
+		fi
+	fi
 	if [ "$c2" = "geoip_dpi" ]; then
 		uci -q set bcm6856_rnr.cores.core2='l7_dpi'
 		changed=1
 	fi
-	if [ "$c7" = "pktgen_bench" ] || { [ "$prof" = "performance" ] && [ "$c7" = "idle" ]; }; then
+	if [ "$is_6858" != "1" ] && { [ "$c7" = "pktgen_bench" ] || { [ "$prof" = "performance" ] && [ "$c7" = "idle" ]; }; }; then
 		if [ "$prof" = "performance" ]; then
 			uci -q set bcm6856_rnr.cores.core7='rx_dma_rss'
 		else

@@ -56,6 +56,7 @@
 #define NGPON_RX_RCVRCFG_DESC_DIS	BIT(1)
 #define NGPON_RX_RCVRCFG_MODE_MASK	GENMASK(3, 2)
 #define NGPON_RX_RCVRCFG_MODE_XGPON	(0U << 2)
+#define NGPON_RX_RCVRCFG_MODE_XGSPON	(1U << 2)
 #define NGPON_RX_RCVRCFG_LPBK_EN	BIT(4)
 #define NGPON_RX_RCVRCFG_TMF_EN		BIT(5)
 #define NGPON_RX_RCVRCFG_DATA_INV	BIT(8)
@@ -162,13 +163,13 @@
 #define NGPON_RX_PM_XHP_XGEM_FLOW(f)	(0x1400U + 4U * (f))
 #define NGPON_RX_PM_XHP_BYTES_FLOW(f)	(0x1800U + 4U * (f))
 
-/* NGPON_TX_CFG (+0x4000) */
-#define NGPON_TX_ONU_TX_EN		0x4000U
+/* NGPON_TX_CFG (relative to pon->ngpon_tx: +0x4000 on 6856, +0x8000 on 6858) */
+#define NGPON_TX_ONU_TX_EN		0x0000U
 #define NGPON_TX_ONU_TX_EN_EN		BIT(0)
 #define NGPON_TX_ONU_TX_EN_STD_XGS	BIT(1)
 #define NGPON_TX_ONU_TX_EN_SPD_10G	BIT(2)
 
-#define NGPON_TX_FUNC_EN		0x4004U
+#define NGPON_TX_FUNC_EN		0x0004U
 #define NGPON_TX_FUNC_EN_SCR		BIT(0)
 #define NGPON_TX_FUNC_EN_BIP		BIT(1)
 #define NGPON_TX_FUNC_EN_FEC		BIT(2)
@@ -180,84 +181,84 @@
 					 NGPON_TX_FUNC_EN_ENC | \
 					 NGPON_TX_FUNC_EN_S_LSB)
 
-#define NGPON_TX_DAT_POL		0x400cU
-#define NGPON_TX_RNG_DLY		0x4010U
-#define NGPON_TX_DV_CFG			0x4018U
-#define NGPON_TX_TCONT_ONU_MAP(t)	(0x404cU + 4U * (t))
-#define NGPON_TX_TCONT_FLUSH		0x40fcU
-#define NGPON_TX_ONU_PLM_MAP(i)		(0x4100U + 4U * (i))
-#define NGPON_TX_FIFO_GRP_CFG(g)	(0x410cU + 4U * (g))
-#define NGPON_TX_FIFO_Q_CFG(q)		(0x411cU + 4U * (q))
-#define NGPON_TX_PD_Q_CFG(q)		(0x413cU + 4U * (q))
-#define NGPON_TX_PD_GRP_CFG(g)		(0x415cU + 4U * (g))
-#define NGPON_TX_DBR_CFG		0x416cU
-#define NGPON_TX_XGEM_PYLD_MIN		0x4210U
-#define NGPON_TX_TCONT_CNT_MAP		0x4214U
-#define NGPON_TX_PLM_CFG(i)		(0x4218U + 4U * (i))
+#define NGPON_TX_DAT_POL		0x000cU
+#define NGPON_TX_RNG_DLY		0x0010U
+#define NGPON_TX_DV_CFG			0x0018U
+#define NGPON_TX_TCONT_ONU_MAP(t)	(0x004cU + 4U * (t))
+#define NGPON_TX_TCONT_FLUSH		0x00fcU
+#define NGPON_TX_ONU_PLM_MAP(i)		(0x0100U + 4U * (i))
+#define NGPON_TX_FIFO_GRP_CFG(g)	(0x010cU + 4U * (g))
+#define NGPON_TX_FIFO_Q_CFG(q)		(0x011cU + 4U * (q))
+#define NGPON_TX_PD_Q_CFG(q)		(0x013cU + 4U * (q))
+#define NGPON_TX_PD_GRP_CFG(g)		(0x015cU + 4U * (g))
+#define NGPON_TX_DBR_CFG		0x016cU
+#define NGPON_TX_XGEM_PYLD_MIN		0x0210U
+#define NGPON_TX_TCONT_CNT_MAP		0x0214U
+#define NGPON_TX_PLM_CFG(i)		(0x0218U + 4U * (i))
 #define NGPON_TX_PLM_CFG_PRSSTNT	BIT(0)
 #define NGPON_TX_PLM_CFG_VALID		BIT(1)
 #define NGPON_TX_PLM_CFG_SW_EN		BIT(2)
 #define NGPON_TX_PLM_CFG_USE_DEF	BIT(3)
 
-#define NGPON_TX_ROGUE_CTRL		0x4340U
+#define NGPON_TX_ROGUE_CTRL		0x0340U
 #define NGPON_TX_ROGUE_LEVEL_CLR	BIT(0) /* 0=active, 1=clear/disabled */
 #define NGPON_TX_ROGUE_DIFF_CLR		BIT(1) /* 0=active, 1=clear/disabled */
 #define NGPON_TX_ROGUE_DV_SEL		BIT(2)
-#define NGPON_TX_ROGUE_LEVEL_TIME	0x4344U
-#define NGPON_TX_ROGUE_DIFF_TIME	0x4348U
-#define NGPON_TX_LPB_Q_NUM		0x4354U
-#define NGPON_TX_XGEM_HDR_OPT		0x435cU
-#define NGPON_TX_PLM_0_STAT		0x4360U
-#define NGPON_TX_LINE_RATE		0x4370U
-#define NGPON_TX_START_OFFSET		0x4374U
-#define NGPON_TX_FRAME_LEN_M1		0x4378U
-#define NGPON_TX_IDLE_XGEM_LEN		0x437cU
-#define NGPON_TX_AF_ERR_FILT		0x4380U
-#define NGPON_TX_DYING_GASP		0x4384U
-#define NGPON_TX_FLUSH_VALID_0		0x4390U
-#define NGPON_TX_FLUSH_VALID_1		0x4394U
-#define NGPON_TX_AUX_RESET_CFG		0x4398U
+#define NGPON_TX_ROGUE_LEVEL_TIME	0x0344U
+#define NGPON_TX_ROGUE_DIFF_TIME	0x0348U
+#define NGPON_TX_LPB_Q_NUM		0x0354U
+#define NGPON_TX_XGEM_HDR_OPT		0x035cU
+#define NGPON_TX_PLM_0_STAT		0x0360U
+#define NGPON_TX_LINE_RATE		0x0370U
+#define NGPON_TX_START_OFFSET		0x0374U
+#define NGPON_TX_FRAME_LEN_M1		0x0378U
+#define NGPON_TX_IDLE_XGEM_LEN		0x037cU
+#define NGPON_TX_AF_ERR_FILT		0x0380U
+#define NGPON_TX_DYING_GASP		0x0384U
+#define NGPON_TX_FLUSH_VALID_0		0x0390U
+#define NGPON_TX_FLUSH_VALID_1		0x0394U
+#define NGPON_TX_AUX_RESET_CFG		0x0398U /* BCM68560 only; absent on BCM68580 */
 
-/* NGPON_TX_PROFILE (+0x4600, stride 0x18, p = 0..3) */
-#define NGPON_TX_PROF_CTRL(p)		(0x4600U + 0x18U * (p))
-#define NGPON_TX_PROF_PREAMBLE0(p)	(0x4604U + 0x18U * (p))
-#define NGPON_TX_PROF_PREAMBLE1(p)	(0x4608U + 0x18U * (p))
-#define NGPON_TX_PROF_DELIM0(p)		(0x460cU + 0x18U * (p))
-#define NGPON_TX_PROF_DELIM1(p)		(0x4610U + 0x18U * (p))
-#define NGPON_TX_PROF_FEC_TYPE(p)	(0x4614U + 0x18U * (p))
+/* NGPON_TX_PROFILE (TX + 0x0600, stride 0x18, p = 0..3) */
+#define NGPON_TX_PROF_CTRL(p)		(0x0600U + 0x18U * (p))
+#define NGPON_TX_PROF_PREAMBLE0(p)	(0x0604U + 0x18U * (p))
+#define NGPON_TX_PROF_PREAMBLE1(p)	(0x0608U + 0x18U * (p))
+#define NGPON_TX_PROF_DELIM0(p)		(0x060cU + 0x18U * (p))
+#define NGPON_TX_PROF_DELIM1(p)		(0x0610U + 0x18U * (p))
+#define NGPON_TX_PROF_FEC_TYPE(p)	(0x0614U + 0x18U * (p))
 #define NGPON_TX_PROF_EN		BIT(31)
 #define NGPON_TX_PROF_FEC_IND		BIT(15)
 
-/* NGPON_TX_PLOAM (+0x4800) */
-#define NGPON_TX_PLM_BUF0(w)		(0x4800U + 4U * (w))
-#define NGPON_TX_PLM_BUF1(w)		(0x4830U + 4U * (w))
-#define NGPON_TX_PLM_BUF2(w)		(0x4858U + 4U * (w))
+/* NGPON_TX_PLOAM (TX + 0x0800) */
+#define NGPON_TX_PLM_BUF0(w)		(0x0800U + 4U * (w))
+#define NGPON_TX_PLM_BUF1(w)		(0x0830U + 4U * (w))
+#define NGPON_TX_PLM_BUF2(w)		(0x0858U + 4U * (w))
 
-/* NGPON_TX_ENC (+0x5000) */
-#define NGPON_TX_ENC_KEY_CFG_ONU1	0x5000U
-#define NGPON_TX_ENC_KEY_CFG_ONU2	0x5004U
-#define NGPON_TX_ENC_KEY1_ONU1(w)	(0x5008U + 4U * (w))
-#define NGPON_TX_ENC_KEY2_ONU1(w)	(0x5018U + 4U * (w))
-#define NGPON_TX_ENC_PLOAM_LOAD		0x5048U
-#define NGPON_TX_ENC_PLOAMIK_ONU1(w)	(0x504cU + 4U * (w))
-#define NGPON_TX_ENC_PLOAMIK_DFLT(w)	(0x506cU + 4U * (w))
-#define NGPON_TX_ENC_CMACK2_ONU1(w)	(0x507cU + 4U * (w))
-#define NGPON_TX_ENC_CMACK2_DFLT(w)	(0x509cU + 4U * (w))
+/* NGPON_TX_ENC (TX + 0x1000) */
+#define NGPON_TX_ENC_KEY_CFG_ONU1	0x1000U
+#define NGPON_TX_ENC_KEY_CFG_ONU2	0x1004U
+#define NGPON_TX_ENC_KEY1_ONU1(w)	(0x1008U + 4U * (w))
+#define NGPON_TX_ENC_KEY2_ONU1(w)	(0x1018U + 4U * (w))
+#define NGPON_TX_ENC_PLOAM_LOAD		0x1048U
+#define NGPON_TX_ENC_PLOAMIK_ONU1(w)	(0x104cU + 4U * (w))
+#define NGPON_TX_ENC_PLOAMIK_DFLT(w)	(0x106cU + 4U * (w))
+#define NGPON_TX_ENC_CMACK2_ONU1(w)	(0x107cU + 4U * (w))
+#define NGPON_TX_ENC_CMACK2_DFLT(w)	(0x109cU + 4U * (w))
 
-/* NGPON_TX_STATUS (+0x600c) & NGPON_TX_PERF_MON (+0x8000) */
-#define NGPON_TX_FLSH_DONE		0x600cU
-#define NGPON_TX_Q_AVAIL(q)		(0x6010U + 4U * (q))
-#define NGPON_TX_PM_ILGL_ACCS		0x8000U
-#define NGPON_TX_PM_PCKT_CNT(g)		(0x8028U + 4U * (g))
-#define NGPON_TX_PM_XGEM_FRM(g)		(0x8038U + 4U * (g))
+/* NGPON_TX_STATUS (TX + 0x200c) & NGPON_TX_PERF_MON (TX + 0x4000) */
+#define NGPON_TX_FLSH_DONE		0x200cU
+#define NGPON_TX_Q_AVAIL(q)		(0x2010U + 4U * (q))
+#define NGPON_TX_PM_ILGL_ACCS		0x4000U
+#define NGPON_TX_PM_PCKT_CNT(g)		(0x4028U + 4U * (g))
+#define NGPON_TX_PM_XGEM_FRM(g)		(0x4038U + 4U * (g))
 
-/* NGPON_TX_INT (+0x9000) — GIC SPI 105 (Bank 0) & SPI 106 (Bank 1) */
-#define NGPON_TX_INT_ISR0		0x9000U
-#define NGPON_TX_INT_ISM0		0x9004U
-#define NGPON_TX_INT_IER0		0x9008U
-#define NGPON_TX_INT_ISR1		0x9010U
-#define NGPON_TX_INT_ISM1		0x9014U
-#define NGPON_TX_INT_IER1		0x9018U
+/* NGPON_TX_INT (TX + 0x5000) — GIC SPI 105/106 (6856) or SPI 88/87 (6858) */
+#define NGPON_TX_INT_ISR0		0x5000U
+#define NGPON_TX_INT_ISM0		0x5004U
+#define NGPON_TX_INT_IER0		0x5008U
+#define NGPON_TX_INT_ISR1		0x5010U
+#define NGPON_TX_INT_ISM1		0x5014U
+#define NGPON_TX_INT_IER1		0x5018U
 #define NGPON_TX_IRQ1_PLM0		BIT(0)
 #define NGPON_TX_IRQ1_PLM1		BIT(1)
 #define NGPON_TX_IRQ1_PLM2		BIT(2)
@@ -475,11 +476,13 @@
 #define GPON_PLOAMU_ENC_KEY		0x05U
 #define GPON_PLOAMU_ACK			0x09U
 
-/* ITU-T G.987.3 / G.984.3 EqD timing constants (T_resp = 35 us) */
-#define XGPON_US_FRAME_BITS		311040U /* 2.48832 Gbps * 125 us */
-#define XGPON_MIN_RESP_BITS		87091U  /* (35 * 2488320) / 1000 */
-#define GPON_US_FRAME_BITS		155520U /* 1.24416 Gbps * 125 us */
-#define GPON_MIN_RESP_BITS		43545U  /* (35 * 1244160) / 1000 */
+/* ITU-T G.987.3 / G.9807.1 / G.984.3 EqD timing constants (T_resp = 35 us) */
+#define XGPON_US_FRAME_BITS		311040U  /* 2.48832 Gbps * 125 us */
+#define XGPON_MIN_RESP_BITS		87091U   /* (35 * 2488320) / 1000 */
+#define XGSPON_US_FRAME_BITS		1244160U /* 9.95328 Gbps * 125 us */
+#define XGSPON_MIN_RESP_BITS		348365U  /* (35 * 9953280) / 1000 */
+#define GPON_US_FRAME_BITS		155520U  /* 1.24416 Gbps * 125 us */
+#define GPON_MIN_RESP_BITS		43545U   /* (35 * 1244160) / 1000 */
 
 /* Default XG-PON1 PLOAM Integrity Key (0x55 * 16) */
 static const u8 xgpon_default_ploam_ik[16] = {
@@ -505,7 +508,7 @@ static bool g_gpon_pending_key_valid;
 
 static inline bool ngpon_clk_ready(const struct bcm6856_pon_dev *pon)
 {
-	return pon && pon->ngpon &&
+	return pon && pon->ngpon && pon->ngpon_tx &&
 	       READ_ONCE(pon->serdes.mac_clocked) &&
 	       READ_ONCE(pon->serdes.serdes_pll_lock);
 }
@@ -513,7 +516,7 @@ static inline bool ngpon_clk_ready(const struct bcm6856_pon_dev *pon)
 static inline bool ngpon_regs_safe(const struct bcm6856_pon_dev *pon)
 {
 	return ngpon_clk_ready(pon) && READ_ONCE(pon->mac.mac_regs_safe) &&
-	       READ_ONCE(pon->mac.hw_mode) == BCM6856_PON_MODE_XGPON;
+	       pon_mode_is_ngpon(READ_ONCE(pon->mac.hw_mode));
 }
 
 static inline bool gpon_clk_ready(const struct bcm6856_pon_dev *pon)
@@ -678,42 +681,45 @@ static void ngpon_load_ploam_ik_hw(struct bcm6856_pon_dev *pon,
 		if (is_default) {
 			writel(ik_w, pon->ngpon + NGPON_RX_ENC_PLOAMIK_BCST(w));
 			writel(k2_w, pon->ngpon + NGPON_RX_ENC_CMACK2_BCST(w));
-			writel(ik_w, pon->ngpon + NGPON_TX_ENC_PLOAMIK_DFLT(w));
-			writel(k2_w, pon->ngpon + NGPON_TX_ENC_CMACK2_DFLT(w));
+			writel(ik_w, pon->ngpon_tx + NGPON_TX_ENC_PLOAMIK_DFLT(w));
+			writel(k2_w, pon->ngpon_tx + NGPON_TX_ENC_CMACK2_DFLT(w));
 		} else {
 			writel(ik_w, pon->ngpon + NGPON_RX_ENC_PLOAMIK_ONU1(w));
 			writel(k2_w, pon->ngpon + NGPON_RX_ENC_CMACK2_ONU1(w));
-			writel(ik_w, pon->ngpon + NGPON_TX_ENC_PLOAMIK_ONU1(w));
-			writel(k2_w, pon->ngpon + NGPON_TX_ENC_CMACK2_ONU1(w));
+			writel(ik_w, pon->ngpon_tx + NGPON_TX_ENC_PLOAMIK_ONU1(w));
+			writel(k2_w, pon->ngpon_tx + NGPON_TX_ENC_CMACK2_ONU1(w));
 		}
 	}
 
 	writel(is_default ? BIT(2) : BIT(0),
 	       pon->ngpon + NGPON_RX_ENC_PLOAM_LOAD);
 	writel(is_default ? BIT(2) : BIT(0),
-	       pon->ngpon + NGPON_TX_ENC_PLOAM_LOAD);
+	       pon->ngpon_tx + NGPON_TX_ENC_PLOAM_LOAD);
 }
 
 static void ngpon_set_tx_enable(struct bcm6856_pon_dev *pon, bool enable)
 {
+	bool is_xgs = (READ_ONCE(pon->mac.hw_mode) == BCM6856_PON_MODE_XGSPON);
 	u32 val;
 
 	if (!ngpon_regs_safe(pon))
 		return;
 
-	val = readl(pon->ngpon + NGPON_TX_ONU_TX_EN);
+	val = readl(pon->ngpon_tx + NGPON_TX_ONU_TX_EN);
 	val &= ~(NGPON_TX_ONU_TX_EN_STD_XGS | NGPON_TX_ONU_TX_EN_SPD_10G);
+	if (is_xgs)
+		val |= NGPON_TX_ONU_TX_EN_STD_XGS | NGPON_TX_ONU_TX_EN_SPD_10G;
 	if (enable) {
 		/* Ensure mandatory TX_CFG.FUNC_EN bit 8 (0x100) is set */
-		u32 f = readl(pon->ngpon + NGPON_TX_FUNC_EN);
+		u32 f = readl(pon->ngpon_tx + NGPON_TX_FUNC_EN);
 
 		writel(f | NGPON_TX_FUNC_EN_ACTIVE,
-		       pon->ngpon + NGPON_TX_FUNC_EN);
+		       pon->ngpon_tx + NGPON_TX_FUNC_EN);
 		val |= NGPON_TX_ONU_TX_EN_EN;
 	} else {
 		val &= ~NGPON_TX_ONU_TX_EN_EN;
 	}
-	writel(val, pon->ngpon + NGPON_TX_ONU_TX_EN);
+	writel(val, pon->ngpon_tx + NGPON_TX_ONU_TX_EN);
 }
 
 static void ngpon_flush_tcont_hw(struct bcm6856_pon_dev *pon, u8 tcont)
@@ -732,14 +738,14 @@ static void ngpon_flush_tcont_hw(struct bcm6856_pon_dev *pon, u8 tcont)
 		bit = BIT(tcont - 32U);
 	}
 
-	writel(readl(pon->ngpon + reg) | bit, pon->ngpon + reg);
+	writel(readl(pon->ngpon_tx + reg) | bit, pon->ngpon_tx + reg);
 	writel(((u32)tcont & 0x3fU) | BIT(8) | BIT(9),
-	       pon->ngpon + NGPON_TX_TCONT_FLUSH);
+	       pon->ngpon_tx + NGPON_TX_TCONT_FLUSH);
 	/* Trim poll to 1 ms max (R-MAC: inactive T-CONTs may not self-clear) */
-	readl_poll_timeout_atomic(pon->ngpon + NGPON_TX_FLSH_DONE, done,
+	readl_poll_timeout_atomic(pon->ngpon_tx + NGPON_TX_FLSH_DONE, done,
 				  (done & BIT(0)), 10, 1000);
-	writel(0U, pon->ngpon + NGPON_TX_TCONT_FLUSH);
-	writel(readl(pon->ngpon + reg) & ~bit, pon->ngpon + reg);
+	writel(0U, pon->ngpon_tx + NGPON_TX_TCONT_FLUSH);
+	writel(readl(pon->ngpon_tx + reg) & ~bit, pon->ngpon_tx + reg);
 }
 
 static inline bool ngpon_use_default_pik(const struct bcm6856_pon_dev *pon)
@@ -755,15 +761,15 @@ static void ngpon_tx_ploam_buf2(struct bcm6856_pon_dev *pon,
 	if (!ngpon_regs_safe(pon))
 		return;
 
-	writel(0U, pon->ngpon + NGPON_TX_PLM_CFG(2));
+	writel(0U, pon->ngpon_tx + NGPON_TX_PLM_CFG(2));
 	for (w = 0; w < 10U; w++)
 		writel(get_unaligned_be32(body + w * 4U),
-		       pon->ngpon + NGPON_TX_PLM_BUF2(w));
+		       pon->ngpon_tx + NGPON_TX_PLM_BUF2(w));
 
 	cfg = NGPON_TX_PLM_CFG_PRSSTNT | NGPON_TX_PLM_CFG_VALID;
 	if (use_def || ngpon_use_default_pik(pon))
 		cfg |= NGPON_TX_PLM_CFG_USE_DEF;
-	writel(cfg, pon->ngpon + NGPON_TX_PLM_CFG(2));
+	writel(cfg, pon->ngpon_tx + NGPON_TX_PLM_CFG(2));
 }
 
 static int ngpon_tx_ploam(struct bcm6856_pon_dev *pon, const u8 body[40],
@@ -788,31 +794,31 @@ static int ngpon_tx_ploam(struct bcm6856_pon_dev *pon, const u8 body[40],
 		int tries;
 
 		for (tries = 0; tries < 20; tries++) {
-			stat = readl(pon->ngpon + NGPON_TX_PLM_0_STAT);
+			stat = readl(pon->ngpon_tx + NGPON_TX_PLM_0_STAT);
 			if ((stat & 0x7U) <= 3U)
 				break;
 			udelay(20);
 		}
-		if ((readl(pon->ngpon + NGPON_TX_PLM_0_STAT) & 0x7U) > 3U) {
+		if ((readl(pon->ngpon_tx + NGPON_TX_PLM_0_STAT) & 0x7U) > 3U) {
 			/* Fallback to single-shot urgent Buf 1 only when Buf 1 is idle */
 			for (tries = 0; tries < 20; tries++) {
-				if (!(readl(pon->ngpon + NGPON_TX_PLM_CFG(1)) &
+				if (!(readl(pon->ngpon_tx + NGPON_TX_PLM_CFG(1)) &
 				      NGPON_TX_PLM_CFG_VALID))
 					break;
 				udelay(20);
 			}
-			if (readl(pon->ngpon + NGPON_TX_PLM_CFG(1)) &
+			if (readl(pon->ngpon_tx + NGPON_TX_PLM_CFG(1)) &
 			    NGPON_TX_PLM_CFG_VALID)
 				return -EBUSY;
 			for (w = 0; w < 10U; w++)
 				writel(get_unaligned_be32(body + w * 4U),
-				       pon->ngpon + NGPON_TX_PLM_BUF1(w));
-			writel(cfg, pon->ngpon + NGPON_TX_PLM_CFG(1));
+				       pon->ngpon_tx + NGPON_TX_PLM_BUF1(w));
+			writel(cfg, pon->ngpon_tx + NGPON_TX_PLM_CFG(1));
 		} else {
 			for (w = 0; w < 10U; w++)
 				writel(get_unaligned_be32(body + w * 4U),
-				       pon->ngpon + NGPON_TX_PLM_BUF0(w));
-			writel(cfg, pon->ngpon + NGPON_TX_PLM_CFG(0));
+				       pon->ngpon_tx + NGPON_TX_PLM_BUF0(w));
+			writel(cfg, pon->ngpon_tx + NGPON_TX_PLM_CFG(0));
 		}
 		pon->tx_ploam++;
 	}
@@ -847,8 +853,8 @@ static void ngpon_wait_tx_sync_ready(struct bcm6856_pon_dev *pon)
 
 	for (tries = 0; tries < 60U; tries++) {
 		u32 rsts = readl(pon->ngpon + NGPON_RX_RCVRSTAT);
-		u32 plm0 = readl(pon->ngpon + NGPON_TX_PLM_0_STAT);
-		u32 qavail = readl(pon->ngpon +
+		u32 plm0 = readl(pon->ngpon_tx + NGPON_TX_PLM_0_STAT);
+		u32 qavail = readl(pon->ngpon_tx +
 				   NGPON_TX_Q_AVAIL(BCM6856_OMCI_NGPON_TCONT));
 
 		if ((rsts & NGPON_RX_RCVRSTAT_FRAME_SYNC) &&
@@ -876,19 +882,22 @@ static void gpon_wait_tx_sync_ready(struct bcm6856_pon_dev *pon)
 
 static void ngpon_program_eqd(struct bcm6856_pon_dev *pon, u32 eqd_bits)
 {
-	u64 total = (u64)eqd_bits + XGPON_MIN_RESP_BITS;
+	bool is_xgs = (READ_ONCE(pon->mac.hw_mode) == BCM6856_PON_MODE_XGSPON);
+	u32 frame_bits = is_xgs ? XGSPON_US_FRAME_BITS : XGPON_US_FRAME_BITS;
+	u32 min_resp = is_xgs ? XGSPON_MIN_RESP_BITS : XGPON_MIN_RESP_BITS;
+	u64 total = (u64)eqd_bits + min_resp;
 	u32 fdly, rem, wdly, bdly, reg;
 
 	if (!ngpon_regs_safe(pon))
 		return;
 
-	fdly = (u32)(total / XGPON_US_FRAME_BITS);
-	rem = (u32)(total % XGPON_US_FRAME_BITS);
+	fdly = (u32)(total / frame_bits);
+	rem = (u32)(total % frame_bits);
 	wdly = rem >> 5;
 	bdly = rem & 0x1fU;
 
 	reg = (wdly & 0x3ffffU) | ((fdly & 0xfU) << 18) | ((bdly & 0x1fU) << 22);
-	writel(reg, pon->ngpon + NGPON_TX_RNG_DLY);
+	writel(reg, pon->ngpon_tx + NGPON_TX_RNG_DLY);
 	pon->mac.eqd_tq = eqd_bits;
 }
 
@@ -1060,8 +1069,12 @@ static void gpon_program_eqd(struct bcm6856_pon_dev *pon, u32 eqd_bits)
  * 7. Initialization & Shutdown (XG-PON1 and GPON)
  * ========================================================================= */
 
-static int ngpon_hw_init(struct bcm6856_pon_dev *pon)
+static int ngpon_hw_init(struct bcm6856_pon_dev *pon,
+			 enum bcm6856_pon_mode mode)
 {
+	bool is_xgs = (mode == BCM6856_PON_MODE_XGSPON);
+	u32 rx_mode_bits = is_xgs ? NGPON_RX_RCVRCFG_MODE_XGSPON :
+				    NGPON_RX_RCVRCFG_MODE_XGPON;
 	u8 dflt_k2[16];
 	u32 i, q, g;
 	int ret;
@@ -1071,22 +1084,22 @@ static int ngpon_hw_init(struct bcm6856_pon_dev *pon)
 		return -EAGAIN;
 	}
 
-	WRITE_ONCE(pon->mac.hw_mode, BCM6856_PON_MODE_XGPON);
+	WRITE_ONCE(pon->mac.hw_mode, mode);
 	WRITE_ONCE(pon->mac.mac_regs_safe, true);
 	smp_wmb();
 
 	/* 1. Quiesce TX/RX and mask+clear all IRQs */
-	writel(0U, pon->ngpon + NGPON_TX_ONU_TX_EN);
+	writel(0U, pon->ngpon_tx + NGPON_TX_ONU_TX_EN);
 	writel(0U, pon->ngpon + NGPON_RX_RCVRCFG);
 	writel(0U, pon->ngpon + NGPON_RX_INT_IER);
-	writel(0U, pon->ngpon + NGPON_TX_INT_IER0);
-	writel(0U, pon->ngpon + NGPON_TX_INT_IER1);
+	writel(0U, pon->ngpon_tx + NGPON_TX_INT_IER0);
+	writel(0U, pon->ngpon_tx + NGPON_TX_INT_IER1);
 	writel(0xffffffffU, pon->ngpon + NGPON_RX_INT_ISR);
-	writel(0xffffffffU, pon->ngpon + NGPON_TX_INT_ISR0);
-	writel(0xffffffffU, pon->ngpon + NGPON_TX_INT_ISR1);
+	writel(0xffffffffU, pon->ngpon_tx + NGPON_TX_INT_ISR0);
+	writel(0xffffffffU, pon->ngpon_tx + NGPON_TX_INT_ISR1);
 
-	/* 2. RX framing & PSync configuration (XG-PON1 10G DS / 2.5G US) */
-	writel(NGPON_RX_RCVRCFG_MODE_XGPON, pon->ngpon + NGPON_RX_RCVRCFG);
+	/* 2. RX framing & PSync configuration (XG-PON1 10G/2.5G or XGS-PON 10G/10G) */
+	writel(rx_mode_bits, pon->ngpon + NGPON_RX_RCVRCFG);
 	writel(NGPON_RX_SYNC_CFG_DEFAULT, pon->ngpon + NGPON_RX_SYNC_CFG);
 	writel(NGPON_RX_PROP_SYNC_CFG_INIT, pon->ngpon + NGPON_RX_PROP_SYNC_CFG);
 	writel(NGPON_RX_PSYNC_MS_VAL, pon->ngpon + NGPON_RX_PSYNC_MS);
@@ -1107,61 +1120,62 @@ static int ngpon_hw_init(struct bcm6856_pon_dev *pon)
 	writel(0xffffU, pon->ngpon + NGPON_RX_LAST_FLOW);
 
 	for (i = 0; i < 4U; i++)
-		writel(0U, pon->ngpon + NGPON_TX_PROF_CTRL(i));
+		writel(0U, pon->ngpon_tx + NGPON_TX_PROF_CTRL(i));
 	for (i = 0; i < 3U; i++)
-		writel(0U, pon->ngpon + NGPON_TX_PLM_CFG(i));
+		writel(0U, pon->ngpon_tx + NGPON_TX_PLM_CFG(i));
 
 	writel(0U, pon->ngpon + NGPON_RX_ENC_KEY_VALID);
-	writel(0U, pon->ngpon + NGPON_TX_ENC_KEY_CFG_ONU1);
-	writel(0U, pon->ngpon + NGPON_TX_ENC_KEY_CFG_ONU2);
-	writel(0U, pon->ngpon + NGPON_TX_FLUSH_VALID_0);
-	writel(0U, pon->ngpon + NGPON_TX_FLUSH_VALID_1);
-	writel(0U, pon->ngpon + NGPON_TX_AUX_RESET_CFG);
+	writel(0U, pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU1);
+	writel(0U, pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU2);
+	writel(0U, pon->ngpon_tx + NGPON_TX_FLUSH_VALID_0);
+	writel(0U, pon->ngpon_tx + NGPON_TX_FLUSH_VALID_1);
+	if (!pon->soc || pon->soc->has_aux_reset_cfg)
+		writel(0U, pon->ngpon_tx + NGPON_TX_AUX_RESET_CFG);
 
 	/* 4. TX framing, DV/LBE polarity, TX FIFOs/PDs & HW DBRu */
-	writel(pon->lbe_active_low ? 1U : 0U, pon->ngpon + NGPON_TX_DV_CFG);
-	writel(0U, pon->ngpon + NGPON_TX_DAT_POL);
+	writel(pon->lbe_active_low ? 1U : 0U, pon->ngpon_tx + NGPON_TX_DV_CFG);
+	writel(0U, pon->ngpon_tx + NGPON_TX_DAT_POL);
 
 	for (q = 0; q < 8U; q++) {
 		writel(((40U & 0x7ffU) << 16) | ((40U * q) & 0x7ffU),
-		       pon->ngpon + NGPON_TX_PD_Q_CFG(q));
+		       pon->ngpon_tx + NGPON_TX_PD_Q_CFG(q));
 		writel(((640U & 0x7fffU) << 16) | ((640U * q) & 0x7fffU),
-		       pon->ngpon + NGPON_TX_FIFO_Q_CFG(q));
+		       pon->ngpon_tx + NGPON_TX_FIFO_Q_CFG(q));
 	}
 	for (g = 0; g < 4U; g++) {
 		writel((320U + 40U * g) & 0x7ffU,
-		       pon->ngpon + NGPON_TX_PD_GRP_CFG(g));
+		       pon->ngpon_tx + NGPON_TX_PD_GRP_CFG(g));
 		writel(((640U & 0x7fffU) << 16) |
 		       ((5120U + 640U * g) & 0x7fffU),
-		       pon->ngpon + NGPON_TX_FIFO_GRP_CFG(g));
+		       pon->ngpon_tx + NGPON_TX_FIFO_GRP_CFG(g));
 	}
 
 	for (i = 0; i < 40U; i++)
-		writel(0U, pon->ngpon + NGPON_TX_TCONT_ONU_MAP(i));
+		writel(0U, pon->ngpon_tx + NGPON_TX_TCONT_ONU_MAP(i));
 	for (i = 40U; i < 44U; i++)
-		writel(2U, pon->ngpon + NGPON_TX_TCONT_ONU_MAP(i));
+		writel(2U, pon->ngpon_tx + NGPON_TX_TCONT_ONU_MAP(i));
 
-	writel(4U, pon->ngpon + NGPON_TX_XGEM_PYLD_MIN);
-	writel(2U, pon->ngpon + NGPON_TX_IDLE_XGEM_LEN);
-	writel(0U, pon->ngpon + NGPON_TX_XGEM_HDR_OPT);
-	writel(0U, pon->ngpon + NGPON_TX_LINE_RATE); /* 2.5G US */
-	writel(511U, pon->ngpon + NGPON_TX_START_OFFSET);
-	writel(9719U, pon->ngpon + NGPON_TX_FRAME_LEN_M1);
-	writel(0U, pon->ngpon + NGPON_TX_AF_ERR_FILT);
+	writel(4U, pon->ngpon_tx + NGPON_TX_XGEM_PYLD_MIN);
+	writel(2U, pon->ngpon_tx + NGPON_TX_IDLE_XGEM_LEN);
+	writel(0U, pon->ngpon_tx + NGPON_TX_XGEM_HDR_OPT);
+	writel(is_xgs ? 1U : 0U, pon->ngpon_tx + NGPON_TX_LINE_RATE); /* 1=10G US, 0=2.5G US */
+	writel(511U, pon->ngpon_tx + NGPON_TX_START_OFFSET);
+	writel(is_xgs ? 38879U : 9719U, pon->ngpon_tx + NGPON_TX_FRAME_LEN_M1);
+	writel(0U, pon->ngpon_tx + NGPON_TX_AF_ERR_FILT);
 	writel((0U << 0) | (1U << 8) | (2U << 16) | (39U << 24),
-	       pon->ngpon + NGPON_TX_TCONT_CNT_MAP);
+	       pon->ngpon_tx + NGPON_TX_TCONT_CNT_MAP);
 
 	/* HW automatic DBRu (DBR_SRC=0), pulse DBR_FLUSH */
-	writel(BIT(1), pon->ngpon + NGPON_TX_DBR_CFG);
-	writel(0U, pon->ngpon + NGPON_TX_DBR_CFG);
+	writel(BIT(1), pon->ngpon_tx + NGPON_TX_DBR_CFG);
+	writel(0U, pon->ngpon_tx + NGPON_TX_DBR_CFG);
 
 	/* Prepare TX FUNC_EN (bit 8 = 0x100 mandatory) while TX remains muted */
-	writel(NGPON_TX_FUNC_EN_ACTIVE, pon->ngpon + NGPON_TX_FUNC_EN);
+	writel(NGPON_TX_FUNC_EN_ACTIVE, pon->ngpon_tx + NGPON_TX_FUNC_EN);
 
 	/* Arm HW Rogue-ONU detector (level + diff monitors active when CLR=0) */
-	writel(0x00010000U, pon->ngpon + NGPON_TX_ROGUE_LEVEL_TIME);
-	writel(0x00000100U, pon->ngpon + NGPON_TX_ROGUE_DIFF_TIME);
-	writel(0U, pon->ngpon + NGPON_TX_ROGUE_CTRL);
+	writel(0x00010000U, pon->ngpon_tx + NGPON_TX_ROGUE_LEVEL_TIME);
+	writel(0x00000100U, pon->ngpon_tx + NGPON_TX_ROGUE_DIFF_TIME);
+	writel(0U, pon->ngpon_tx + NGPON_TX_ROGUE_CTRL);
 
 	/* 5. Load default PLOAMIK (0x55*16) & RFC4493 CMAC K2 into BOTH BCST/DFLT and ONU1 */
 	ret = ngpon_compute_cmac_k2(xgpon_default_ploam_ik, dflt_k2);
@@ -1217,15 +1231,16 @@ static int ngpon_hw_init(struct bcm6856_pon_dev *pon)
 
 	/* 9. Unmask safe operational IRQs (overruns stay masked!) & enable RX */
 	writel(NGPON_RX_IRQ_SAFE_MASK, pon->ngpon + NGPON_RX_INT_IER);
-	writel(0U, pon->ngpon + NGPON_TX_INT_IER0);
-	writel(NGPON_TX_IRQ1_SAFE_MASK, pon->ngpon + NGPON_TX_INT_IER1);
+	writel(0U, pon->ngpon_tx + NGPON_TX_INT_IER0);
+	writel(NGPON_TX_IRQ1_SAFE_MASK, pon->ngpon_tx + NGPON_TX_INT_IER1);
 
 	/* Passive RX only; TX stays strictly muted until Burst_Profile / O3! */
-	writel(NGPON_RX_RCVRCFG_MODE_XGPON | NGPON_RX_RCVRCFG_RX_EN,
+	writel(rx_mode_bits | NGPON_RX_RCVRCFG_RX_EN,
 	       pon->ngpon + NGPON_RX_RCVRCFG);
 
 	pon->mac.hw_active = true;
-	bcm6856_pon_set_state_locked(pon, PON_STATE_O1, "ngpon_init");
+	bcm6856_pon_set_state_locked(pon, PON_STATE_O1,
+				     is_xgs ? "xgspon_init" : "ngpon_init");
 	return 0;
 }
 
@@ -1348,11 +1363,14 @@ int bcm6856_pon_ngpon_init(struct bcm6856_pon_dev *pon,
 	if (!pon)
 		return -EINVAL;
 
-	if (mode == BCM6856_PON_MODE_XGSPON)
-		return -EOPNOTSUPP;
+	if (mode == BCM6856_PON_MODE_XGSPON) {
+		if (!pon->soc || !pon->soc->supports_xgspon)
+			return -EOPNOTSUPP;
+		return ngpon_hw_init(pon, BCM6856_PON_MODE_XGSPON);
+	}
 
 	if (mode == BCM6856_PON_MODE_XGPON)
-		return ngpon_hw_init(pon);
+		return ngpon_hw_init(pon, BCM6856_PON_MODE_XGPON);
 
 	if (mode == BCM6856_PON_MODE_GPON)
 		return gpon_hw_init(pon);
@@ -1370,17 +1388,17 @@ void bcm6856_pon_ngpon_stop(struct bcm6856_pon_dev *pon)
 	if (ngpon_regs_safe(pon)) {
 		ngpon_set_tx_enable(pon, false);
 		writel(0U, pon->ngpon + NGPON_RX_INT_IER);
-		writel(0U, pon->ngpon + NGPON_TX_INT_IER0);
-		writel(0U, pon->ngpon + NGPON_TX_INT_IER1);
+		writel(0U, pon->ngpon_tx + NGPON_TX_INT_IER0);
+		writel(0U, pon->ngpon_tx + NGPON_TX_INT_IER1);
 		writel(0xffffffffU, pon->ngpon + NGPON_RX_INT_ISR);
-		writel(0xffffffffU, pon->ngpon + NGPON_TX_INT_ISR0);
-		writel(0xffffffffU, pon->ngpon + NGPON_TX_INT_ISR1);
+		writel(0xffffffffU, pon->ngpon_tx + NGPON_TX_INT_ISR0);
+		writel(0xffffffffU, pon->ngpon_tx + NGPON_TX_INT_ISR1);
 		writel(0U, pon->ngpon + NGPON_RX_RCVRCFG);
 		writel(0U, pon->ngpon + NGPON_RX_TRFC_ALLOCID_EN1);
 		writel(0U, pon->ngpon + NGPON_RX_TRFC_ALLOCID_EN2);
 		writel(0U, pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
 		writel(0U, pon->ngpon + NGPON_RX_ENC_KEY_VALID);
-		writel(0U, pon->ngpon + NGPON_TX_ENC_KEY_CFG_ONU1);
+		writel(0U, pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU1);
 		for (i = 0; i < BCM6856_MAX_TCONTS; i++) {
 			if (pon->tconts[i].active ||
 			    i == BCM6856_OMCI_NGPON_TCONT) {
@@ -1459,7 +1477,7 @@ int bcm6856_pon_ngpon_set_tcont(struct bcm6856_pon_dev *pon, u32 idx,
 	if (!pon || idx >= BCM6856_MAX_TCONTS)
 		return -EINVAL;
 
-	if (pon->mac.hw_mode == BCM6856_PON_MODE_XGPON) {
+	if (pon_mode_is_ngpon(pon->mac.hw_mode)) {
 		/* R-MAC-05: Protect OMCC T-CONT 39 from data clear loops */
 		if (idx == BCM6856_OMCI_NGPON_TCONT && !enable)
 			return -EBUSY;
@@ -1477,7 +1495,7 @@ int bcm6856_pon_ngpon_set_tcont(struct bcm6856_pon_dev *pon, u32 idx,
 			assoc |= (idx & 0x3fU) << shift;
 			writel(assoc, pon->ngpon +
 				      NGPON_RX_TRFC_TCNT_ASSOC(idx >> 2));
-			writel(0U, pon->ngpon + NGPON_TX_TCONT_ONU_MAP(idx));
+			writel(0U, pon->ngpon_tx + NGPON_TX_TCONT_ONU_MAP(idx));
 
 			if (idx < 32U) {
 				reg = readl(pon->ngpon +
@@ -1553,7 +1571,7 @@ int bcm6856_pon_ngpon_set_gem(struct bcm6856_pon_dev *pon, u8 flow_id,
 	 * R-NETDEV-01: Programming or toggling unicast/multicast GEM flows
 	 * NEVER flaps pon0 carrier or stops TX queues.
 	 */
-	if (pon->mac.hw_mode == BCM6856_PON_MODE_XGPON) {
+	if (pon_mode_is_ngpon(pon->mac.hw_mode)) {
 		u32 val, enc_ring, prio;
 
 		if (!ngpon_regs_safe(pon))
@@ -1660,7 +1678,7 @@ int bcm6856_pon_ngpon_set_aes_key(struct bcm6856_pon_dev *pon, bool upstream,
 	if (!pon || !key)
 		return -EINVAL;
 
-	if (pon->mac.hw_mode == BCM6856_PON_MODE_XGPON) {
+	if (pon_mode_is_ngpon(pon->mac.hw_mode)) {
 		bool use_k2;
 
 		if (!ngpon_regs_safe(pon))
@@ -1700,17 +1718,17 @@ int bcm6856_pon_ngpon_set_aes_key(struct bcm6856_pon_dev *pon, bool upstream,
 			for (w = 0; w < 4U; w++) {
 				u32 kw = get_unaligned_be32(key + w * 4U);
 
-				writel(kw, pon->ngpon +
+				writel(kw, pon->ngpon_tx +
 				       (use_k2 ? NGPON_TX_ENC_KEY2_ONU1(w) :
 						 NGPON_TX_ENC_KEY1_ONU1(w)));
 			}
-			val = readl(pon->ngpon + NGPON_TX_ENC_KEY_CFG_ONU1);
+			val = readl(pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU1);
 			val |= use_k2 ? BIT(1) : BIT(0);
 			if (use_k2)
 				val |= BIT(2);
 			else
 				val &= ~BIT(2);
-			writel(val, pon->ngpon + NGPON_TX_ENC_KEY_CFG_ONU1);
+			writel(val, pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU1);
 			pon->mac.us_key_idx = use_k2 ? 2U : 1U;
 		}
 		return 0;
@@ -1797,8 +1815,8 @@ static void ngpon_deactivate_locked(struct bcm6856_pon_dev *pon,
 		writel(0U, pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
 		writel(0U, pon->ngpon + NGPON_RX_PLOAM_TRFC(0));
 		writel(0U, pon->ngpon + NGPON_RX_ENC_KEY_VALID);
-		writel(0U, pon->ngpon + NGPON_TX_ENC_KEY_CFG_ONU1);
-		writel(0U, pon->ngpon + NGPON_TX_PLM_CFG(2));
+		writel(0U, pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU1);
+		writel(0U, pon->ngpon_tx + NGPON_TX_PLM_CFG(2));
 		/* Clear data flows 1..255; reset OMCC flow 0 cleanly */
 		for (i = 0; i < 256U; i++)
 			writel(0x0000ffffU, pon->ngpon + NGPON_RX_FLOW(i));
@@ -1881,16 +1899,16 @@ static void ngpon_handle_burst_profile(struct bcm6856_pon_dev *pon,
 		memcpy(pon->pon_tag, msg + 25, 8);
 
 	if (ngpon_regs_safe(pon)) {
-		writel(0U, pon->ngpon + NGPON_TX_PROF_CTRL(idx));
+		writel(0U, pon->ngpon_tx + NGPON_TX_PROF_CTRL(idx));
 		writel(get_unaligned_be32(msg + 17),
-		       pon->ngpon + NGPON_TX_PROF_PREAMBLE0(idx));
+		       pon->ngpon_tx + NGPON_TX_PROF_PREAMBLE0(idx));
 		writel(get_unaligned_be32(msg + 21),
-		       pon->ngpon + NGPON_TX_PROF_PREAMBLE1(idx));
+		       pon->ngpon_tx + NGPON_TX_PROF_PREAMBLE1(idx));
 		writel(get_unaligned_be32(msg + 7),
-		       pon->ngpon + NGPON_TX_PROF_DELIM0(idx));
+		       pon->ngpon_tx + NGPON_TX_PROF_DELIM0(idx));
 		writel(get_unaligned_be32(msg + 11),
-		       pon->ngpon + NGPON_TX_PROF_DELIM1(idx));
-		writel(0U, pon->ngpon + NGPON_TX_PROF_FEC_TYPE(idx));
+		       pon->ngpon_tx + NGPON_TX_PROF_DELIM1(idx));
+		writel(0U, pon->ngpon_tx + NGPON_TX_PROF_FEC_TYPE(idx));
 
 		pre_total = (u32)pre_len * (u32)(pre_rep ? pre_rep : 1U);
 		if (pre_total > 0x7ffU)
@@ -1901,7 +1919,7 @@ static void ngpon_handle_burst_profile(struct bcm6856_pon_dev *pon,
 		       (fec_ind ? NGPON_TX_PROF_FEC_IND : 0U) |
 		       ((pre_total & 0x7ffU) << 16) |
 		       NGPON_TX_PROF_EN;
-		writel(ctrl, pon->ngpon + NGPON_TX_PROF_CTRL(idx));
+		writel(ctrl, pon->ngpon_tx + NGPON_TX_PROF_CTRL(idx));
 	}
 
 	pon->mac.burst_profile_valid_mask |= BIT(idx);
@@ -1927,7 +1945,7 @@ static void ngpon_handle_burst_profile(struct bcm6856_pon_dev *pon,
 			ngpon_program_eqd(pon, rand_delay);
 			ngpon_tx_ploam_buf2(pon, sn_msg, true);
 			writel((2U << 24) | (2U << 16) | 0x3ffU,
-			       pon->ngpon + NGPON_TX_ONU_PLM_MAP(2));
+			       pon->ngpon_tx + NGPON_TX_ONU_PLM_MAP(2));
 			writel(0x3ffU, pon->ngpon + NGPON_RX_RNGNG_ALLOCID(0));
 			writel(readl(pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN) |
 			       BIT(0),
@@ -1970,7 +1988,7 @@ static void ngpon_handle_assign_onuid(struct bcm6856_pon_dev *pon,
 		writel(NGPON_RX_PLOAM_FILT_EN | assigned_onu,
 		       pon->ngpon + NGPON_RX_PLOAM_TRFC(0));
 		writel((2U << 24) | (0U << 16) | assigned_onu,
-		       pon->ngpon + NGPON_TX_ONU_PLM_MAP(0));
+		       pon->ngpon_tx + NGPON_TX_ONU_PLM_MAP(0));
 
 		/* Replace Buf 2 persistent fallback with No_Message */
 		put_unaligned_be16(assigned_onu, idle_msg);
@@ -1991,7 +2009,7 @@ static void ngpon_handle_assign_onuid(struct bcm6856_pon_dev *pon,
 		assoc &= ~(0x3fU << 24);
 		assoc |= (BCM6856_OMCI_NGPON_TCONT & 0x3fU) << 24;
 		writel(assoc, pon->ngpon + NGPON_RX_TRFC_TCNT_ASSOC(9));
-		writel(0U, pon->ngpon +
+		writel(0U, pon->ngpon_tx +
 			   NGPON_TX_TCONT_ONU_MAP(BCM6856_OMCI_NGPON_TCONT));
 		writel(readl(pon->ngpon + NGPON_RX_TRFC_ALLOCID_EN2) | BIT(7),
 		       pon->ngpon + NGPON_RX_TRFC_ALLOCID_EN2);
@@ -2231,11 +2249,11 @@ void bcm6856_pon_ngpon_enter_o7_locked(struct bcm6856_pon_dev *pon)
 		writel(0U, pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
 		writel(0U, pon->ngpon + NGPON_RX_PLOAM_TRFC(0));
 		writel(0U, pon->ngpon + NGPON_RX_PLOAM_TRFC(1));
-		writel(0U, pon->ngpon + NGPON_TX_PLM_CFG(0));
-		writel(0U, pon->ngpon + NGPON_TX_PLM_CFG(1));
-		writel(0U, pon->ngpon + NGPON_TX_PLM_CFG(2));
+		writel(0U, pon->ngpon_tx + NGPON_TX_PLM_CFG(0));
+		writel(0U, pon->ngpon_tx + NGPON_TX_PLM_CFG(1));
+		writel(0U, pon->ngpon_tx + NGPON_TX_PLM_CFG(2));
 		writel(0U, pon->ngpon + NGPON_RX_ENC_KEY_VALID);
-		writel(0U, pon->ngpon + NGPON_TX_ENC_KEY_CFG_ONU1);
+		writel(0U, pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU1);
 		for (i = 0; i < 256U; i++)
 			writel(0x0000ffffU, pon->ngpon + NGPON_RX_FLOW(i));
 		for (i = 0; i < BCM6856_MAX_TCONTS; i++) {
@@ -2260,7 +2278,9 @@ void bcm6856_pon_ngpon_enter_o7_locked(struct bcm6856_pon_dev *pon)
 		       pon->ngpon + NGPON_RX_PLP2_BCST(0));
 		writel(NGPON_RX_PLOAM_GLOBAL_EN,
 		       pon->ngpon + NGPON_RX_PLOAM_GENCFG);
-		writel(NGPON_RX_RCVRCFG_MODE_XGPON | NGPON_RX_RCVRCFG_RX_EN,
+		writel(((READ_ONCE(pon->mac.hw_mode) == BCM6856_PON_MODE_XGSPON) ?
+			NGPON_RX_RCVRCFG_MODE_XGSPON : NGPON_RX_RCVRCFG_MODE_XGPON) |
+		       NGPON_RX_RCVRCFG_RX_EN,
 		       pon->ngpon + NGPON_RX_RCVRCFG);
 	} else if (gpon_regs_safe(pon)) {
 		gpon_set_tx_enable(pon, false, false);
@@ -2367,7 +2387,7 @@ static void ngpon_rx_ploam_xgpon(struct bcm6856_pon_dev *pon,
 			if (ngpon_regs_safe(pon)) {
 				writel(0U, pon->ngpon +
 					   NGPON_RX_RNGNG_ALLOCID_EN);
-				writel(0U, pon->ngpon + NGPON_TX_PLM_CFG(2));
+				writel(0U, pon->ngpon_tx + NGPON_TX_PLM_CFG(2));
 				ngpon_set_tx_enable(pon, false);
 			}
 			pon->tdma_ready = false;
@@ -2837,7 +2857,7 @@ void bcm6856_pon_ngpon_rx_ploam(struct bcm6856_pon_dev *pon,
 	if (!pon || !data || !len)
 		return;
 
-	if (pon->mac.hw_mode == BCM6856_PON_MODE_XGPON)
+	if (pon_mode_is_ngpon(pon->mac.hw_mode))
 		ngpon_rx_ploam_xgpon(pon, data, len);
 	else if (pon->mac.hw_mode == BCM6856_PON_MODE_GPON)
 		ngpon_rx_ploam_gpon(pon, data, len);
@@ -2878,7 +2898,7 @@ void bcm6856_pon_ngpon_read_counters(struct bcm6856_pon_dev *pon)
 				      NGPON_RX_PM_XHP_BYTES_FLOW(i));
 		for (i = 0; i < 4U; i++)
 			pon->mac.xgem_tx_frames +=
-				readl(pon->ngpon + NGPON_TX_PM_XGEM_FRM(i));
+				readl(pon->ngpon_tx + NGPON_TX_PM_XGEM_FRM(i));
 		pon->mac.superframe_cnt =
 			readl(pon->ngpon + NGPON_RX_SFC_LS);
 	} else if (gpon_regs_safe(pon)) {
@@ -2962,7 +2982,7 @@ static void ngpon_refresh_sync_locked(struct bcm6856_pon_dev *pon)
 	} else if (!synced && pon->state == PON_STATE_O6 &&
 		   pon->o6_popup_deadline &&
 		   time_after_eq(jiffies, pon->o6_popup_deadline)) {
-		if (pon->mac.hw_mode == BCM6856_PON_MODE_XGPON)
+		if (pon_mode_is_ngpon(pon->mac.hw_mode))
 			ngpon_deactivate_locked(pon, 0x0006U, "o6_to2_expired");
 		else
 			gpon_deactivate_locked(pon, "o6_to2_expired");
@@ -3027,13 +3047,13 @@ int bcm6856_pon_ngpon_set_loopback(struct bcm6856_pon_dev *pon,
 			 sizeof(pon->mac.last_hw_lpbk_detail),
 			 "gpon_hw_lpbk=%d tcont=%u laser_inhibited=1",
 			 enable ? 1 : 0, tcont_q);
-	} else if (pon->mac.hw_mode == BCM6856_PON_MODE_XGPON) {
+	} else if (pon_mode_is_ngpon(pon->mac.hw_mode)) {
 		u32 rcfg;
 
 		if (!ngpon_regs_safe(pon))
 			return -ENODEV;
 
-		writel((u32)tcont_q & 0x3fU, pon->ngpon + NGPON_TX_LPB_Q_NUM);
+		writel((u32)tcont_q & 0x3fU, pon->ngpon_tx + NGPON_TX_LPB_Q_NUM);
 		rcfg = readl(pon->ngpon + NGPON_RX_RCVRCFG);
 		if (enable)
 			rcfg |= NGPON_RX_RCVRCFG_LPBK_EN |
@@ -3105,12 +3125,12 @@ irqreturn_t bcm6856_pon_ngpon_irq_handler(int irq, void *dev_id)
 		if (!ngpon_regs_safe(pon))
 			return IRQ_NONE;
 
-		ism = readl(pon->ngpon + NGPON_TX_INT_ISM0);
+		ism = readl(pon->ngpon_tx + NGPON_TX_INT_ISM0);
 		if (!ism)
 			return IRQ_NONE;
 
-		writel(ism, pon->ngpon + NGPON_TX_INT_ISR0);
-		writel(0U, pon->ngpon + NGPON_TX_INT_IER0);
+		writel(ism, pon->ngpon_tx + NGPON_TX_INT_ISR0);
+		writel(0U, pon->ngpon_tx + NGPON_TX_INT_IER0);
 		pon->mac.irq_ngpon_tx_cnt++;
 	} else if (irq == pon->irq_ngpon_tx1) {
 		u32 ism;
@@ -3118,17 +3138,17 @@ irqreturn_t bcm6856_pon_ngpon_irq_handler(int irq, void *dev_id)
 		if (!ngpon_regs_safe(pon))
 			return IRQ_NONE;
 
-		ism = readl(pon->ngpon + NGPON_TX_INT_ISM1);
+		ism = readl(pon->ngpon_tx + NGPON_TX_INT_ISM1);
 		if (!ism)
 			return IRQ_NONE;
 
-		writel(ism, pon->ngpon + NGPON_TX_INT_ISR1);
+		writel(ism, pon->ngpon_tx + NGPON_TX_INT_ISR1);
 		pon->mac.irq_ngpon_tx_cnt++;
 
 		if (ism & (NGPON_TX_IRQ1_ROG_DIF | NGPON_TX_IRQ1_ROG_LEN)) {
 			/* Immediate hardware LBE + TX mute & rogue IRQ mask in hard-IRQ */
-			u32 txen = readl(pon->ngpon + NGPON_TX_ONU_TX_EN);
-			u32 ier1 = readl(pon->ngpon + NGPON_TX_INT_IER1);
+			u32 txen = readl(pon->ngpon_tx + NGPON_TX_ONU_TX_EN);
+			u32 ier1 = readl(pon->ngpon_tx + NGPON_TX_INT_IER1);
 
 			if (pon->wan_top)
 				writel(pon->lbe_active_low ?
@@ -3136,20 +3156,20 @@ irqreturn_t bcm6856_pon_ngpon_irq_handler(int irq, void *dev_id)
 				       WAN_FORCE_LBE_EN,
 				       pon->wan_top + WAN_TOP_FORCE_LBE_CTRL);
 			writel(txen & ~NGPON_TX_ONU_TX_EN_EN,
-			       pon->ngpon + NGPON_TX_ONU_TX_EN);
+			       pon->ngpon_tx + NGPON_TX_ONU_TX_EN);
 			writel(ier1 & ~(NGPON_TX_IRQ1_ROG_DIF |
 					NGPON_TX_IRQ1_ROG_LEN),
-			       pon->ngpon + NGPON_TX_INT_IER1);
+			       pon->ngpon_tx + NGPON_TX_INT_IER1);
 			pending |= MAC_IRQ_NGPON_ROGUE;
 		}
 		if (ism & (NGPON_TX_IRQ1_PLM0 | NGPON_TX_IRQ1_PLM1 |
 			   NGPON_TX_IRQ1_PLM2))
 			pending |= MAC_IRQ_NGPON_TX_PLM;
 		if (ism & NGPON_TX_IRQ1_ERR_MASK) {
-			u32 ier1 = readl(pon->ngpon + NGPON_TX_INT_IER1);
+			u32 ier1 = readl(pon->ngpon_tx + NGPON_TX_INT_IER1);
 
 			writel(ier1 & ~NGPON_TX_IRQ1_ERR_MASK,
-			       pon->ngpon + NGPON_TX_INT_IER1);
+			       pon->ngpon_tx + NGPON_TX_INT_IER1);
 		}
 	} else if (irq == pon->irq_gpon_rx) {
 		u32 isr;
