@@ -10,7 +10,7 @@
 'require bcm6856-rnr.ui as rui';
 
 var POLL_SECONDS = 3;
-var CACHE_KEY = 'bcm6856_rnr_status_v14';
+var CACHE_KEY = 'bcm6856_rnr_status_v15';
 
 var SCH_NAME_MAP = {
 	0: '2SP+14RR',
@@ -33,26 +33,47 @@ var CORE_BOUND_ROLE = {
 	4: 'hash_l2_fdb',
 	5: 'dos_shield',
 	6: 'm2u_tunnel',
-	7: 'rx_dma_rss'
+	7: 'rx_dma_rss',
+	8: 'wfo_5g_engine',
+	9: 'wfo_2g_engine',
+	10: 'fp_10g_dual',
+	11: 'rx_dma_rss',
+	12: 'qm_aqm_shaper',
+	13: 'hw_netflow_filter',
+	14: 'hw_tap_burst',
+	15: 'rx_dma_rss'
 };
 
 var ROLE_LABEL_MAP = {
-	natc_fastpath:  _('Dual-Stack NATC Fastpath'),
-	host_bridge:    _('Host Bridge Mode'),
-	telemetry:      _('Telemetry Only Mode'),
-	idle:           _('BPCM Power-Gate Sleep'),
-	tx_qos_engine:  _('Burst Pacer & 8Q TX QoS'),
-	l7_dpi:         _('L7 DPI & Domain Audit'),
-	geoip_dpi:      _('L7 DPI & Domain Audit'),
-	rx_dma_engine:  _('128-Slot RX Q0 (CPU0)'),
-	rx_dma_rss:     _('128-Slot RSS Q1 (CPU1)'),
-	hash_l2_fdb:    _('HASH HW L2 FDB Engine'),
-	dos_shield:     _('14-Check DoS HW Shield'),
-	m2u_tunnel:     _('IPTV M2U & VXLAN/GRE'),
-	silicon_bench:  _('On-Demand Silicon Verify')
+	natc_fastpath:     _('Dual-Stack NATC Fastpath'),
+	host_bridge:       _('Host Bridge Mode'),
+	telemetry:         _('Telemetry Only Mode'),
+	idle:              _('BPCM Power-Gate Sleep'),
+	tx_qos_engine:     _('Burst Pacer & 8Q TX QoS'),
+	l7_dpi:            _('L7 DPI & Domain Audit'),
+	geoip_dpi:         _('L7 DPI & Domain Audit'),
+	rx_dma_engine:     _('128-Slot RX Q0 (CPU0)'),
+	rx_dma_rss:        _('128-Slot RSS Q1 (CPU1)'),
+	hash_l2_fdb:       _('HASH HW L2 FDB Engine'),
+	dos_shield:        _('14-Check DoS HW Shield'),
+	m2u_tunnel:        _('IPTV M2U & VXLAN/GRE'),
+	wfo_5g_engine:     _('5GHz BCM43684 WFO'),
+	wfo_2g_engine:     _('2.4GHz BCM43684 WFO'),
+	fp_10g_dual:       _('10G eth3 + XGS-PON FP'),
+	qm_aqm_shaper:     _('QM 288Q AQM / WRED'),
+	hw_netflow_filter: _('NetFlow + 1024-TCAM'),
+	hw_tap_burst:      _('HW Tap .pcap & Burst'),
+	pcie_ubus_test:    _('PCIe UBUS4 Verify'),
+	selftest:          _('Core ISA Self-Test'),
+	silicon_bench:     _('On-Demand Silicon Verify')
 };
 
-function roleLabel(roleId, fallback) {
+function roleLabel(roleId, fallback, coreId) {
+	if (roleId === 'rx_dma_rss') {
+		if (coreId === 11) return _('128-Slot RSS Q2 (CPU2)');
+		if (coreId === 15) return _('128-Slot RSS Q3 (CPU3)');
+		return ROLE_LABEL_MAP.rx_dma_rss;
+	}
 	if (roleId && ROLE_LABEL_MAP[roleId])
 		return ROLE_LABEL_MAP[roleId];
 	return fallback || roleId || _('Idle');
@@ -62,7 +83,7 @@ function coreRoleOptions(id) {
 	if (id === 0) return CORE0_ROLES;
 	var bound = CORE_BOUND_ROLE[id];
 	var opts = [{ id: 'idle', label: ROLE_LABEL_MAP.idle }];
-	if (bound) opts.push({ id: bound, label: ROLE_LABEL_MAP[bound] || bound });
+	if (bound) opts.push({ id: bound, label: roleLabel(bound, bound, id) });
 	return opts;
 }
 
@@ -76,7 +97,7 @@ function threadTaskDesc(rec, t) {
 		if (t === 0) return _('T0 · DSPTCHR Ingress RX + Dual-Stack NATC Fastpath + Inter-Core Fan-Out');
 		if (t === 1) return _('T1 · 64-Slot FPM DDR Host TX Ring Drainer (fallback)');
 	}
-	return _('T%d · Active %s packet-plane context').format(t, roleLabel(rec.role_id, rec.role));
+	return _('T%d · Active %s packet-plane context').format(t, roleLabel(rec.role_id, rec.role, rec.id));
 }
 
 function normalizeCores(res) {
@@ -130,7 +151,7 @@ function normalizeCores(res) {
 			clock_on: clockOn,
 			protected: isProt,
 			role_id: roleId,
-			role: src.role || roleLabel(roleId),
+			role: src.role || roleLabel(roleId, null, id),
 			app: appName,
 			app_state: appState,
 			magic: src.magic || '0x00000000',
@@ -427,8 +448,8 @@ return view.extend({
 		var QUAD_DESC = {
 			0: _('Primary Packet Pipeline (NATC / TX Burst Pacer / L7 DPI / 128-Slot RX Q0)'),
 			1: _('L2 HASH FDB / 14-Check DoS Shield / IPTV M2U & VXLAN / 128-Slot RSS Q1'),
-			2: _('Extended Worker Pool (Cores 8–11 · 64 HW Threads)'),
-			3: _('Extended Worker Pool (Cores 12–15 · 64 HW Threads)')
+			2: _('Dual-Band BCM43684 WFO (5G/2.4G) / 10G eth3+pon0 Fastpath / 128-Slot RSS Q2 (CPU2)'),
+			3: _('QM 288Q AQM Shaper / NetFlow + 1024-TCAM DNS-SNI / HW Tap .pcap & Burst / RSS Q3 (CPU3)')
 		};
 
 		function buildQuadSection(qInfo) {
@@ -544,7 +565,7 @@ return view.extend({
 						: (activeList.length ? ('C' + c.id + ' ' + activeList.join('·') + ' (' + (c.sch_name || '16SP') + ')') : ('C' + c.id + ' · ' + _('Standby')));
 					return E('span', {
 						'class': 'rnr-qsum-chip' + (!c.powered ? ' is-off' : ''),
-						title: _('Core %d · %s · %d/16 HW Threads Bound').format(c.id, roleLabel(c.role_id, c.role), c.threads_bound || 0)
+						title: _('Core %d · %s · %d/16 HW Threads Bound').format(c.id, roleLabel(c.role_id, c.role, c.id), c.threads_bound || 0)
 					}, [rui.dot(c.online ? 'ok' : ''), document.createTextNode(txt)]);
 				});
 
@@ -644,10 +665,14 @@ return view.extend({
 
 			var totalCores = cores ? cores.length : 8;
 			var lastCoreIdx = Math.max(7, totalCores - 1);
-			var profDefs = [
-				{ id: 'balanced',    title: _('Balanced'),          desc: _('Cores 0–4 active (NATC + Burst Pacer/QoS + L7 DPI + 128-Slot RX Q0 + HASH FDB), Cores 5–%d BPCM off').format(lastCoreIdx) },
-				{ id: 'performance', title: _('Full Performance'),  desc: _('All active worker roles online (Cores 0–7: + 14-Check DoS Shield + IPTV M2U/VXLAN + RX RSS Q1 + QUIC HW drop)') },
-				{ id: 'eco',         title: _('Fanless Eco'),       desc: _('Core 0 only, Cores 1–%d BPCM zero-leak off').format(lastCoreIdx) }
+			var profDefs = (totalCores >= 16) ? [
+				{ id: 'balanced',    title: _('Balanced'),         desc: _('All 16 Option A engines ready (4-Quad RX DMA + 10G FP + Quad 3 AQM/NetFlow/Tap; Wi-Fi WFO opt-in)') },
+				{ id: 'performance', title: _('Full Performance'), desc: _('All 16 Option A engines active + wire-speed Fake-IP QUIC HW drop on Core 0') },
+				{ id: 'eco',         title: _('Fanless Eco'),      desc: _('Core 0 only, Cores 1–%d BPCM zero-leak off').format(lastCoreIdx) }
+			] : [
+				{ id: 'balanced',    title: _('Balanced'),         desc: _('Cores 0–4 active (NATC + Burst Pacer/QoS + L7 DPI + 128-Slot RX Q0 + HASH FDB), Cores 5–%d BPCM off').format(lastCoreIdx) },
+				{ id: 'performance', title: _('Full Performance'), desc: _('All active worker roles online (Cores 0–7: + 14-Check DoS Shield + IPTV M2U/VXLAN + RX RSS Q1 + QUIC HW drop)') },
+				{ id: 'eco',         title: _('Fanless Eco'),      desc: _('Core 0 only, Cores 1–%d BPCM zero-leak off').format(lastCoreIdx) }
 			];
 
 			var profBtns = E('div', { 'class': 'rnr-grid rnr-grid-3', style: 'gap:10px' }, profDefs.map(function (p) {
@@ -792,7 +817,7 @@ return view.extend({
 							st.selectDirty = false;
 							if (st.applyBtn && st.applyBtn.classList)
 								st.applyBtn.classList.remove('rnr-btn-primary');
-							setCardMsg(st, _('Core %d role set to %s').format(st.id, roleLabel(role)), 'ok');
+							setCardMsg(st, _('Core %d role set to %s').format(st.id, roleLabel(role, role, st.id)), 'ok');
 							refresh();
 						} else {
 							setCardMsg(st, (r && (r.error || r.__rpcError)) || _('Role update failed'), 'err');
@@ -927,7 +952,7 @@ return view.extend({
 		function updateCoreCard(st, rec, meta) {
 			st.lastRec = rec;
 			var isActiveRole = rec.online && rec.role_id !== 'idle';
-			var roleTxt = roleLabel(rec.role_id, rec.role);
+			var roleTxt = roleLabel(rec.role_id, rec.role, rec.id);
 			rui.updatePill(st.rolePill, roleTxt, isActiveRole ? 'accent' : '', roleTxt);
 
 			var isBpcmOff = rec.id > 0 && rec.powered === false;
@@ -1014,7 +1039,11 @@ return view.extend({
 				: (rec.role_id === 'tx_qos_engine' ? _('Stalls / Red-Drops')
 				: (rec.role_id === 'hash_l2_fdb' ? _('Stalls / Spoof Alerts')
 				: (rec.role_id === 'dos_shield' ? _('Stalls / Mitigations')
-				: _('Stalls / Faults'))));
+				: (rec.role_id === 'qm_aqm_shaper' ? _('Stalls / AQM Drops')
+				: (rec.role_id === 'hw_netflow_filter' ? _('Stalls / Blocked')
+				: (rec.role_id === 'hw_tap_burst' ? _('Stalls / Ring Drops')
+				: ((rec.role_id === 'wfo_5g_engine' || rec.role_id === 'wfo_2g_engine') ? _('Stalls / WFO Faults')
+				: _('Stalls / Faults'))))))));
 			var stallTip = _('Pipeline Stalls (RNR_STALL_CNT1/2) · LD %s · ACC %s · IO %s · ST %s · JMP Miss %s').format(
 				rui.fmtNum(rec.ld_stall || 0), rui.fmtNum(rec.acc_stall || 0),
 				rui.fmtNum(rec.ldio_stall || 0), rui.fmtNum(rec.st_stall || 0),
@@ -1069,6 +1098,909 @@ return view.extend({
 			});
 		}
 
+		/* =====================================================================
+		 * 4B. BCM68580-Only Panels (STRICTLY HIDDEN on 8-core BCM68560_B1):
+		 *   - Dual-Band BCM43684 WFO (Cores 8/9)
+		 *   - 4-Quad Symmetric RX DMA (CPU 0..3) & Core 10 Dual-10G Fastpath
+		 *   - Quad 3 Specialist Engines (Core 12 QM AQM, Core 13 NetFlow/TCAM,
+		 *     Core 14 HW Tap .pcap & 1ms Microburst)
+		 * ===================================================================== */
+		var canWrite = (typeof L !== 'undefined' && L.hasViewPermission) ? L.hasViewPermission() : true;
+		var wfoBusy = false;
+		var aqmBusy = false;
+		var nfBusy = false;
+		var tapBusy = false;
+		var pcapBusy = false;
+
+		function fmtRateKbps(kbps) {
+			var n = rui.toNum(kbps) || 0;
+			if (n >= 1000000) return (n / 1000000).toFixed(2) + ' Gbps';
+			if (n >= 1000) return (n / 1000).toFixed(2) + ' Mbps';
+			return rui.fmtNum(n) + ' kbps';
+		}
+
+		/* --- Panel A: Dual-Band BCM43684 WFO --- */
+		var wfoStatePill = rui.pill(_('WFO Standby'), '');
+		var wfoCtlCpuPill = rui.pill(_('D2H Ctl on CPU'), 'ok');
+		var wfoFpmPill = rui.pill(_('FPM Pool Standby'), '', { dot: false });
+		var wfoMasterSw = rui.toggleSwitch(false, function (nextOn) {
+			if (wfoBusy || !canWrite) return;
+			wfoBusy = true;
+			sync6858Controls();
+			showGlobalMsg(nextOn ? _('Enabling Dual-Band BCM43684 WFO offload…') : _('Disabling Dual-Band BCM43684 WFO offload…'), '');
+			rui.callSafe(function () { return rui.callWfoCtrl(nextOn ? 'enable' : 'disable', -1); }).then(function (r) {
+				wfoBusy = false;
+				if (r && r.ok)
+					showGlobalMsg(nextOn ? _('BCM43684 WFO offload enabled') : _('BCM43684 WFO offload disabled'), 'ok');
+				else
+					showGlobalMsg((r && (r.error || r.__rpcError)) || _('WFO control command failed'), 'err');
+				refresh();
+			});
+		}, { disabled: true, label: _('Enable WFO') });
+
+		var wfoPcieBtn = rui.button(_('PCIe UBUS4 Test'), {
+			small: true, icon: 'activity', disabled: true,
+			onClick: function () {
+				if (wfoBusy || !canWrite) return;
+				wfoBusy = true;
+				sync6858Controls();
+				showGlobalMsg(_('Running Quad 2 PCIe UBUS4 outbound/inbound BAR1/DDR verification…'), '');
+				rui.callSafe(function () { return rui.callWfoCtrl('pcie_test', -1); }).then(function (r) {
+					wfoBusy = false;
+					if (r && r.ok)
+						showGlobalMsg(_('PCIe UBUS4 Runner verification passed'), 'ok');
+					else
+						showGlobalMsg((r && (r.error || r.__rpcError)) || _('PCIe UBUS4 test failed'), 'err');
+					refresh();
+				});
+			}
+		});
+
+		var wfoDbBtn = rui.button(_('Soft-Doorbell Test'), {
+			small: true, icon: 'zap', disabled: true,
+			onClick: function () {
+				if (wfoBusy || !canWrite) return;
+				wfoBusy = true;
+				sync6858Controls();
+				showGlobalMsg(_('Running BCM43684 H2D/D2H soft-doorbell verification on Cores 8 & 9…'), '');
+				rui.callSafe(function () { return rui.callWfoCtrl('db_test', -1); }).then(function (r) {
+					wfoBusy = false;
+					if (r && r.ok)
+						showGlobalMsg(_('WFO soft-doorbell verification passed'), 'ok');
+					else
+						showGlobalMsg((r && (r.error || r.__rpcError)) || _('WFO soft-doorbell test failed'), 'err');
+					refresh();
+				});
+			}
+		});
+
+		var wfoKpiSlot = E('div', {});
+		var wfoRadioSlots = [0, 1].map(function (rid) {
+			var regPill = rui.pill(_('Not Registered'), '');
+			var actPill = rui.pill(_('Standby'), '');
+			var ctlPill = rui.pill(_('D2H Ctl on CPU'), 'ok', { dot: false });
+			var sw = rui.toggleSwitch(false, function (nextOn) {
+				if (wfoBusy || !canWrite) return;
+				wfoBusy = true;
+				sync6858Controls();
+				showGlobalMsg(nextOn
+					? _('Enabling WFO offload on Radio %d…').format(rid)
+					: _('Disabling WFO offload on Radio %d…').format(rid), '');
+				rui.callSafe(function () { return rui.callWfoCtrl(nextOn ? 'enable' : 'disable', rid); }).then(function (r) {
+					wfoBusy = false;
+					if (r && r.ok)
+						showGlobalMsg(_('Radio %d WFO state updated').format(rid), 'ok');
+					else
+						showGlobalMsg((r && (r.error || r.__rpcError)) || _('Radio WFO toggle failed'), 'err');
+					refresh();
+				});
+			}, { disabled: true, label: rid === 0 ? _('5GHz WFO') : _('2.4GHz WFO') });
+			var bodySlot = E('div', {});
+			var titleTxt = rid === 0
+				? _('5 GHz Radio (wl0 · Core 8 · pcie0)')
+				: _('2.4 GHz Radio (wl1 · Core 9 · pcie2)');
+			var box = E('div', { 'class': 'rnr-feat-card' }, [
+				E('div', { 'class': 'rnr-between', style: 'flex-wrap:wrap;gap:6px' }, [
+					E('span', { style: 'font-size:13px;font-weight:600;color:var(--rnr-text)' }, [titleTxt]),
+					E('div', { 'class': 'rnr-row', style: 'gap:6px' }, [regPill, actPill, sw])
+				]),
+				E('div', { 'class': 'rnr-row', style: 'gap:6px' }, [ctlPill]),
+				bodySlot
+			]);
+			return { id: rid, box: box, regPill: regPill, actPill: actPill, ctlPill: ctlPill, sw: sw, bodySlot: bodySlot, registered: false };
+		});
+		var wfoFrSlot = E('div', {});
+		var wfoTestSlot = E('div', {});
+
+		var wfoPanel = E('div', { style: 'display:none' }, [
+			rui.card(_('Dual-Band BCM43684 Wi-Fi Flow Offload (WFO)'), [
+				wfoKpiSlot,
+				E('div', { 'class': 'rnr-grid rnr-grid-2' }, [wfoRadioSlots[0].box, wfoRadioSlots[1].box]),
+				wfoFrSlot,
+				wfoTestSlot
+			], {
+				compact: true,
+				icon: 'wifi',
+				subtitle: _('Runner Quad 2 Cores 8 (5GHz wl0) & 9 (2.4GHz wl1) PCIe HWA/iDMA flowring offload with D2H control path pinned to CPU'),
+				actions: [
+					wfoStatePill,
+					wfoCtlCpuPill,
+					wfoFpmPill,
+					E('div', { 'class': 'rnr-row', style: 'gap:6px;padding:0 4px' }, [
+						E('span', { style: 'font-size:12px;color:var(--rnr-text-2)' }, [_('WFO')]),
+						wfoMasterSw
+					]),
+					wfoPcieBtn,
+					wfoDbBtn
+				]
+			})
+		]);
+
+		/* --- Panel B: 4-Quad Symmetric RX DMA & Core 10 Dual-10G --- */
+		var rxQuadSlot = E('div', {});
+		var fp10gSlot = E('div', {});
+		var rx10gPanel = E('div', { 'class': 'rnr-grid rnr-grid-2', style: 'display:none' }, [
+			rxQuadSlot,
+			fp10gSlot
+		]);
+
+		/* --- Panel C: Quad 3 Specialist Engines --- */
+		/* C1: Core 12 QM 288-Queue AQM / WRED */
+		var aqmStatePill = rui.pill(_('Standby'), '');
+		var aqmModeSel = E('select', { style: 'width:130px' }, [
+			E('option', { value: 'codel' }, ['CoDel']),
+			E('option', { value: 'pie' }, ['PIE']),
+			E('option', { value: 'wred' }, ['WRED'])
+		]);
+		var aqmModeBtn = rui.button(_('Apply Mode'), {
+			small: true, disabled: true,
+			onClick: function () {
+				if (aqmBusy || !canWrite) return;
+				var m = aqmModeSel.value;
+				aqmBusy = true;
+				sync6858Controls();
+				rui.callSafe(function () { return rui.callQmAqmCtrl('mode ' + m); }).then(function (r) {
+					aqmBusy = false;
+					showGlobalMsg((r && r.ok) ? _('QM AQM mode set to %s').format(m.toUpperCase()) : ((r && (r.error || r.__rpcError)) || _('QM AQM update failed')), (r && r.ok) ? 'ok' : 'err');
+					refresh();
+				});
+			}
+		});
+		var aqmTargetIn = E('input', { type: 'number', min: '100', max: '1000000', placeholder: '5000', style: 'width:110px' });
+		var aqmTargetBtn = rui.button(_('Set Target'), {
+			small: true, disabled: true,
+			onClick: function () {
+				if (aqmBusy || !canWrite) return;
+				var us = parseInt(aqmTargetIn.value, 10);
+				if (isNaN(us) || us < 100 || us > 1000000) {
+					showGlobalMsg(_('Target latency must be 100–1000000 µs'), 'warn');
+					return;
+				}
+				aqmBusy = true;
+				sync6858Controls();
+				rui.callSafe(function () { return rui.callQmAqmCtrl('target ' + us); }).then(function (r) {
+					aqmBusy = false;
+					showGlobalMsg((r && r.ok) ? _('QM AQM target latency set to %d µs').format(us) : ((r && (r.error || r.__rpcError)) || _('QM AQM update failed')), (r && r.ok) ? 'ok' : 'err');
+					refresh();
+				});
+			}
+		});
+		var aqmEcnSw = rui.toggleSwitch(false, function (nextOn) {
+			if (aqmBusy || !canWrite) return;
+			aqmBusy = true;
+			sync6858Controls();
+			rui.callSafe(function () { return rui.callQmAqmCtrl('ecn ' + (nextOn ? '1' : '0')); }).then(function (r) {
+				aqmBusy = false;
+				showGlobalMsg((r && r.ok) ? (nextOn ? _('QM AQM ECN marking enabled') : _('QM AQM ECN marking disabled')) : ((r && (r.error || r.__rpcError)) || _('QM AQM update failed')), (r && r.ok) ? 'ok' : 'err');
+				refresh();
+			});
+		}, { disabled: true, label: _('ECN Marking') });
+		var aqmResetBtn = rui.button(_('Reset'), {
+			small: true, icon: 'refresh', disabled: true,
+			onClick: function () {
+				if (aqmBusy || !canWrite) return;
+				aqmBusy = true;
+				sync6858Controls();
+				rui.callSafe(function () { return rui.callQmAqmCtrl('reset'); }).then(function (r) {
+					aqmBusy = false;
+					showGlobalMsg((r && r.ok) ? _('QM AQM counters reset') : ((r && (r.error || r.__rpcError)) || _('QM AQM reset failed')), (r && r.ok) ? 'ok' : 'err');
+					refresh();
+				});
+			}
+		});
+		var aqmKpiSlot = E('div', {});
+		var aqmTableSlot = E('div', {});
+
+		var aqmCard = rui.card(_('Core 12 · QM 288-Queue AQM / WRED Shaper'), [
+			E('div', { 'class': 'rnr-row', style: 'gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--rnr-elevated)' }, [
+				E('div', { 'class': 'rnr-row', style: 'gap:6px;flex-wrap:nowrap' }, [
+					E('span', { style: 'font-size:12px;color:var(--rnr-text-2);white-space:nowrap' }, [_('Algorithm')]),
+					aqmModeSel, aqmModeBtn
+				]),
+				E('div', { 'class': 'rnr-row', style: 'gap:6px;flex-wrap:nowrap' }, [
+					E('span', { style: 'font-size:12px;color:var(--rnr-text-2);white-space:nowrap' }, [_('Target (µs)')]),
+					aqmTargetIn, aqmTargetBtn
+				]),
+				E('div', { 'class': 'rnr-row', style: 'gap:6px;flex-wrap:nowrap' }, [
+					E('span', { style: 'font-size:12px;color:var(--rnr-text-2);white-space:nowrap' }, [_('ECN Marking')]),
+					aqmEcnSw
+				])
+			]),
+			aqmKpiSlot,
+			aqmTableSlot
+		], {
+			compact: true,
+			icon: 'sliders',
+			badge: aqmStatePill,
+			actions: [aqmResetBtn],
+			subtitle: _('Hardware Active Queue Management across 288 XRDP Queue Manager queues (CoDel / PIE / WRED + ECN)')
+		});
+
+		/* C2: Core 13 NetFlow + 1024-TCAM DNS/SNI Filter */
+		var nfStatePill = rui.pill(_('Standby'), '');
+		var nfActSel = E('select', { style: 'width:110px' }, [
+			E('option', { value: 'drop' }, [_('Drop')]),
+			E('option', { value: 'mark' }, [_('Mark')]),
+			E('option', { value: 'audit' }, [_('Audit')])
+		]);
+		var nfDomIn = E('input', { type: 'text', maxlength: '55', placeholder: _('Domain pattern (e.g. ads.example.com)'), style: 'flex:1 1 200px;min-width:160px' });
+		var nfAddBtn = rui.button(_('Add Domain Rule'), {
+			small: true, kind: 'primary', icon: 'check', disabled: true,
+			onClick: function () {
+				if (nfBusy || !canWrite) return;
+				var domVal = String(nfDomIn.value || '').trim();
+				if (!domVal || !/^[A-Za-z0-9._*-]{1,55}$/.test(domVal)) {
+					showGlobalMsg(_('Enter a valid domain pattern (1–55 chars, letters/digits/._*-)'), 'warn');
+					return;
+				}
+				var act = nfActSel.value;
+				nfBusy = true;
+				sync6858Controls();
+				rui.callSafe(function () { return rui.callNetflowCtrl('add ' + act + ' ' + domVal); }).then(function (r) {
+					nfBusy = false;
+					if (r && r.ok) {
+						nfDomIn.value = '';
+						showGlobalMsg(_('Added DNS/SNI rule: %s %s').format(act, domVal), 'ok');
+					} else {
+						showGlobalMsg((r && (r.error || r.__rpcError)) || _('Failed to add DNS/SNI rule'), 'err');
+					}
+					refresh();
+				});
+			}
+		});
+		var nfClearBtn = rui.button(_('Clear Rules'), {
+			small: true, kind: 'danger', icon: 'trash', disabled: true,
+			onClick: function () {
+				if (nfBusy || !canWrite) return;
+				rui.confirmModal(_('Clear DNS/SNI Filter Rules'),
+					_('Remove all Core 13 hardware DNS/SNI domain rules?'),
+					{ confirmLabel: _('Clear Rules'), danger: true }
+				).then(function (ok) {
+					if (!ok || nfBusy) return;
+					nfBusy = true;
+					sync6858Controls();
+					rui.callSafe(function () { return rui.callNetflowCtrl('clear'); }).then(function (r) {
+						nfBusy = false;
+						showGlobalMsg((r && r.ok) ? _('Cleared all Core 13 DNS/SNI rules') : ((r && (r.error || r.__rpcError)) || _('Clear failed')), (r && r.ok) ? 'ok' : 'err');
+						refresh();
+					});
+				});
+			}
+		});
+		var nfKpiSlot = E('div', {});
+		var nfRulesSlot = E('div', {});
+		var nfFlowsSlot = E('div', {});
+
+		var nfCard = rui.card(_('Core 13 · HW NetFlow & 1024-TCAM DNS/SNI Filter'), [
+			E('div', { 'class': 'rnr-row', style: 'gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--rnr-elevated)' }, [
+				nfActSel, nfDomIn, nfAddBtn
+			]),
+			nfKpiSlot,
+			E('div', { 'class': 'rnr-grid rnr-grid-2' }, [nfRulesSlot, nfFlowsSlot])
+		], {
+			compact: true,
+			icon: 'shield',
+			badge: nfStatePill,
+			actions: [nfClearBtn],
+			subtitle: _('Line-rate NetFlow accounting paired with 1024-entry TCAM DNS/TLS-SNI domain filtering')
+		});
+
+		/* C3: Core 14 Line-Rate HW Tap (.pcap) & 1ms Microburst Monitor */
+		var tapStatePill = rui.pill(_('Tap OFF'), '');
+		var tapRingPill = rui.pill(_('256×240B Ring'), '', { dot: false });
+		var tapEnSw = rui.toggleSwitch(false, function (nextOn) {
+			if (tapBusy || !canWrite) return;
+			tapBusy = true;
+			sync6858Controls();
+			rui.callSafe(function () { return rui.callHwTapCtrl('enable ' + (nextOn ? '1' : '0')); }).then(function (r) {
+				tapBusy = false;
+				showGlobalMsg((r && r.ok) ? (nextOn ? _('Core 14 HW Tap capture enabled') : _('Core 14 HW Tap capture paused')) : ((r && (r.error || r.__rpcError)) || _('HW Tap toggle failed')), (r && r.ok) ? 'ok' : 'err');
+				refresh();
+			});
+		}, { disabled: true, label: _('Enable HW Tap') });
+
+		var tapPresetSel = E('select', { style: 'width:155px' }, [
+			E('option', { value: '' }, [_('Port Mask Presets…')]),
+			E('option', { value: '0x57' }, ['0x57 · ' + _('All Ports')]),
+			E('option', { value: '0x50' }, ['0x50 · ' + _('10G eth3 + pon0')]),
+			E('option', { value: '0x10' }, ['0x10 · eth3 (10G)']),
+			E('option', { value: '0x40' }, ['0x40 · pon0 (XGS-PON)']),
+			E('option', { value: '0x07' }, ['0x07 · eth0–eth2 (1G)'])
+		]);
+		var tapMaskIn = E('input', { type: 'text', maxlength: '8', placeholder: '0x57', style: 'width:90px' });
+		tapPresetSel.addEventListener('change', function () {
+			if (tapPresetSel.value) tapMaskIn.value = tapPresetSel.value;
+		});
+		var tapMaskBtn = rui.button(_('Apply Mask'), {
+			small: true, disabled: true,
+			onClick: function () {
+				if (tapBusy || !canWrite) return;
+				var mv = String(tapMaskIn.value || '').trim();
+				if (!/^(?:0[xX])?[0-9a-fA-F]{1,4}$/.test(mv)) {
+					showGlobalMsg(_('Port mask must be a valid hex value (e.g. 0x57)'), 'warn');
+					return;
+				}
+				tapBusy = true;
+				sync6858Controls();
+				rui.callSafe(function () { return rui.callHwTapCtrl('mask ' + mv); }).then(function (r) {
+					tapBusy = false;
+					showGlobalMsg((r && r.ok) ? _('HW Tap port mask set to %s').format(mv) : ((r && (r.error || r.__rpcError)) || _('Failed to set port mask')), (r && r.ok) ? 'ok' : 'err');
+					refresh();
+				});
+			}
+		});
+
+		var tapThreshIn = E('input', { type: 'number', min: '1', max: '20000', placeholder: '1000', style: 'width:100px' });
+		var tapThreshBtn = rui.button(_('Set Threshold'), {
+			small: true, disabled: true,
+			onClick: function () {
+				if (tapBusy || !canWrite) return;
+				var mbps = parseInt(tapThreshIn.value, 10);
+				if (isNaN(mbps) || mbps < 1 || mbps > 20000) {
+					showGlobalMsg(_('Microburst threshold must be 1–20000 Mbps'), 'warn');
+					return;
+				}
+				tapBusy = true;
+				sync6858Controls();
+				rui.callSafe(function () { return rui.callHwTapCtrl('thresh ' + mbps); }).then(function (r) {
+					tapBusy = false;
+					showGlobalMsg((r && r.ok) ? _('Microburst threshold set to %d Mbps').format(mbps) : ((r && (r.error || r.__rpcError)) || _('Failed to set threshold')), (r && r.ok) ? 'ok' : 'err');
+					refresh();
+				});
+			}
+		});
+
+		var tapClearBtn = rui.button(_('Clear Ring'), {
+			small: true, kind: 'danger', icon: 'trash', disabled: true,
+			onClick: function () {
+				if (tapBusy || !canWrite) return;
+				tapBusy = true;
+				sync6858Controls();
+				rui.callSafe(function () { return rui.callHwTapCtrl('clear'); }).then(function (r) {
+					tapBusy = false;
+					showGlobalMsg((r && r.ok) ? _('HW Tap capture ring & burst history cleared') : ((r && (r.error || r.__rpcError)) || _('Clear failed')), (r && r.ok) ? 'ok' : 'err');
+					refresh();
+				});
+			}
+		});
+
+		var tapPcapBtn = rui.button(_('Download .pcap'), {
+			small: true, kind: 'primary', icon: 'download', disabled: true,
+			onClick: function () {
+				if (pcapBusy || !canWrite) return;
+				pcapBusy = true;
+				sync6858Controls();
+				showGlobalMsg(_('Exporting hardware capture buffer (/sys/kernel/debug/bcm6856_rnr/hw_tap.pcap)…'), '');
+				rui.callSafe(function () { return rui.callHwTapCtrl('pcap_b64'); }).then(function (r) {
+					pcapBusy = false;
+					sync6858Controls();
+					if (r && r.ok && r.b64) {
+						var ts = new Date().toISOString().replace(/[:.]/g, '-');
+						rui.downloadBase64(r.b64, 'bcm68580-hw-tap-' + ts + '.pcap', 'application/vnd.tcpdump.pcap');
+						showGlobalMsg(_('Downloaded hw_tap.pcap (%s)').format(rui.fmtBytes(r.bytes || 0)), 'ok');
+					} else {
+						showGlobalMsg((r && (r.error || r.__rpcError)) || _('Failed to export hw_tap.pcap'), 'err');
+					}
+				});
+			}
+		});
+
+		var tapKpiSlot = E('div', {});
+		var tapTableSlot = E('div', {});
+
+		var tapCard = rui.card(_('Core 14 · Line-Rate HW Tap (.pcap) & 1ms Microburst Monitor'), [
+			E('div', { 'class': 'rnr-row', style: 'gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--rnr-elevated)' }, [
+				E('div', { 'class': 'rnr-row', style: 'gap:6px;flex-wrap:nowrap' }, [
+					E('span', { style: 'font-size:12px;color:var(--rnr-text-2);white-space:nowrap' }, [_('Port Mask')]),
+					tapPresetSel, tapMaskIn, tapMaskBtn
+				]),
+				E('div', { 'class': 'rnr-row', style: 'gap:6px;flex-wrap:nowrap' }, [
+					E('span', { style: 'font-size:12px;color:var(--rnr-text-2);white-space:nowrap' }, [_('Burst Threshold (Mbps)')]),
+					tapThreshIn, tapThreshBtn
+				])
+			]),
+			tapKpiSlot,
+			tapTableSlot
+		], {
+			compact: true,
+			icon: 'activity',
+			badge: tapStatePill,
+			actions: [
+				tapRingPill,
+				E('div', { 'class': 'rnr-row', style: 'gap:6px;padding:0 4px' }, [
+					E('span', { style: 'font-size:12px;color:var(--rnr-text-2)' }, [_('Capture')]),
+					tapEnSw
+				]),
+				tapClearBtn,
+				tapPcapBtn
+			],
+			subtitle: _('Zero-CPU 256-slot × 240B hardware packet tap with 1ms microburst peak detector and one-click .pcap export')
+		});
+
+		var quad3Panel = E('div', { 'class': 'rnr-stack', style: 'gap:16px;display:none' }, [
+			aqmCard, nfCard, tapCard
+		]);
+
+		function sync6858Controls() {
+			var drv = !!(lastRes && lastRes.driver_loaded);
+			var wfoAvail = drv && !!(lastRes && lastRes.wfo && lastRes.wfo.available);
+			var aqmAvail = drv && !!(lastRes && lastRes.qm_aqm && lastRes.qm_aqm.available);
+			var nfAvail = drv && !!(lastRes && lastRes.netflow && lastRes.netflow.available);
+			var tapAvail = drv && !!(lastRes && lastRes.hw_tap && lastRes.hw_tap.available);
+			var pcapAvail = drv && !!(lastRes && lastRes.hw_tap && lastRes.hw_tap.pcap_available);
+
+			rui.updateToggleSwitch(wfoMasterSw, wfoMasterSw._checked, !canWrite || !wfoAvail || wfoBusy);
+			wfoPcieBtn.disabled = !canWrite || !drv || wfoBusy;
+			wfoDbBtn.disabled = !canWrite || !wfoAvail || wfoBusy;
+			wfoRadioSlots.forEach(function (rs) {
+				rui.updateToggleSwitch(rs.sw, rs.sw._checked, !canWrite || !wfoAvail || !rs.registered || wfoBusy);
+			});
+
+			aqmModeSel.disabled = !canWrite || !aqmAvail || aqmBusy;
+			aqmModeBtn.disabled = !canWrite || !aqmAvail || aqmBusy;
+			aqmTargetIn.disabled = !canWrite || !aqmAvail || aqmBusy;
+			aqmTargetBtn.disabled = !canWrite || !aqmAvail || aqmBusy;
+			rui.updateToggleSwitch(aqmEcnSw, aqmEcnSw._checked, !canWrite || !aqmAvail || aqmBusy);
+			aqmResetBtn.disabled = !canWrite || !aqmAvail || aqmBusy;
+
+			nfActSel.disabled = !canWrite || !nfAvail || nfBusy;
+			nfDomIn.disabled = !canWrite || !nfAvail || nfBusy;
+			nfAddBtn.disabled = !canWrite || !nfAvail || nfBusy;
+			nfClearBtn.disabled = !canWrite || !nfAvail || nfBusy;
+
+			rui.updateToggleSwitch(tapEnSw, tapEnSw._checked, !canWrite || !tapAvail || tapBusy);
+			tapPresetSel.disabled = !canWrite || !tapAvail || tapBusy;
+			tapMaskIn.disabled = !canWrite || !tapAvail || tapBusy;
+			tapMaskBtn.disabled = !canWrite || !tapAvail || tapBusy;
+			tapThreshIn.disabled = !canWrite || !tapAvail || tapBusy;
+			tapThreshBtn.disabled = !canWrite || !tapAvail || tapBusy;
+			tapClearBtn.disabled = !canWrite || !tapAvail || tapBusy;
+			tapPcapBtn.disabled = !canWrite || !pcapAvail || pcapBusy;
+		}
+
+		function renderWfoPanel(res) {
+			var wfo = (res && res.wfo) || {};
+			var eng = wfo.engine || {};
+			var radios = Array.isArray(wfo.radios) ? wfo.radios : [];
+			var flowrings = Array.isArray(wfo.flowrings) ? wfo.flowrings : [];
+			var pt = wfo.pcie_test || {};
+			var dt = wfo.db_test || {};
+			var activeRadios = eng.radios_active || 0;
+
+			rui.updatePill(wfoStatePill, eng.enabled ? _('WFO Enabled (%d/2)').format(activeRadios) : _('WFO Standby'), eng.enabled ? 'ok' : '');
+			rui.updatePill(wfoFpmPill, eng.fpm_pool_ok ? _('FPM Pool OK') : _('FPM Pool Standby'), eng.fpm_pool_ok ? 'accent' : '');
+			rui.updateToggleSwitch(wfoMasterSw, !!eng.enabled, !canWrite || !wfo.available || wfoBusy);
+
+			dom.content(wfoKpiSlot, rui.kpiGrid([
+				rui.kpiCard({
+					label: _('Active WFO Radios'),
+					value: String(activeRadios),
+					unit: '/ 2',
+					sub: _('Registered: %d / 2 BCM43684').format(radios.filter(function (r) { return r && r.registered; }).length)
+				}),
+				rui.kpiCard({
+					label: _('Active Flowrings'),
+					value: rui.fmtNum(eng.flowrings_total != null ? eng.flowrings_total : flowrings.length),
+					sub: _('Offloaded: %s').format(rui.fmtNum(flowrings.filter(function (f) { return f && f.off; }).length))
+				}),
+				rui.kpiCard({
+					label: _('WFO TX Offload'),
+					value: rui.fmtNum(eng.tx_offload_pkts || 0),
+					unit: _('pkts'),
+					sub: _('FPM TX Freed %s').format(rui.fmtNum(eng.fpm_tx_freed || 0))
+				}),
+				rui.kpiCard({
+					label: _('WFO RX Offload'),
+					value: rui.fmtNum(eng.rx_offload_pkts || 0),
+					unit: _('pkts'),
+					sub: _('FPM RX Refill %s').format(rui.fmtNum(eng.fpm_rx_refill || 0))
+				})
+			], 4));
+
+			var rMap = {};
+			radios.forEach(function (r) { if (r && r.id != null) rMap[r.id] = r; });
+
+			wfoRadioSlots.forEach(function (rs) {
+				var r = rMap[rs.id] || { id: rs.id, registered: false, core: 8 + rs.id };
+				var re = r.engine || {};
+				rs.registered = !!r.registered;
+				rui.updatePill(rs.regPill, r.registered ? _('Registered') : _('Not Registered'), r.registered ? 'ok' : '');
+				rui.updatePill(rs.actPill, re.active ? _('Offload Active') : _('Standby'), re.active ? 'accent' : '');
+				rui.updateToggleSwitch(rs.sw, !!re.active, !canWrite || !wfo.available || !r.registered || wfoBusy);
+
+				if (!r.registered) {
+					dom.content(rs.bodySlot, rui.kvList([
+						[_('PCIe Device'), _('Not bound (load brcmfmac / enable radio)')],
+						[_('Runner Core'), _('Core %d · Ready').format(r.core || (8 + rs.id))]
+					]));
+					return;
+				}
+				var capPills = E('div', { 'class': 'rnr-row', style: 'gap:4px;justify-content:flex-end' }, [
+					rui.pill(r.hwa ? 'HWA RX' : 'No HWA', r.hwa ? 'ok' : '', { dot: false }),
+					rui.pill(r.idma ? 'iDMA' : 'No iDMA', r.idma ? 'accent' : '', { dot: false }),
+					rui.pill(r.bca_msi ? 'BCA MSI' : 'Std MSI', r.bca_msi ? 'ok' : '', { dot: false }),
+					re.d2h_redir ? rui.pill(_('D2H Redir'), 'accent', { dot: false }) : ''
+				]);
+				dom.content(rs.bodySlot, rui.kvList([
+					[_('PCIe Device / ID'), (r.dev || '—') + ' · ' + (r.pci_id || '—'), 'rnr-mono'],
+					[_('BAR0 / BAR2'), (r.bar0 || '—') + ' · ' + (r.bar2 || '—'), 'rnr-mono'],
+					[_('HW Features'), capPills],
+					[_('TX / RX Offload'), _('%s TX (%s drop) · %s RX (%s slow)').format(
+						rui.fmtNum(re.tx_pkts || 0), rui.fmtNum(re.tx_drops || 0),
+						rui.fmtNum(re.rx_pkts || 0), rui.fmtNum(re.rx_slow || 0))],
+					[_('TXCpl / RXCpl / Refill'), '%s / %s / %s'.format(
+						rui.fmtNum(re.txcpl || 0), rui.fmtNum(re.rxcpl || 0), rui.fmtNum(re.rx_refill || 0))],
+					[_('Runner Ops / Faults'), '%s / %s · %d %s'.format(
+						rui.fmtNum(re.rnr_ops || 0), rui.fmtNum(re.rnr_faults || 0),
+						re.flowrings || 0, _('flowrings'))]
+				]));
+			});
+
+			var frRows = flowrings.map(function (f) {
+				return [
+					f.radio === 0 ? 'wl0 (5G)' : 'wl1 (2.4G)',
+					'#' + String(f.id),
+					String(f.ring),
+					String(f.if_idx),
+					String(f.prio),
+					f.uc ? _('Unicast') : _('Multicast'),
+					rui.pill(f.off ? _('HW Offload') : _('CPU Path'), f.off ? 'ok' : '', { dot: false }),
+					E('span', { 'class': 'rnr-mono' }, [f.da || '—']),
+					rui.fmtNum(f.tx || 0)
+				];
+			});
+			dom.content(wfoFrSlot, rui.table([
+				{ label: _('Radio'), mono: true },
+				{ label: _('FlowID'), mono: true },
+				{ label: _('Ring'), numeric: true },
+				{ label: _('IF'), numeric: true },
+				{ label: _('Prio'), numeric: true },
+				{ label: _('Type') },
+				{ label: _('Path') },
+				{ label: _('Dest MAC'), mono: true },
+				{ label: _('TX Packets'), numeric: true }
+			], frRows, { emptyText: _('No active Wi-Fi flowrings reported. Flowrings appear automatically once Wi-Fi stations transmit.') }));
+
+			var testBoxes = [];
+			if (pt.valid) {
+				var ptRows = (pt.radios || []).map(function (pr) {
+					return [
+						pr.pcie + ' (C' + pr.core + ')',
+						pr.dev + ' (' + pr.id + ')',
+						rui.pill(pr.pass ? _('PASS') : _('FAIL'), pr.pass ? 'ok' : 'err'),
+						'out=' + (pr.out_ok ? '1' : '0') + ' bar1=' + (pr.bar1_ok ? '1' : '0') + ' ddr=' + (pr.ddr_ok ? '1' : '0'),
+						'cpu=' + pr.cpu_id + ' rnr=' + pr.rnr_id,
+						rui.fmtNum(pr.us || 0) + ' µs'
+					];
+				});
+				testBoxes.push(E('div', { 'class': 'rnr-stack', style: 'gap:6px;padding:10px 12px;border-radius:10px;background:var(--rnr-elevated)' }, [
+					E('div', { 'class': 'rnr-between', style: 'flex-wrap:wrap;gap:6px' }, [
+						E('span', { style: 'font-size:12px;font-weight:600' }, [_('PCIe UBUS4 Hardware Verification Result')]),
+						rui.pill(pt.pass ? _('PASS') : _('FAIL'), pt.pass ? 'ok' : 'err')
+					]),
+					rui.table([
+						{ label: _('Port / Core'), mono: true },
+						{ label: _('Device'), mono: true },
+						{ label: _('Result') },
+						{ label: _('Checks'), mono: true },
+						{ label: _('ChipID Readback'), mono: true },
+						{ label: _('Elapsed'), numeric: true }
+					], ptRows)
+				]));
+			}
+			if (dt.valid) {
+				var dtRows = (dt.radios || []).map(function (dr) {
+					return [
+						'radio' + dr.radio + ' (C' + dr.core + ')',
+						rui.pill(dr.pass ? _('PASS') : _('FAIL'), dr.pass ? 'ok' : 'err'),
+						'ctl=' + (dr.ctl_ok ? '1' : '0') + ' wake=' + (dr.wake_ok ? '1' : '0') + ' rst=' + (dr.restore_ok ? '1' : '0'),
+						dr.ops || '—',
+						(dr.magic || '—') + ' · ver ' + (dr.ver || '—'),
+						rui.fmtNum(dr.us || 0) + ' µs'
+					];
+				});
+				testBoxes.push(E('div', { 'class': 'rnr-stack', style: 'gap:6px;padding:10px 12px;border-radius:10px;background:var(--rnr-elevated)' }, [
+					E('div', { 'class': 'rnr-between', style: 'flex-wrap:wrap;gap:6px' }, [
+						E('span', { style: 'font-size:12px;font-weight:600' }, [_('WFO Soft-Doorbell Verification Result')]),
+						rui.pill(dt.pass ? _('PASS') : _('FAIL'), dt.pass ? 'ok' : 'err')
+					]),
+					rui.table([
+						{ label: _('Radio / Core'), mono: true },
+						{ label: _('Result') },
+						{ label: _('Checks'), mono: true },
+						{ label: _('Ops Delta'), mono: true },
+						{ label: _('Magic / FW Ver'), mono: true },
+						{ label: _('Elapsed'), numeric: true }
+					], dtRows)
+				]));
+			}
+			dom.content(wfoTestSlot, testBoxes.length ? E('div', { 'class': 'rnr-stack', style: 'gap:10px' }, testBoxes) : '');
+		}
+
+		function renderRx10gPanel(res) {
+			var rxq = (res && res.rx_quads) || {};
+			var fp10 = (res && res.fp10g) || {};
+			var quads = Array.isArray(rxq.quads) ? rxq.quads : [
+				{ quad: 0, core: 3,  cpu: 0, gic_spi: 128, irq: 0, active: false, pkts: 0 },
+				{ quad: 1, core: 7,  cpu: 1, gic_spi: 129, irq: 0, active: false, pkts: 0 },
+				{ quad: 2, core: 11, cpu: 2, gic_spi: 130, irq: 0, active: false, pkts: 0 },
+				{ quad: 3, core: 15, cpu: 3, gic_spi: 131, irq: 0, active: false, pkts: 0 }
+			];
+			var totRx = rxq.total_pkts || quads.reduce(function (a, q) { return a + (q.pkts || 0); }, 0);
+			var segTones = ['accent', 'ok', 'warn', 'info'];
+			var segs = quads.map(function (q, idx) {
+				return {
+					label: 'CPU' + q.cpu + ' (C' + q.core + ')',
+					value: q.pkts || 0,
+					text: rui.fmtNum(q.pkts || 0),
+					tone: segTones[idx % 4]
+				};
+			});
+			var rxRows = quads.map(function (q) {
+				var pct = totRx > 0 ? ((q.pkts * 100) / totRx).toFixed(1) + '%' : '—';
+				return [
+					'Q' + q.quad + ' · ' + _('Core %d').format(q.core),
+					'CPU ' + q.cpu + ' · GIC_SPI ' + q.gic_spi,
+					q.irq ? ('IRQ ' + q.irq) : '—',
+					rui.pill(q.active ? _('Active') : _('Standby'), q.active ? 'ok' : ''),
+					rui.fmtNum(q.pkts || 0),
+					pct
+				];
+			});
+			dom.content(rxQuadSlot, rui.card(_('4-Quad Symmetric RX DMA (CPU 0..3)'), [
+				totRx > 0 ? rui.stackedBar(segs, totRx, { legend: true }) : '',
+				rui.table([
+					{ label: _('Quad / Core'), mono: true },
+					{ label: _('CPU / GIC SPI'), mono: true },
+					{ label: _('Linux IRQ'), mono: true },
+					{ label: _('State') },
+					{ label: _('RX Packets'), numeric: true },
+					{ label: _('Share'), numeric: true }
+				], rxRows)
+			], {
+				compact: true,
+				icon: 'network',
+				badge: rui.pill(_('Mask %s · %d/4 Quads').format(rxq.mask_hex || '0x00', rxq.active_quads || 0), (rxq.active_quads || 0) >= 4 ? 'ok' : 'accent'),
+				subtitle: _('Per-CPU 128-slot RX DMA rings distributed across Cores 3 / 7 / 11 / 15 (GIC_SPI 128–131)')
+			}));
+
+			var eth3Pkts = fp10.eth3_pkts || 0;
+			var pon0Pkts = fp10.pon0_pkts || 0;
+			var tot10g = Math.max(1, eth3Pkts + pon0Pkts);
+			dom.content(fp10gSlot, rui.card(_('Core 10 · Dual-10G Fastpath (eth3 + pon0)'), [
+				rui.kpiGrid([
+					rui.kpiCard({
+						label: _('eth3 · 10GBASE-T (Port 4)'),
+						value: rui.fmtNum(eth3Pkts),
+						unit: _('pkts'),
+						bar: rui.capacityBar(eth3Pkts, tot10g, { tone: 'accent' }),
+						sub: _('BCM84891L XFI 10G Copper')
+					}),
+					rui.kpiCard({
+						label: _('pon0 · 10G XGS-PON (Port 6)'),
+						value: rui.fmtNum(pon0Pkts),
+						unit: _('pkts'),
+						bar: rui.capacityBar(pon0Pkts, tot10g, { tone: 'ok' }),
+						sub: _('10G Optical WAN Fastpath')
+					})
+				], 2),
+				rui.kvList([
+					[_('Core 10 Engine State'), rui.pill(fp10.active ? _('Active') : _('Standby'), fp10.active ? 'ok' : '')],
+					[_('Combined 10G Fastpath'), rui.fmtNum(eth3Pkts + pon0Pkts) + ' ' + _('pkts'), 'rnr-mono']
+				])
+			], {
+				compact: true,
+				icon: 'zap',
+				badge: rui.pill(fp10.active ? _('Core 10 Active') : _('Standby'), fp10.active ? 'ok' : ''),
+				subtitle: _('Dedicated Quad 2 Core 10 wire-speed dual-10G fastpath between 10GBASE-T eth3 and XGS-PON pon0')
+			}));
+		}
+
+		function renderQuad3Panel(res) {
+			var activeEl = (typeof document !== 'undefined') ? document.activeElement : null;
+
+			/* 1. Core 12 QM 288Q AQM */
+			var aqm = (res && res.qm_aqm) || {};
+			rui.updatePill(aqmStatePill, aqm.active ? _('%s Active · %dQ').format(String(aqm.mode || 'codel').toUpperCase(), aqm.qm_queues || 288) : _('Standby'), aqm.active ? 'ok' : '');
+			if (activeEl !== aqmModeSel && aqm.mode)
+				aqmModeSel.value = aqm.mode;
+			if (activeEl !== aqmTargetIn && aqm.target_us != null)
+				aqmTargetIn.value = String(aqm.target_us);
+			rui.updateToggleSwitch(aqmEcnSw, !!aqm.ecn_en, !canWrite || !aqm.available || aqmBusy);
+
+			dom.content(aqmKpiSlot, rui.kpiGrid([
+				rui.kpiCard({
+					label: _('AQM Packets / Ops'),
+					value: rui.fmtNum(aqm.pkts || 0),
+					sub: _('Ops %s · Faults %s').format(rui.fmtNum(aqm.ops || 0), rui.fmtNum(aqm.faults || 0))
+				}),
+				rui.kpiCard({
+					label: _('ECN Marks'),
+					value: rui.fmtNum(aqm.ecn_marks || 0),
+					sub: aqm.ecn_en ? _('ECN Enabled') : _('ECN Disabled')
+				}),
+				rui.kpiCard({
+					label: _('AQM Drops'),
+					value: rui.fmtNum(aqm.aqm_drops || 0),
+					sub: _('Target %s µs').format(rui.fmtNum(aqm.target_us || 5000))
+				}),
+				rui.kpiCard({
+					label: _('Max Queue Depth'),
+					value: rui.fmtNum(aqm.max_q_depth || 0),
+					sub: _('Busiest Q%d · Total Queued %s').format(aqm.busiest_q || 0, rui.fmtNum(aqm.total_queued || 0))
+				})
+			], 4));
+
+			var qList = Array.isArray(aqm.queues) ? aqm.queues : [];
+			var maxPeak = Math.max(1, aqm.max_q_depth || 1);
+			var qRows = qList.map(function (q) {
+				return [
+					'Q' + String(q.id),
+					q.name || ('Q' + q.id),
+					rui.fmtNum(q.depth || 0),
+					rui.fmtNum(q.peak || 0),
+					rui.fmtNum(q.marks || 0),
+					rui.fmtNum(q.drops || 0),
+					rui.capacityBar(q.depth || 0, Math.max(maxPeak, q.peak || 1), { tone: (q.drops || 0) > 0 ? 'warn' : 'accent' })
+				];
+			});
+			dom.content(aqmTableSlot, rui.table([
+				{ label: _('Queue'), mono: true },
+				{ label: _('Name') },
+				{ label: _('Depth'), numeric: true },
+				{ label: _('Peak'), numeric: true },
+				{ label: _('ECN Marks'), numeric: true },
+				{ label: _('Drops'), numeric: true },
+				{ label: _('Occupancy') }
+			], qRows, { emptyText: _('No active non-empty QM queues reported.') }));
+
+			/* 2. Core 13 NetFlow + 1024-TCAM DNS/SNI Filter */
+			var nf = (res && res.netflow) || {};
+			rui.updatePill(nfStatePill, nf.active ? _('Active · %d TCAM').format(nf.tcam_cap || 1024) : _('Standby'), nf.active ? 'ok' : '');
+			dom.content(nfKpiSlot, rui.kpiGrid([
+				rui.kpiCard({
+					label: _('DNS/SNI Rules'),
+					value: rui.fmtNum(nf.dns_rules || 0),
+					unit: '/ 16',
+					sub: _('TCAM Cap %s').format(rui.fmtNum(nf.tcam_cap || 1024))
+				}),
+				rui.kpiCard({
+					label: _('TCAM Hits'),
+					value: rui.fmtNum(nf.tcam_hits || 0),
+					sub: _('Pkts %s · Ops %s').format(rui.fmtNum(nf.pkts || 0), rui.fmtNum(nf.ops || 0))
+				}),
+				rui.kpiCard({
+					label: _('DNS / SNI Hits'),
+					value: rui.fmtNum((nf.dns_hits || 0) + (nf.sni_hits || 0)),
+					sub: _('DNS %s · SNI %s').format(rui.fmtNum(nf.dns_hits || 0), rui.fmtNum(nf.sni_hits || 0))
+				}),
+				rui.kpiCard({
+					label: _('Blocked Packets'),
+					value: rui.fmtNum(nf.blocked || 0),
+					sub: _('Active Flows %s · Faults %s').format(rui.fmtNum(nf.active_flows || 0), rui.fmtNum(nf.faults || 0))
+				})
+			], 4));
+
+			var nfRuleRows = (Array.isArray(nf.rules) ? nf.rules : []).map(function (r) {
+				var tone = r.action === 'drop' ? 'err' : (r.action === 'mark' ? 'warn' : 'accent');
+				return [
+					'#' + String(r.id),
+					rui.pill(r.action, tone, { dot: false }),
+					E('span', { 'class': 'rnr-mono' }, [r.pat || '—']),
+					rui.fmtNum(r.hits || 0),
+					rui.button(_('Delete'), {
+						small: true, kind: 'danger', disabled: !canWrite || nfBusy,
+						onClick: function () {
+							if (nfBusy || !canWrite) return;
+							nfBusy = true;
+							sync6858Controls();
+							rui.callSafe(function () { return rui.callNetflowCtrl('del ' + r.id); }).then(function (resp) {
+								nfBusy = false;
+								showGlobalMsg((resp && resp.ok) ? _('Deleted DNS/SNI rule #%d').format(r.id) : ((resp && (resp.error || resp.__rpcError)) || _('Delete failed')), (resp && resp.ok) ? 'ok' : 'err');
+								refresh();
+							});
+						}
+					})
+				];
+			});
+			dom.content(nfRulesSlot, rui.table([
+				{ label: _('ID'), mono: true },
+				{ label: _('Action') },
+				{ label: _('Domain Pattern'), mono: true },
+				{ label: _('Hits'), numeric: true },
+				{ label: _('Control') }
+			], nfRuleRows, { emptyText: _('No DNS/SNI filter rules configured.') }));
+
+			var nfFlowRows = (Array.isArray(nf.flows) ? nf.flows : []).map(function (fl) {
+				return [
+					rui.pill(rui.fmtProto(fl.proto), 'accent', { dot: false }),
+					E('span', { 'class': 'rnr-mono', style: 'font-size:11.5px' }, [fl.src || '—']),
+					E('span', { 'class': 'rnr-mono', style: 'font-size:11.5px' }, [fl.dst || '—']),
+					rui.fmtNum(fl.pkts || 0),
+					rui.fmtBytes(fl.bytes || 0)
+				];
+			});
+			dom.content(nfFlowsSlot, rui.table([
+				{ label: _('Proto') },
+				{ label: _('Source'), mono: true },
+				{ label: _('Destination'), mono: true },
+				{ label: _('Packets'), numeric: true },
+				{ label: _('Bytes'), numeric: true }
+			], nfFlowRows, { emptyText: _('No active NetFlow records captured yet.') }));
+
+			/* 3. Core 14 Line-Rate HW Tap & 1ms Microburst */
+			var tap = (res && res.hw_tap) || {};
+			rui.updatePill(tapStatePill, tap.tap_en ? _('Capturing · %s').format(tap.port_mask || '0x0') : (tap.active ? _('Armed (Paused)') : _('Standby')), tap.tap_en ? 'ok' : (tap.active ? 'accent' : ''));
+			rui.updatePill(tapRingPill, _('%d×%dB Ring').format(tap.ring_slots || 256, tap.snaplen || 240), '');
+			rui.updateToggleSwitch(tapEnSw, !!tap.tap_en, !canWrite || !tap.available || tapBusy);
+			if (activeEl !== tapMaskIn && tap.port_mask)
+				tapMaskIn.value = tap.port_mask;
+			if (activeEl !== tapThreshIn && tap.burst_thresh_mbps != null)
+				tapThreshIn.value = String(tap.burst_thresh_mbps);
+
+			dom.content(tapKpiSlot, rui.kpiGrid([
+				rui.kpiCard({
+					label: _('Captured / Ring'),
+					value: rui.fmtNum(tap.captured || 0),
+					unit: '/ ' + String(tap.ring_slots || 256),
+					sub: _('Drops %s · Snaplen %dB').format(rui.fmtNum(tap.ring_drops || 0), tap.snaplen || 240)
+				}),
+				rui.kpiCard({
+					label: _('Peak / Current Rate'),
+					value: fmtRateKbps(tap.burst_peak_kbps || 0),
+					sub: _('Current %s').format(fmtRateKbps(tap.burst_cur_kbps || 0))
+				}),
+				rui.kpiCard({
+					label: _('Peak / Current PPS'),
+					value: rui.fmtNum(tap.burst_peak_pps || 0),
+					unit: 'pps',
+					sub: _('Current %s pps').format(rui.fmtNum(tap.burst_cur_pps || 0))
+				}),
+				rui.kpiCard({
+					label: _('1ms Microburst Events'),
+					value: rui.fmtNum(tap.burst_events || 0),
+					sub: _('Threshold %s Mbps · Faults %s').format(rui.fmtNum(tap.burst_thresh_mbps || 0), rui.fmtNum(tap.faults || 0))
+				})
+			], 4));
+
+			var burstRows = (Array.isArray(tap.bursts) ? tap.bursts : []).map(function (b) {
+				return [
+					'#' + String(b.idx),
+					(b.ifname || ('port' + b.port)) + ' (p' + b.port + ')',
+					fmtRateKbps(b.kbps || 0),
+					rui.fmtNum(b.pps || 0) + ' pps',
+					rui.fmtNum(b.ts_ms || 0) + ' ms'
+				];
+			});
+			dom.content(tapTableSlot, rui.table([
+				{ label: _('Idx'), mono: true },
+				{ label: _('Port'), mono: true },
+				{ label: _('Burst Rate'), numeric: true },
+				{ label: _('Burst PPS'), numeric: true },
+				{ label: _('Timestamp'), numeric: true }
+			], burstRows, { emptyText: _('No 1ms microburst threshold exceedances recorded.') }));
+		}
+
 		/* 5. Hardware Telemetry Table */
 		function renderAppStats(res, cores) {
 			var fp = (res && res.fastpath) || {};
@@ -1092,7 +2024,7 @@ return view.extend({
 				}
 				return [
 					'Q' + c.quad + ' · ' + _('Core %d').format(c.id),
-					roleLabel(c.role_id, c.role),
+					roleLabel(c.role_id, c.role, c.id),
 					E('span', { 'class': 'rnr-mono', style: 'font-size:11.5px' }, [
 						c.powered ? ('%d/16 · %s · T%d'.format(c.threads_bound || 0, c.sch_name || '16SP', c.thr || 0)) : _('0/16 · BPCM Off')
 					]),
@@ -1152,7 +2084,7 @@ return view.extend({
 			var diagRows = (cores || []).map(function (c) {
 				return [
 					_('Core %d').format(c.id),
-					roleLabel(c.role_id, c.role),
+					roleLabel(c.role_id, c.role, c.id),
 					rui.pill(c.online ? _('Online') : _('Offline'), c.online ? 'ok' : ''),
 					c.util_pct != null ? (c.util_pct.toFixed(1) + '%') : '—',
 					rui.fmtNum(c.pkts),
@@ -1217,6 +2149,18 @@ return view.extend({
 			updateKpis(res, cluster, wdogOkCount, activeCount);
 			renderProfileBench(res, cores);
 			ensureCards(cores, coreMeta, cluster);
+
+			var is6858 = (cluster.cores_total >= 16 || res.is_6858 === true);
+			wfoPanel.style.display = is6858 ? '' : 'none';
+			rx10gPanel.style.display = is6858 ? '' : 'none';
+			quad3Panel.style.display = is6858 ? '' : 'none';
+			if (is6858) {
+				renderWfoPanel(res);
+				renderRx10gPanel(res);
+				renderQuad3Panel(res);
+				sync6858Controls();
+			}
+
 			renderAppStats(res, cores);
 			renderDiagnostics(res, cores);
 		}
@@ -1240,6 +2184,9 @@ return view.extend({
 			kpiEl,
 			profileBenchSlot,
 			quadsSlot,
+			wfoPanel,
+			rx10gPanel,
+			quad3Panel,
 			appStatsSlot,
 			diagFold
 		]);

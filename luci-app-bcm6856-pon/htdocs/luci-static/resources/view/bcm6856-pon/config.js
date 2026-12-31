@@ -322,10 +322,11 @@ return view.extend({
 		o = s.taboption('general', form.DummyValue, '_laser_safety_notice', _('Laser TX Eye-Safety Control'));
 		o.rawhtml = true;
 		o.cfgvalue = function() {
+			var txWl = pon.txWavelengthLabel(stRes, facRes);
 			return E('div', { style: 'padding:10px 12px;border-radius:var(--tyf-radius-ctl,6px);border:1px solid var(--tyf-border);background:var(--tyf-inset);font-size:12.5px;line-height:1.6' }, [
 				E('strong', {}, [ _('Protected Control:') ]),
 				' ',
-				_('For Class 1/1M 1270 nm eye-safety and anti-rogue-ONU protection, laser_tx_enable is managed with an explicit confirmation interlock on the Status page.'),
+				_('For Class 1/1M %s eye-safety and anti-rogue-ONU protection, laser_tx_enable is managed with an explicit confirmation interlock on the Status page.').format(txWl),
 				' ',
 				E('a', { href: L.url('admin/onu/status'), style: 'font-weight:600' }, [ _('Open Laser Control on Status Page →') ])
 			]);

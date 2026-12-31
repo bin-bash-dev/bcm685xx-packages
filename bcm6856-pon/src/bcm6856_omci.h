@@ -270,6 +270,8 @@ struct omci_me332_state {
 	bool ploam_ik_installed;
 	bool kek_pending;
 	bool kek_installed;
+	bool bcast_keys_dirty;
+	bool bcast_keys_installed;
 	struct omci_me332_bcast_key bcast_keys[OMCI_ME332_MAX_BCAST_KEYS];
 };
 
@@ -296,6 +298,7 @@ struct omci_dp_path {
 	uint16_t gem_ctp_inst;
 	uint16_t gem_port_id;
 	uint8_t direction;
+	uint8_t enc_ring;
 	bool multicast;
 	bool encrypted;
 	uint16_t bridge_port_inst;
@@ -385,6 +388,13 @@ struct omci_state {
 	uint8_t mib_data_sync;
 	uint8_t active_framing; /* OMCI_DEV_BASELINE or OMCI_DEV_EXTENDED */
 	bool base_44b;		/* true when responding to 44B XG-PON1 Baseline 0x0A */
+	bool is_ngpon_mode;	/* true when active kernel PON mode is XG-PON1 or XGS-PON */
+	uint32_t kernel_key_epoch;
+	uint8_t reg_omci_ik[16];
+	bool reg_omci_ik_valid;
+	uint8_t active_omci_ik[16];
+	bool active_omci_ik_valid;
+	bool me332_omci_ik_pending;
 	bool dp_synced;		/* true once st->dp has been synced to kernel datapath_ctl */
 	uint8_t loid_auth_code;
 	char last_auth_failure[64]; /* sticky across MIB Reset! */
@@ -411,6 +421,7 @@ struct omci_state {
 	uint64_t async_tx_frames;
 	uint64_t retx_hits;
 	uint64_t crc_errors;
+	uint64_t mic_errors;
 	uint32_t gem_count;
 	uint32_t alloc_count;
 	uint32_t me_count;
@@ -439,6 +450,9 @@ void omci_refresh_optical(struct omci_state *st);
 void omci_refresh_eth_carriers(struct omci_state *st);
 void omci_solve_datapath(struct omci_state *st);
 bool omci_flush_pending_hw_keys(struct omci_state *st);
+void omci_sync_kernel_session_key(struct omci_state *st);
+void omci_set_reg_omci_ik(struct omci_state *st, const uint8_t reg_id[36],
+			  const uint8_t pon_tag[8], bool is_ngpon);
 
 /* Frame processing (handles both 0x0A Baseline and 0x0B Extended) */
 bool omci_process_frame(struct omci_state *st, const uint8_t *req, size_t req_len,

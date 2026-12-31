@@ -57,6 +57,7 @@ static const struct bcm685xx_pon_soc_data bcm6856_pon_soc_data = {
 	.teng_gbox_off = WAN_TOP_TEN_G_GEARBOX,
 	.top_osr_off = WAN_TOP_SERDES_OVERSAMPLE_CTRL,
 	.ngpon_tx_off = BCM6856_NGPON_TX_OFF,
+	.epon_rst_xif = BIT(5),
 	.epon_rst_xpcstx = BIT(6),
 	.epon_rst_xpcsrx = BIT(7),
 	.has_aux_reset_cfg = true,
@@ -78,7 +79,8 @@ static const struct bcm685xx_pon_soc_data bcm6858_pon_soc_data = {
 	.teng_gbox_off = BCM6858_WAN_TOP_TEN_G_GBOX_OFF,
 	.top_osr_off = BCM6858_WAN_TOP_OSR_OFF,
 	.ngpon_tx_off = BCM6858_NGPON_TX_OFF,
-	.epon_rst_xpcstx = 0U,
+	.epon_rst_xif = BIT(4),
+	.epon_rst_xpcstx = BIT(5),
 	.epon_rst_xpcsrx = BIT(6),
 	.has_aux_reset_cfg = false,
 	.bpcm_dev_wan = BCM6858_BPCM_DEV_WAN,
@@ -619,6 +621,75 @@ int bcm6856_pon_serial_to_8b(const char *serial, u8 out[8])
 	if (len == 16)
 		return pon_decode_hex_bytes(serial, 16, out);
 	return -EINVAL;
+}
+
+static bool bcm6856_pon_vendor_from_serial(const char *serial, char out[5])
+{
+	u8 sn8[8];
+	size_t i;
+
+	if (!serial || !serial[0] || !out)
+		return false;
+
+	if (!bcm6856_pon_serial_to_8b(serial, sn8)) {
+		for (i = 0; i < 4; i++) {
+			if (sn8[i] < 0x21U || sn8[i] > 0x7eU)
+				return false;
+		}
+		memcpy(out, sn8, 4);
+		out[4] = '\0';
+		return true;
+	}
+
+	if (strlen(serial) >= 4) {
+		for (i = 0; i < 4; i++) {
+			if ((unsigned char)serial[i] < 0x21U ||
+			    (unsigned char)serial[i] > 0x7eU)
+				return false;
+		}
+		memcpy(out, serial, 4);
+		out[4] = '\0';
+		return true;
+	}
+	return false;
+}
+
+static bool bcm6856_pon_board_id_is_ref(const char *bid)
+{
+	if (!bid || !bid[0])
+		return true;
+	/*
+	 * Broadcom reference board IDs (e.g. "968560REF", "968580REF") are
+	 * SoC evaluation tags rather than commercial ONU equipment models
+	 * (such as FiberHome "HG5382A3").
+	 */
+	return !strncmp(bid, "9685", 4) || !strncmp(bid, "9683", 4);
+}
+
+static const char *bcm6856_pon_default_vendor(const struct bcm6856_pon_dev *pon)
+{
+	if (pon && pon->default_vendor_id[0])
+		return pon->default_vendor_id;
+	if (pon && pon->soc && pon->soc->default_vendor_id)
+		return pon->soc->default_vendor_id;
+	return "TYGC";
+}
+
+static const char *bcm6856_pon_default_equip(const struct bcm6856_pon_dev *pon)
+{
+	if (pon && pon->default_equip_id[0])
+		return pon->default_equip_id;
+	if (pon && pon->soc && pon->soc->default_equip_id)
+		return pon->soc->default_equip_id;
+	return "TEWA-1108V";
+}
+
+static const char *bcm6856_pon_factory_equip(const struct bcm6856_pon_dev *pon)
+{
+	if (pon && pon->factory.board_id[0] &&
+	    !bcm6856_pon_board_id_is_ref(pon->factory.board_id))
+		return pon->factory.board_id;
+	return bcm6856_pon_default_equip(pon);
 }
 
 /*
@@ -2039,6 +2110,28 @@ static int pon_activate_hw_mac_locked(struct bcm6856_pon_dev *pon,
 	return ret;
 }
 
+void bcm6856_pon_request_auto_mode_switch_locked(struct bcm6856_pon_dev *pon,
+						 enum bcm6856_pon_mode new_mode,
+						 const char *reason)
+{
+	int ret;
+
+	if (!pon || pon->stopping || new_mode == BCM6856_PON_MODE_OFF)
+		return;
+
+	bcm6856_pon_log_event(pon, "auto_rx", pon->state, pon->state,
+			      "mode switch %s -> %s (%s)",
+			      bcm6856_pon_mode_str(pon->active_mode),
+			      bcm6856_pon_mode_str(new_mode),
+			      reason ? reason : "auto");
+
+	pon->active_mode = new_mode;
+	ret = pon_activate_hw_mac_locked(pon, new_mode);
+	if (ret)
+		dev_warn(pon->dev, "auto mode switch -> %s failed: %d\n",
+			 bcm6856_pon_mode_str(new_mode), ret);
+}
+
 /* -------------------------------------------------------------------------
  * 1-Second Eye-Safety Watchdog & O1-O7 / E1-E3 State Machine
  * ------------------------------------------------------------------------- */
@@ -2421,20 +2514,21 @@ static int bcm6856_pon_load_factory_nvmem(struct bcm6856_pon_dev *pon)
 
 	/* Initialize active identity from factory NVMEM */
 	if (pon->factory.gpon_sn[0]) {
+		char decoded_vendor[5];
+
 		strscpy(pon->serial_number, pon->factory.gpon_sn,
 			sizeof(pon->serial_number));
-		if (strlen(pon->factory.gpon_sn) >= 4 &&
-		    isprint(pon->factory.gpon_sn[0]) && !isspace(pon->factory.gpon_sn[0]) &&
-		    isprint(pon->factory.gpon_sn[1]) && !isspace(pon->factory.gpon_sn[1]) &&
-		    isprint(pon->factory.gpon_sn[2]) && !isspace(pon->factory.gpon_sn[2]) &&
-		    isprint(pon->factory.gpon_sn[3]) && !isspace(pon->factory.gpon_sn[3])) {
-			memcpy(pon->vendor_id, pon->factory.gpon_sn, 4);
-			pon->vendor_id[4] = '\0';
-		}
+		if (bcm6856_pon_vendor_from_serial(pon->factory.gpon_sn,
+						   decoded_vendor))
+			strscpy(pon->vendor_id, decoded_vendor,
+				sizeof(pon->vendor_id));
 	}
-	if (pon->factory.board_id[0])
-		strscpy(pon->equipment_id, pon->factory.board_id,
-			sizeof(pon->equipment_id));
+	{
+		const char *eq = bcm6856_pon_factory_equip(pon);
+
+		strscpy(pon->equipment_id, eq, sizeof(pon->equipment_id));
+		strscpy(pon->oam_model, eq, sizeof(pon->oam_model));
+	}
 	if (pon->factory.has_epon_mac)
 		memcpy(pon->epon_mac, pon->factory.epon_mac, ETH_ALEN);
 
@@ -2551,6 +2645,8 @@ static ssize_t mode_store(struct kobject *kobj, struct kobj_attribute *attr,
 	pon->omcc_encrypted = false;
 	pon->o6_popup_deadline = 0;
 	pon->onu_id = 0xffffU;
+	pon->mac.epon_force_asym = false;
+	pon->mac.epon_1g_disc_only_cnt = 0;
 	pon->mode = new_mode;
 	if (new_mode == BCM6856_PON_MODE_AUTO)
 		pon->active_mode = BCM6856_PON_MODE_OFF;
@@ -3129,12 +3225,15 @@ static ssize_t vendor_id_store(struct kobject *kobj,
 
 	mutex_lock(&pon->lock);
 	if (!len) {
-		if (strlen(pon->factory.gpon_sn) >= 4) {
-			memcpy(pon->vendor_id, pon->factory.gpon_sn, 4);
-			pon->vendor_id[4] = '\0';
-		} else {
-			strscpy(pon->vendor_id, "TYGC", sizeof(pon->vendor_id));
-		}
+		char decoded_vendor[5];
+
+		if (bcm6856_pon_vendor_from_serial(pon->factory.gpon_sn,
+						   decoded_vendor))
+			strscpy(pon->vendor_id, decoded_vendor,
+				sizeof(pon->vendor_id));
+		else
+			strscpy(pon->vendor_id, bcm6856_pon_default_vendor(pon),
+				sizeof(pon->vendor_id));
 	} else {
 		strscpy(pon->vendor_id, s, sizeof(pon->vendor_id));
 	}
@@ -3184,11 +3283,7 @@ static ssize_t equipment_id_store(struct kobject *kobj,
 
 	mutex_lock(&pon->lock);
 	if (!len) {
-		const char *def_eq = (pon->soc && pon->soc->default_equip_id) ?
-				     pon->soc->default_equip_id : "TEWA-1108V";
-
-		strscpy(pon->equipment_id,
-			pon->factory.board_id[0] ? pon->factory.board_id : def_eq,
+		strscpy(pon->equipment_id, bcm6856_pon_factory_equip(pon),
 			sizeof(pon->equipment_id));
 	} else {
 		strscpy(pon->equipment_id, s, sizeof(pon->equipment_id));
@@ -3239,8 +3334,7 @@ static ssize_t oam_model_store(struct kobject *kobj,
 
 	mutex_lock(&pon->lock);
 	strscpy(pon->oam_model,
-		len ? s : ((pon->soc && pon->soc->default_equip_id) ?
-			   pon->soc->default_equip_id : "TEWA-1108V"),
+		len ? s : bcm6856_pon_factory_equip(pon),
 		sizeof(pon->oam_model));
 	mutex_unlock(&pon->lock);
 	return count;
@@ -3396,7 +3490,7 @@ static ssize_t datapath_ctl_show(struct kobject *kobj,
 				 struct kobj_attribute *attr, char *buf)
 {
 	return sysfs_emit(buf,
-			  "commands: clear | tcont <idx> <alloc_id> <queue_id> | gem <gem_id> <alloc_id> <dir> <enc> <mcast> | vlan <gem_id> <outer_vid> <inner_vid> <op> | ploam_ik <32-hex> | kek <32-hex> | aes_key <ds|us> <idx> <32-hex> | epon_key <llid_idx> <key_idx> <mode> <hex>\n");
+			  "commands: clear | tcont <idx> <alloc_id> <queue_id> | gem <gem_id> <alloc_id> <dir> <enc:0..2> <mcast> | vlan <gem_id> <outer_vid> <inner_vid> <op> | ploam_ik <32-hex> | kek <32-hex> | aes_key <ds|us> <idx> <32-hex|clear> | omcc_enc <0|1> | epon_key <llid_idx> <key_idx> <mode> <hex> | epon_fec <llid_idx> <0|1> | epon_dba <llid_idx> <qsets> <thresh>\n");
 }
 
 static ssize_t datapath_ctl_store(struct kobject *kobj,
@@ -3523,11 +3617,12 @@ static ssize_t datapath_ctl_store(struct kobject *kobj,
 		/*
 		 * OMCC protection & range check:
 		 * GEM 1..0xFFFF; unicast Alloc-ID 1..0x3FFE (multicast allows alloc_id=0).
+		 * enc: 0=unencrypted, 1=DS-only/mcast encrypted, 2=bidirectional DS+US AES.
 		 */
 		if (gem_raw == 0 || gem_raw > 0xffffU ||
 		    (!mcast && (alloc_raw == 0 || alloc_raw > 0x3ffeU)) ||
 		    (mcast && alloc_raw > 0x3ffeU) ||
-		    dir < 1 || dir > 3 || enc > 1 || mcast > 1) {
+		    dir < 1 || dir > 3 || enc > 2 || mcast > 1) {
 			ret = -EINVAL;
 			goto out_unlock;
 		}
@@ -3557,15 +3652,20 @@ static ssize_t datapath_ctl_store(struct kobject *kobj,
 		pon->gems[slot].gem_id = gem_id;
 		pon->gems[slot].alloc_id = alloc_id;
 		pon->gems[slot].dir = (u8)dir;
-		pon->gems[slot].encrypted = !!enc;
+		pon->gems[slot].encrypted = (enc != 0U);
+		pon->gems[slot].us_encrypted = (!mcast && enc == 2U);
 		pon->gems[slot].multicast = !!mcast;
 		pon->gems[slot].pending_alloc = pending;
+
+		/* Enable NGPON upstream AES automatically if any unicast GEM requests enc==2 */
+		if (!mcast && enc == 2U && !pon->mac.us_aes_enabled)
+			(void)bcm6856_pon_ngpon_set_us_aes(pon, true);
 
 		tcont_q = mcast ? 0U : pon_find_tcont_q_locked(pon, alloc_id);
 		if (hw_ngpon && !pending) {
 			(void)bcm6856_pon_ngpon_set_gem(pon, (u8)slot, gem_id,
 							tcont_q, false,
-							!!enc, !!mcast, true);
+							enc != 0U, !!mcast, true);
 			if (!mcast && pon->mac.def_wan_flow == 0) {
 				pon->mac.def_wan_flow = (u8)slot;
 				pon->mac.def_tcont_q = tcont_q;
@@ -3641,7 +3741,7 @@ static ssize_t datapath_ctl_store(struct kobject *kobj,
 	} else if (!strncmp(s, "aes_key ", 8)) {
 		char dir_str[8], hex_str[40];
 		unsigned int kidx;
-		bool upstream;
+		bool upstream, is_clear;
 		u8 key[16];
 
 		if (sscanf(s + 8, "%7s %u %39s", dir_str, &kidx, hex_str) != 3) {
@@ -3656,22 +3756,41 @@ static ssize_t datapath_ctl_store(struct kobject *kobj,
 			ret = -EINVAL;
 			goto out_unlock;
 		}
-		if (kidx < 1 || kidx > (upstream ? 2U : 4U) ||
-		    strlen(hex_str) != 32 ||
-		    !pon_is_all_hex(hex_str, 32) ||
-		    pon_decode_hex_bytes(hex_str, 32, key)) {
+		is_clear = (!strcmp(hex_str, "clear") || !strcmp(hex_str, "none"));
+		if (kidx < 1 || kidx > (upstream ? 2U : 4U)) {
+			ret = -EINVAL;
+			goto out_unlock;
+		}
+		if (!is_clear &&
+		    (strlen(hex_str) != 32 ||
+		     !pon_is_all_hex(hex_str, 32) ||
+		     pon_decode_hex_bytes(hex_str, 32, key))) {
 			ret = -EINVAL;
 			goto out_unlock;
 		}
 		if (pon->mac.hw_active && !pon_mode_is_epon(pon->mac.hw_mode) &&
 		    pon->mac.mac_regs_safe)
 			ret = bcm6856_pon_ngpon_set_aes_key(pon, upstream,
-							    (u8)kidx, key);
+							    (u8)kidx,
+							    is_clear ? NULL : key);
 		memzero_explicit(key, sizeof(key));
 		if (!ret)
 			bcm6856_pon_log_event(pon, "crypto", pon->state, pon->state,
-					      "AES key installed (%s idx=%u)",
+					      "AES key %s (%s idx=%u)",
+					      is_clear ? "cleared" : "installed",
 					      dir_str, kidx);
+	} else if (!strncmp(s, "omcc_enc ", 9)) {
+		unsigned int en;
+
+		if (sscanf(s + 9, "%u", &en) != 1 || en > 1U) {
+			ret = -EINVAL;
+			goto out_unlock;
+		}
+		ret = bcm6856_pon_ngpon_set_omcc_enc(pon, en != 0U);
+		if (!ret)
+			bcm6856_pon_log_event(pon, "crypto", pon->state, pon->state,
+					      "OMCC encryption %s",
+					      en ? "enabled" : "disabled");
 	} else if (!strncmp(s, "epon_key ", 9)) {
 		unsigned int llid_idx, kidx, mode;
 		char hex_str[40] = { 0 };
@@ -3711,6 +3830,39 @@ static ssize_t datapath_ctl_store(struct kobject *kobj,
 			bcm6856_pon_log_event(pon, "crypto", pon->state, pon->state,
 					      "EPON key installed (llid=%u idx=%u mode=%u)",
 					      llid_idx, kidx, mode);
+	} else if (!strncmp(s, "epon_fec ", 9)) {
+		unsigned int llid_idx, en;
+
+		if (sscanf(s + 9, "%u %u", &llid_idx, &en) != 2 ||
+		    llid_idx >= BCM6856_MAX_LLIDS || en > 1U) {
+			ret = -EINVAL;
+			goto out_unlock;
+		}
+		if (pon->mac.hw_active && pon_mode_is_epon(pon->mac.hw_mode) &&
+		    pon->mac.mac_regs_safe)
+			ret = bcm6856_pon_epon_set_us_fec(pon, (u8)llid_idx,
+							  en != 0U);
+		if (!ret)
+			bcm6856_pon_log_event(pon, "epon", pon->state, pon->state,
+					      "EPON US FEC %s (llid=%u)",
+					      en ? "ON" : "OFF", llid_idx);
+	} else if (!strncmp(s, "epon_dba ", 9)) {
+		unsigned int llid_idx, qsets, thresh;
+
+		if (sscanf(s + 9, "%u %u %u", &llid_idx, &qsets, &thresh) != 3 ||
+		    llid_idx >= BCM6856_MAX_LLIDS || qsets > 8U ||
+		    thresh > 0xffffU) {
+			ret = -EINVAL;
+			goto out_unlock;
+		}
+		if (pon->mac.hw_active && pon_mode_is_epon(pon->mac.hw_mode) &&
+		    pon->mac.mac_regs_safe)
+			ret = bcm6856_pon_epon_set_dba(pon, (u8)llid_idx,
+						       (u8)qsets, (u16)thresh);
+		if (!ret)
+			bcm6856_pon_log_event(pon, "epon", pon->state, pon->state,
+					      "EPON DBA applied (llid=%u qsets=%u thresh=%u)",
+					      llid_idx, qsets, thresh);
 	} else {
 		ret = -EINVAL;
 	}
@@ -3826,6 +3978,8 @@ static ssize_t status_show(struct kobject *kobj,
 		       "o7_emergency_stop=%u\n"
 		       "omcc_encrypted=%u\n"
 		       "active_pik_index=%u\n"
+		       "reg_keys_ready=%u\n"
+		       "key_epoch=%u\n"
 		       "ploam_deactivate_reason=0x%04x\n"
 		       "pon_tag=%8phN\n"
 		       "llid_count=%u\n"
@@ -3844,6 +3998,8 @@ static ssize_t status_show(struct kobject *kobj,
 		       "serdes_pll_lock=%u\n"
 		       "laser_tx_allow=%u\n"
 		       "laser_tx_enabled=%u\n"
+		       "tx_power_gpio=%u\n"
+		       "tx_power_gpio_pin=%d\n"
 		       "gpio12=%u\n"
 		       "laser_oe=%u\n"
 		       "tx_block_reason=%s\n"
@@ -3873,6 +4029,8 @@ static ssize_t status_show(struct kobject *kobj,
 		       pon->o7_emergency_stop ? 1U : 0U,
 		       pon->omcc_encrypted ? 1U : 0U,
 		       pon->active_pik_index,
+		       pon->mac.omci_ik_valid ? 1U : 0U,
+		       pon->mac.key_epoch,
 		       pon->ploam_deactivate_reason,
 		       pon->pon_tag,
 		       pon->llid_count,
@@ -3891,6 +4049,8 @@ static ssize_t status_show(struct kobject *kobj,
 		       pon->serdes.serdes_pll_lock ? 1U : 0U,
 		       pon->laser_tx_allow ? 1U : 0U,
 		       pon->bob.laser_tx_enabled ? 1U : 0U,
+		       pon->bob.tx_power_gpio_val ? 1U : 0U,
+		       pon->has_tx_power_gpio_pin ? (int)pon->tx_power_gpio_pin : -1,
 		       pon->bob.tx_power_gpio_val ? 1U : 0U,
 		       pon->bob.laser_oe ? 1U : 0U,
 		       pon->laser_interlock_reason[0] ? pon->laser_interlock_reason : "none",
@@ -3958,7 +4118,10 @@ static ssize_t optical_show(struct kobject *kobj,
 		       "rogue_latch_inhibit=%u\n"
 		       "p80_ctrl_reg=0x%02x\n"
 		       "p80_status_reg=0x%02x\n"
-		       "critical_alarm=%u\n",
+		       "critical_alarm=%u\n"
+		       "los_gpio_is_sd=%u\n"
+		       "i2c_rx_los_is_sd=%u\n"
+		       "lbe_active_low=%u\n",
 		       b->present ? 1U : 0U,
 		       bcm6856_pon_bob_part_str(pon),
 		       bcm6856_pon_bob_trx_type_str(pon),
@@ -3995,7 +4158,10 @@ static ssize_t optical_show(struct kobject *kobj,
 		       b->rogue_latch_inhibit ? 1U : 0U,
 		       b->p80_ctrl_reg,
 		       b->p80_status_reg,
-		       b->critical_alarm ? 1U : 0U);
+		       b->critical_alarm ? 1U : 0U,
+		       pon->los_gpio_is_sd ? 1U : 0U,
+		       pon->i2c_rx_los_is_sd ? 1U : 0U,
+		       pon->lbe_active_low ? 1U : 0U);
 	mutex_unlock(&pon->lock);
 	return n;
 }
@@ -4005,20 +4171,31 @@ static ssize_t factory_identity_show(struct kobject *kobj,
 				     struct kobj_attribute *attr, char *buf)
 {
 	struct bcm6856_pon_dev *pon = g_pon_dev;
+	char fac_vendor[5];
+	const char *fac_equip;
 	ssize_t n;
 
 	if (!pon)
 		return -ENODEV;
 
 	mutex_lock(&pon->lock);
+	if (!bcm6856_pon_vendor_from_serial(pon->factory.gpon_sn, fac_vendor))
+		strscpy(fac_vendor, bcm6856_pon_default_vendor(pon),
+			sizeof(fac_vendor));
+	fac_equip = bcm6856_pon_factory_equip(pon);
+
 	n = sysfs_emit(buf,
 		       "nvmem_ready=%u\n"
 		       "board_id=%s\n"
+		       "vendor_id=%s\n"
+		       "equipment_id=%s\n"
+		       "oam_model=%s\n"
 		       "device_sn=%s\n"
 		       "gpon_sn=%s\n"
 		       "epon_mac=%pM\n"
 		       "bob_chiptype=%s\n"
 		       "bob_fcsn=%s\n"
+		       "tx_power_gpio_pin=%d\n"
 		       "tx_hw_cap=%s\n"
 		       "optical_wavelength=%s\n"
 		       "supported_modes=%s\n"
@@ -4030,11 +4207,15 @@ static ssize_t factory_identity_show(struct kobject *kobj,
 		       "cal_backup_crc32=0x%08x\n",
 		       pon->factory.nvmem_ready ? 1U : 0U,
 		       pon->factory.board_id,
+		       fac_vendor,
+		       fac_equip,
+		       fac_equip,
 		       pon->factory.device_sn,
 		       pon->factory.gpon_sn,
 		       pon->factory.epon_mac,
 		       pon->factory.bob_chiptype,
 		       pon->factory.bob_fcsn,
+		       pon->has_tx_power_gpio_pin ? (int)pon->tx_power_gpio_pin : -1,
 		       bcm6856_pon_bob_tx_cap_str(pon),
 		       bcm6856_pon_bob_wavelength_str(pon),
 		       bcm6856_pon_bob_supported_modes_str(pon),
@@ -4189,6 +4370,8 @@ static ssize_t ploam_stats_show(struct kobject *kobj,
 		       "o7_emergency_stop=%u\n"
 		       "omcc_encrypted=%u\n"
 		       "active_pik_index=%u\n"
+		       "reg_keys_ready=%u\n"
+		       "key_epoch=%u\n"
 		       "ploam_deactivate_reason=0x%04x\n"
 		       "pon_tag=%8phN\n"
 		       "llid_count=%u\n"
@@ -4226,6 +4409,8 @@ static ssize_t ploam_stats_show(struct kobject *kobj,
 		       pon->o7_emergency_stop ? 1U : 0U,
 		       pon->omcc_encrypted ? 1U : 0U,
 		       pon->active_pik_index,
+		       pon->mac.omci_ik_valid ? 1U : 0U,
+		       pon->mac.key_epoch,
 		       pon->ploam_deactivate_reason,
 		       pon->pon_tag,
 		       pon->llid_count,
@@ -4342,8 +4527,8 @@ static ssize_t selftest_show(struct kobject *kobj,
 	n = sysfs_emit(buf,
 		       "1. nvmem_factory: %s (board_id=%s gpon_sn=%s)\n"
 		       "2. bob_calibration_crc: %s (source=%s crc=0x%08x)\n"
-		       "3. gn28l97b_i2c_ddm: %s (temp_mc=%d vcc_uv=%u)\n"
-		       "4. laser_eye_safety_default: %s (gpio12=%u soft_tx_dis=%u laser_oe=%u tx_en=%u)\n"
+		       "3. optical_i2c_ddm: %s (part=%s temp_mc=%d vcc_uv=%u)\n"
+		       "4. laser_eye_safety_default: %s (tx_gpio=%u pin=%d soft_tx_dis=%u laser_oe=%u tx_en=%u)\n"
 		       "5. laser_interlock_reject: %s (rc=%d reason=%s)\n"
 		       "6. wan_top_rescal: %s (rescal_status=0x%08x)\n"
 		       "7. wan_serdes_pmi: %s (d0b9=0x%04x d0b1=0x%04x d100=0x%04x)\n"
@@ -4355,9 +4540,11 @@ static ssize_t selftest_show(struct kobject *kobj,
 		       "summary: passed=%u failed=%u total=12 result=%s\n",
 		       c1 ? "PASS" : "FAIL", pon->factory.board_id, pon->factory.gpon_sn,
 		       c2 ? "PASS" : "FAIL", pon->bob.cal.source, pon->bob.cal.active_crc,
-		       c3 ? "PASS" : "FAIL", pon->bob.temp_mc, pon->bob.vcc_uv,
+		       c3 ? "PASS" : "FAIL", bcm6856_pon_bob_part_str(pon),
+		       pon->bob.temp_mc, pon->bob.vcc_uv,
 		       c4 ? "PASS" : "FAIL",
 		       pon->bob.tx_power_gpio_val ? 1U : 0U,
+		       pon->has_tx_power_gpio_pin ? (int)pon->tx_power_gpio_pin : -1,
 		       pon->bob.soft_tx_disable ? 1U : 0U,
 		       pon->bob.laser_oe ? 1U : 0U,
 		       pon->bob.laser_tx_enabled ? 1U : 0U,
@@ -4435,6 +4622,109 @@ static ssize_t mac_status_show(struct kobject *kobj,
 		       m->last_hw_lpbk_pass ? 1U : 0U,
 		       m->last_hw_lpbk_detail[0] ? m->last_hw_lpbk_detail : "not_run",
 		       llid_mask);
+	if (m->hw_active && m->mac_regs_safe && pon->epon_top &&
+	    (m->hw_mode == BCM6856_PON_MODE_EPON_D10G ||
+	     m->hw_mode == BCM6856_PON_MODE_EPON)) {
+		u32 top_rst = readl(pon->epon_top + 0x0004U);
+		u32 top_ctl = readl(pon->epon_top + 0x0010U);
+		u32 top_int = readl(pon->epon_top + 0x0008U);
+		u32 epn_c0 = (top_rst & BIT(0)) ? readl(pon->epon_top + 0x1000U) : 0;
+		u32 epn_int = (top_rst & BIT(0)) ? readl(pon->epon_top + 0x1058U) : 0;
+		u32 lif_ctl = (top_rst & BIT(1)) ? readl(pon->epon_top + 0x1800U) : 0;
+		u32 lif_tq = (top_rst & BIT(1)) ? readl(pon->epon_top + 0x188cU) : 0;
+		u32 xif_bit = pon->soc ? pon->soc->epon_rst_xif : BIT(5);
+		u32 xif_ctl = (top_rst & xif_bit) ? readl(pon->epon_top + 0x2800U) : 0;
+		u32 xif_int = (top_rst & xif_bit) ? readl(pon->epon_top + 0x2804U) : 0;
+		u32 xif_ll0 = (top_rst & xif_bit) ? readl(pon->epon_top + 0x28c0U) : 0;
+		u32 xif_tq = (top_rst & xif_bit) ? readl(pon->epon_top + 0x294cU) : 0;
+		u32 xrx_bit = pon->soc ? pon->soc->epon_rst_xpcsrx : BIT(7);
+		u32 xrx_rst = (top_rst & xrx_bit) ? readl(pon->epon_top + 0x3000U) : 0;
+		u32 xrx_ist = (top_rst & xrx_bit) ? readl(pon->epon_top + 0x3004U) : 0;
+		u32 xrx_frm = (top_rst & xrx_bit) ? readl(pon->epon_top + 0x300cU) : 0;
+		u32 xrx_fec = (top_rst & xrx_bit) ? readl(pon->epon_top + 0x3010U) : 0;
+		u32 xrx_sts = (top_rst & xrx_bit) ? readl(pon->epon_top + 0x3048U) : 0;
+		u32 xrx_dc  = (top_rst & xrx_bit) ? readl(pon->epon_top + 0x30dcU) : 0;
+		u32 xrx_e0  = (top_rst & xrx_bit) ? readl(pon->epon_top + 0x30e0U) : 0;
+		u32 xrx_ecc = (top_rst & xrx_bit) ? readl(pon->epon_top + 0x3108U) : 0;
+		u32 brx_en  = pon->bbh_rx_wan ? readl(pon->bbh_rx_wan + 0x03cU) : 0;
+		u32 brx_mm  = pon->bbh_rx_wan ? readl(pon->bbh_rx_wan + 0x060U) : 0;
+		u32 brx_viq = pon->bbh_rx_wan ? readl(pon->bbh_rx_wan + 0x004U) : 0;
+		u32 brx_in  = pon->bbh_rx_wan ? readl(pon->bbh_rx_wan + 0x100U) : 0;
+
+		n += sysfs_emit_at(buf, n,
+				   "epon_top_rst=0x%08x ctl=0x%08x int=0x%08x\n"
+				   "epn_c0=0x%08x epn_int=0x%08x lif_ctl=0x%08x lif_tq=%u\n"
+				   "xif_ctl=0x%08x xif_int=0x%08x xif_ll0=0x%08x xif_tq=%u\n"
+				   "xrx_rst=0x%08x ist=0x%08x frm=0x%08x fec=0x%08x sts48=0x%08x dc=%u e0=%u ecc=0x%08x\n"
+				   "bbh_rx_wan en=0x%x mm=0x%x viq=0x%x in=%u\n",
+				   top_rst, top_ctl, top_int,
+				   epn_c0, epn_int, lif_ctl, lif_tq,
+				   xif_ctl, xif_int, xif_ll0, xif_tq,
+				   xrx_rst, xrx_ist, xrx_frm, xrx_fec, xrx_sts, xrx_dc, xrx_e0, xrx_ecc,
+				   brx_en, brx_mm, brx_viq, brx_in);
+
+		if (top_rst & BIT(0)) {
+			u32 off;
+
+			n += sysfs_emit_at(buf, n, "epn_lo:");
+			for (off = 0x000U; off < 0x260U && n < PAGE_SIZE - 256; off += 4U) {
+				u32 v = readl(pon->epon_top + 0x1000U + off);
+
+				if (v)
+					n += sysfs_emit_at(buf, n, " %03x=%x", off, v);
+			}
+			n += sysfs_emit_at(buf, n, "\nepn_hi:");
+			for (off = 0x400U; off < 0x740U && n < PAGE_SIZE - 256; off += 4U) {
+				u32 v = readl(pon->epon_top + 0x1000U + off);
+
+				if (v)
+					n += sysfs_emit_at(buf, n, " %03x=%x", off, v);
+			}
+			n += sysfs_emit_at(buf, n, "\n");
+		}
+		{
+			u32 xtx_bit = pon->soc ? pon->soc->epon_rst_xpcstx : BIT(6);
+
+			if (top_rst & xtx_bit) {
+				u32 off;
+
+				n += sysfs_emit_at(buf, n, "xtx_nz:");
+				for (off = 0x000U; off < 0x080U && n < PAGE_SIZE - 128; off += 4U) {
+					u32 v = readl(pon->epon_top + 0x3800U + off);
+
+					if (v)
+						n += sysfs_emit_at(buf, n, " %03x=%x", off, v);
+				}
+				n += sysfs_emit_at(buf, n, "\n");
+			}
+		}
+		{
+			void __iomem *txw = ioremap(0x80170000ULL, 0x800U);
+			void __iomem *c1 = ioremap(0x82204000ULL, 0x1000U);
+
+			if (txw) {
+				u32 off;
+
+				n += sysfs_emit_at(buf, n, "txw_dbg:");
+				for (off = 0x700U; off < 0x790U && n < PAGE_SIZE - 128; off += 4U) {
+					u32 v = readl(txw + off);
+
+					if (v)
+						n += sysfs_emit_at(buf, n, " %03x=%x", off, v);
+				}
+				n += sysfs_emit_at(buf, n, "\n");
+				iounmap(txw);
+			}
+			if (c1) {
+				n += sysfs_emit_at(buf, n,
+						   "c1_sts: ptr=%08x %08x tcont=%08x\n",
+						   readl(c1 + 0x500U),
+						   readl(c1 + 0x504U),
+						   readl(c1 + 0x580U));
+				iounmap(c1);
+			}
+		}
+	}
 	mutex_unlock(&pon->lock);
 	return n;
 }
@@ -4817,6 +5107,34 @@ static ssize_t hw_selftest_store(struct kobject *kobj,
 }
 static struct kobj_attribute attr_hw_selftest = __ATTR_RW(hw_selftest);
 
+static ssize_t session_omci_ik_show(struct kobject *kobj,
+				    struct kobj_attribute *attr, char *buf)
+{
+	struct bcm6856_pon_dev *pon = g_pon_dev;
+	enum bcm6856_pon_mode m;
+	ssize_t n;
+
+	if (!pon)
+		return -ENODEV;
+
+	mutex_lock(&pon->lock);
+	m = (pon->active_mode != BCM6856_PON_MODE_OFF) ? pon->active_mode : pon->mode;
+	if (pon->mac.omci_ik_valid)
+		n = sysfs_emit(buf, "%u %s %16phN\n",
+			       pon->mac.key_epoch,
+			       bcm6856_pon_mode_str(m),
+			       pon->mac.omci_ik);
+	else
+		n = sysfs_emit(buf, "%u %s none\n",
+			       pon->mac.key_epoch,
+			       bcm6856_pon_mode_str(m));
+	mutex_unlock(&pon->lock);
+	return n;
+}
+/* Root-only (0400): consumed exclusively by bcm6856-omcid for XG-PON/XGS-PON OMCI MIC */
+static struct kobj_attribute attr_session_omci_ik =
+	__ATTR(session_omci_ik, 0400, session_omci_ik_show, NULL);
+
 static struct attribute *bcm6856_pon_attrs[] = {
 	&attr_enabled.attr,
 	&attr_mode.attr,
@@ -4838,6 +5156,7 @@ static struct attribute *bcm6856_pon_attrs[] = {
 	&attr_oam_loopback.attr,
 	&attr_datapath_ctl.attr,
 	&attr_datapath.attr,
+	&attr_session_omci_ik.attr,
 	&attr_status.attr,
 	&attr_optical.attr,
 	&attr_factory_identity.attr,
@@ -4998,9 +5317,11 @@ static int dbg_ddm_raw_show(struct seq_file *s, void *unused)
 			seq_printf(s, "\n  0x%02x:", 0x60 + i);
 		seq_printf(s, " %02x", pon->bob.ddm_raw[i]);
 	}
-	seq_puts(s, "\n\nA2h Page 0x80 [0x80..0x8F]:\n  0x80:");
-	for (i = 0; i < 16; i++)
-		seq_printf(s, " %02x", pon->bob.p80_raw[i]);
+	if (pon->bob.p80_valid) {
+		seq_puts(s, "\n\nA2h Page 0x80 [0x80..0x8F]:\n  0x80:");
+		for (i = 0; i < 16; i++)
+			seq_printf(s, " %02x", pon->bob.p80_raw[i]);
+	}
 	seq_puts(s, "\n");
 
 	mutex_unlock(&pon->lock);
@@ -5235,9 +5556,18 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	pon->mac.laser_inhibit_mask = PON_LASER_INH_USER_DIS;
 	strscpy(pon->mac.last_hw_lpbk_detail, "not_run",
 		sizeof(pon->mac.last_hw_lpbk_detail));
-	strscpy(pon->vendor_id, soc->default_vendor_id, sizeof(pon->vendor_id));
-	strscpy(pon->equipment_id, soc->default_equip_id, sizeof(pon->equipment_id));
-	strscpy(pon->oam_model, soc->default_equip_id, sizeof(pon->oam_model));
+	if (of_machine_is_compatible("fiberhome,hg5382a3")) {
+		strscpy(pon->default_vendor_id, "FHTT", sizeof(pon->default_vendor_id));
+		strscpy(pon->default_equip_id, "HG5382A3", sizeof(pon->default_equip_id));
+	} else {
+		strscpy(pon->default_vendor_id, soc->default_vendor_id,
+			sizeof(pon->default_vendor_id));
+		strscpy(pon->default_equip_id, soc->default_equip_id,
+			sizeof(pon->default_equip_id));
+	}
+	strscpy(pon->vendor_id, pon->default_vendor_id, sizeof(pon->vendor_id));
+	strscpy(pon->equipment_id, pon->default_equip_id, sizeof(pon->equipment_id));
+	strscpy(pon->oam_model, pon->default_equip_id, sizeof(pon->oam_model));
 	strscpy(pon->laser_interlock_reason, "boot_safe_off",
 		sizeof(pon->laser_interlock_reason));
 
@@ -5252,7 +5582,29 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	if (!of_property_read_u32(np, "brcm,lbe-pin", &pon->lbe_pin))
 		pon->has_lbe_pin = true;
 	of_property_read_u32(np, "brcm,lbe-func", &pon->lbe_func);
-	pon->lbe_active_low = of_property_read_bool(np, "brcm,lbe-active-low");
+	if (of_property_read_bool(np, "brcm,lbe-active-low")) {
+		pon->lbe_active_low = true;
+		pon->has_dt_lbe_pol = true;
+	} else if (of_property_read_bool(np, "brcm,lbe-active-high")) {
+		pon->lbe_active_low = false;
+		pon->has_dt_lbe_pol = true;
+	}
+	pon->los_gpio_is_sd = soc->los_gpio_is_sd;
+	if (of_property_read_bool(np, "brcm,los-gpio-is-sd")) {
+		pon->los_gpio_is_sd = true;
+		pon->has_dt_los_pol = true;
+	} else if (of_property_read_bool(np, "brcm,los-gpio-is-los")) {
+		pon->los_gpio_is_sd = false;
+		pon->has_dt_los_pol = true;
+	}
+	pon->i2c_rx_los_is_sd = false;
+	if (of_property_read_bool(np, "brcm,i2c-rx-los-is-sd")) {
+		pon->i2c_rx_los_is_sd = true;
+		pon->has_dt_i2c_los_pol = true;
+	} else if (of_property_read_bool(np, "brcm,i2c-rx-los-is-los")) {
+		pon->i2c_rx_los_is_sd = false;
+		pon->has_dt_i2c_los_pol = true;
+	}
 	if (!of_property_read_u32(np, "brcm,rogue-pin", &pon->rogue_pin))
 		pon->has_rogue_pin = true;
 	of_property_read_u32(np, "brcm,rogue-func", &pon->rogue_func);

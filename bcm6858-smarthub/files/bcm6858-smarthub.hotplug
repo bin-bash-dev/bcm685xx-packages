@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Keep IPv4 mDNS (224.0.0.251) routed to br-lan whenever lan comes up
+[ "$ACTION" = "ifup" ] && [ "$INTERFACE" = "lan" ] && \
+	ip route replace 224.0.0.251/32 dev br-lan 2>/dev/null || true

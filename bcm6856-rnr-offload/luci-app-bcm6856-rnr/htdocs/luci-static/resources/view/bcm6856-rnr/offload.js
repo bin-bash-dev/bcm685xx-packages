@@ -247,8 +247,9 @@ return view.extend({
 			var driverLoaded = !!(res && res.driver_loaded);
 			var fpmMb = hp.fpm_size_mb || 32;
 			if (hdrSubEl && res && res.soc) {
-				hdrSubEl.textContent = _('%s NATC hardware flow offload & zero-PSRAM host datapath (%d MiB FPM DDR TX + GIC_SPI 128/129 IRQ)')
-					.format(res.soc, fpmMb);
+				hdrSubEl.textContent = res.is_6858
+					? _('%s NATC hardware flow offload & zero-PSRAM host datapath (%d MiB FPM DDR TX + GIC_SPI 128–131 IRQ)').format(res.soc, fpmMb)
+					: _('%s NATC hardware flow offload & zero-PSRAM host datapath (%d MiB FPM DDR TX + GIC_SPI 128/129 IRQ)').format(res.soc, fpmMb);
 			}
 			rui.updatePill(hdrPillMode, fp.enabled ? _('NATC Fastpath') : (en ? _('Host Bridge') : _('Disabled')), fp.enabled ? 'ok' : 'warn');
 			rui.updatePill(hdrPillTx, hp.fpm_tx_ready ? _('FPM %d MiB DDR TX').format(fpmMb) : _('SBPM TX'), hp.fpm_tx_ready ? 'accent' : '');
@@ -298,14 +299,24 @@ return view.extend({
 					value: rui.fmtNum((hp.rx_irq_count || 0) + (hp.rx_irq1_count || 0)),
 					unit: _('IRQs'),
 					badge: rui.pill(hp.use_rx_irq
-						? ((hp.rx_irq1 > 0 && hp.rx_irq1_count > 0)
-							? ('RSS 2Q · SPI 128+129')
-							: ('GIC_SPI 128 · IRQ ' + (hp.rx_irq || 18)))
+						? ((res && res.is_6858 && res.rx_quads && res.rx_quads.active_quads >= 3)
+							? ('RSS 4Q · SPI 128–131')
+							: ((hp.rx_irq1 > 0 && hp.rx_irq1_count > 0)
+								? ('RSS 2Q · SPI 128+129')
+								: ('GIC_SPI 128 · IRQ ' + (hp.rx_irq || 18))))
 						: _('hrtimer'), hp.use_rx_irq ? 'ok' : 'warn'),
-					sub: (hp.rx_irq1 > 0 && (hp.rx_irq1_count > 0 || hp.rx_c7_pkts > 0))
-						? _('Q0 %s · Q1 %s · IER %s').format(rui.fmtNum(hp.rx_irq_count || 0), rui.fmtNum(hp.rx_irq1_count || 0), hp.ubus_slv_ier || '0x0')
-						: ('IER ' + (hp.ubus_slv_ier || '0x0') + ' · SBPM ' + (hp.sbpm_gl_bac || '0x0')),
-					delta: _('Zero Idle Poll')
+					sub: (res && res.is_6858 && res.rx_quads && res.rx_quads.available)
+						? _('C3 %s · C7 %s · C11 %s · C15 %s').format(
+							rui.fmtNum(res.rx_quads.rx_c3_pkts || 0),
+							rui.fmtNum(res.rx_quads.rx_c7_pkts || 0),
+							rui.fmtNum(res.rx_quads.rx_c11_pkts || 0),
+							rui.fmtNum(res.rx_quads.rx_c15_pkts || 0))
+						: ((hp.rx_irq1 > 0 && (hp.rx_irq1_count > 0 || hp.rx_c7_pkts > 0))
+							? _('Q0 %s · Q1 %s · IER %s').format(rui.fmtNum(hp.rx_irq_count || 0), rui.fmtNum(hp.rx_irq1_count || 0), hp.ubus_slv_ier || '0x0')
+							: ('IER ' + (hp.ubus_slv_ier || '0x0') + ' · SBPM ' + (hp.sbpm_gl_bac || '0x0'))),
+					delta: (res && res.is_6858 && res.fp10g && res.fp10g.active)
+						? _('10G FP %s').format(rui.fmtNum(res.fp10g.total_pkts || 0))
+						: _('Zero Idle Poll')
 				}),
 				rui.kpiCard({
 					label: _('Active NATC Flows (v4 + v6)'),

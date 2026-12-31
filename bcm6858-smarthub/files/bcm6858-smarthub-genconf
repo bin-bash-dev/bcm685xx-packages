@@ -1,0 +1,121 @@
+#!/usr/bin/ucode
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Translates UCI `bcm6858_smarthub` into `/etc/bcm6858-smarthub/runtime.json`
+// and synchronizes optional `ser2net` TCP passthrough for ZGM130S `/dev/ttyHS0`.
+
+'use strict';
+
+import * as fs from 'fs';
+import * as uci from 'uci';
+
+let out_path = ARGV[0] || '/etc/bcm6858-smarthub/runtime.json';
+let cur = uci.cursor();
+let g = cur.get_all('bcm6858_smarthub', 'global') || {};
+
+function to_bool(v, def) {
+	if (v == null) return def;
+	let s = lc(trim('' + v));
+	return (s == '1' || s == 'true' || s == 'yes' || s == 'on');
+}
+
+function to_int(v, def) {
+	if (v == null || trim('' + v) == '') return def;
+	let n = int(v);
+	return (n == null) ? def : n;
+}
+
+function to_num(v, def) {
+	if (v == null || trim('' + v) == '') return def;
+	let n = +v;
+	return (n == null) ? def : n;
+}
+
+let ble_devices = [];
+cur.foreach('bcm6858_smarthub', 'ble_device', function(s) {
+	let mac = uc(trim(s.mac || ''));
+	if (!length(mac))
+		return;
+	push(ble_devices, {
+		mac,
+		name: trim(s.name || ''),
+		bindkey: trim(s.bindkey || ''),
+		bridge_matter: to_bool(s.bridge_matter, false)
+	});
+});
+
+let rules = [];
+cur.foreach('bcm6858_smarthub', 'rule', function(s) {
+	push(rules, {
+		id: s['.name'],
+		name: trim(s.name || s['.name']),
+		enabled: to_bool(s.enabled, true),
+		trigger: trim(s.trigger || 'soc_temp_gt'),
+		target_mac: uc(trim(s.target_mac || '')),
+		threshold: to_num(s.threshold, 80.0),
+		action: trim(s.action || 'led_alarm_on'),
+		cooldown_secs: to_int(s.cooldown_secs, 60)
+	});
+});
+
+let zw_ser2net = to_bool(g.zwave_ser2net_enabled, false);
+let zw_port = to_int(g.zwave_ser2net_port, 3333);
+let zw_dev = trim(g.zwave_device || '/dev/ttyHS0');
+
+let runtime_cfg = {
+	device_name: trim(g.device_name || 'Sony G3000T'),
+	discriminator: to_int(g.discriminator, 3840) & 0x0FFF,
+	passcode: to_int(g.passcode, 20202021),
+	matter_port: to_int(g.matter_port, 5540),
+	wifi_rf_lock: to_bool(g.wifi_rf_lock, true),
+	panel_leds: to_bool(g.panel_leds, true),
+	ble_enabled: to_bool(g.ble_enabled, true),
+	ble_hci_index: to_int(g.ble_hci_index, 0),
+	ble_offline_secs: to_int(g.ble_offline_secs, 900),
+	zwave_device: zw_dev,
+	zwave_ser2net_enabled: zw_ser2net,
+	zwave_ser2net_port: zw_port,
+	kv_base_dir: '/etc/bcm6858-smarthub',
+	state_file: '/var/run/bcm6858-smarthub/state.json',
+	cmd_file: '/var/run/bcm6858-smarthub/cmd',
+	ble_devices,
+	rules,
+	mqtt: {
+		enabled: to_bool(g.mqtt_enabled, false),
+		host: trim(g.mqtt_host || '127.0.0.1'),
+		port: to_int(g.mqtt_port, 1883),
+		username: trim(g.mqtt_username || ''),
+		password: '' + (g.mqtt_password || ''),
+		discovery_prefix: trim(g.mqtt_discovery_prefix || 'homeassistant'),
+		client_id: trim(g.mqtt_client_id || 'sony-g3000t-smarthub'),
+		publish_interval_secs: to_int(g.mqtt_interval, 15)
+	}
+};
+
+let tmp = out_path + '.tmp';
+fs.writefile(tmp, sprintf('%.2J\n', runtime_cfg));
+fs.rename(tmp, out_path);
+
+// Sync optional ser2net Z-Wave TCP passthrough cleanly if ser2net is installed
+if (fs.stat('/etc/config/ser2net')) {
+	let sc = uci.cursor();
+	let exists = sc.get('ser2net', 'zwave_g3000t');
+	if (!exists) {
+		sc.set('ser2net', 'zwave_g3000t', 'proxy');
+	}
+	sc.set('ser2net', 'zwave_g3000t', 'enabled', zw_ser2net ? '1' : '0');
+	sc.set('ser2net', 'zwave_g3000t', 'port', '' + zw_port);
+	sc.set('ser2net', 'zwave_g3000t', 'protocol', 'raw');
+	sc.set('ser2net', 'zwave_g3000t', 'timeout', '0');
+	sc.set('ser2net', 'zwave_g3000t', 'device', zw_dev);
+	sc.set('ser2net', 'zwave_g3000t', 'baudrate', '115200');
+	sc.set('ser2net', 'zwave_g3000t', 'databits', '8');
+	sc.set('ser2net', 'zwave_g3000t', 'parity', 'none');
+	sc.set('ser2net', 'zwave_g3000t', 'stopbits', '1');
+	sc.set('ser2net', 'zwave_g3000t', 'rtscts', 'false');
+	sc.set('ser2net', 'zwave_g3000t', 'local', 'false');
+	sc.set('ser2net', 'zwave_g3000t', 'xonxoff', 'false');
+	sc.commit('ser2net');
+	if (fs.stat('/etc/init.d/ser2net')) {
+		system(['/etc/init.d/ser2net', zw_ser2net ? 'restart' : 'reload']);
+	}
+}

@@ -5,8 +5,50 @@ USE_PROCD=1
 START=20
 STOP=10
 
+init_6858_option_a_uci() {
+	local ncores c8 prof
+	ncores=$(cat /sys/kernel/bcm6856_rnr/num_cores 2>/dev/null || echo 8)
+	[ "$ncores" -ge 16 ] || return 0
+	[ -f /etc/config/bcm6856_rnr ] || return 0
+
+	c8=$(uci -q get bcm6856_rnr.cores.core8 2>/dev/null || true)
+	[ -z "$c8" ] || return 0
+
+	prof=$(uci -q get bcm6856_rnr.global.profile 2>/dev/null || echo balanced)
+	uci -q set bcm6856_rnr.cores=cores
+	if [ "$prof" = "eco" ]; then
+		local i=1
+		while [ "$i" -le 15 ]; do
+			uci -q set "bcm6856_rnr.cores.core${i}=idle"
+			i=$((i + 1))
+		done
+	else
+		uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
+		uci -q set bcm6856_rnr.cores.core2='l7_dpi'
+		uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
+		uci -q set bcm6856_rnr.cores.core4='hash_l2_fdb'
+		uci -q set bcm6856_rnr.cores.core5='dos_shield'
+		uci -q set bcm6856_rnr.cores.core6='m2u_tunnel'
+		uci -q set bcm6856_rnr.cores.core7='rx_dma_rss'
+		uci -q set bcm6856_rnr.cores.core8='wfo_5g_engine'
+		uci -q set bcm6856_rnr.cores.core9='wfo_2g_engine'
+		uci -q set bcm6856_rnr.cores.core10='fp_10g_dual'
+		uci -q set bcm6856_rnr.cores.core11='rx_dma_rss'
+		uci -q set bcm6856_rnr.cores.core12='qm_aqm_shaper'
+		uci -q set bcm6856_rnr.cores.core13='hw_netflow_filter'
+		uci -q set bcm6856_rnr.cores.core14='hw_tap_burst'
+		uci -q set bcm6856_rnr.cores.core15='rx_dma_rss'
+	fi
+	if [ -z "$(uci -q get bcm6856_rnr.wfo.enabled 2>/dev/null || true)" ]; then
+		uci -q set bcm6856_rnr.wfo=wfo
+		uci -q set bcm6856_rnr.wfo.enabled='0'
+	fi
+	uci -q commit bcm6856_rnr 2>/dev/null || true
+}
+
 apply_rnr() {
 	[ -d /sys/kernel/bcm6856_rnr ] || return 0
+	init_6858_option_a_uci
 	/usr/sbin/bcm6856-rnr-ctl apply >/dev/null 2>&1 || true
 	if [ -x /usr/sbin/bcm6856-mihomo-tune ]; then
 		/usr/sbin/bcm6856-mihomo-tune apply >/dev/null 2>&1 || true
@@ -27,6 +69,9 @@ stop_service() {
 	if [ -w /sys/kernel/bcm6856_rnr/core_ctrl ]; then
 		local ncores c
 		ncores=$(cat /sys/kernel/bcm6856_rnr/num_cores 2>/dev/null || echo 8)
+		if [ "$ncores" -ge 16 ]; then
+			echo "wfo disable" > /sys/kernel/bcm6856_rnr/core_ctrl 2>/dev/null || true
+		fi
 		c=$((ncores - 1))
 		while [ "$c" -ge 1 ]; do
 			echo "role $c idle" > /sys/kernel/bcm6856_rnr/core_ctrl 2>/dev/null || true

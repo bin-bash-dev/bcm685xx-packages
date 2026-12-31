@@ -1,0 +1,31 @@
+{
+	"luci-app-bcm6858-smarthub": {
+		"description": "Grant access to BCM68580 SmartHub (Matter 1.4, BLE MiBeacon, Z-Wave 700, Local Automation, MQTT, SPU-M Crypto)",
+		"read": {
+			"ubus": {
+				"luci.bcm6858-smarthub": [
+					"status"
+				]
+			},
+			"uci": [
+				"bcm6858_smarthub"
+			]
+		},
+		"write": {
+			"ubus": {
+				"luci.bcm6858-smarthub": [
+					"save_config",
+					"matter_cmd",
+					"save_ble_device",
+					"delete_ble_device",
+					"save_rule",
+					"delete_rule",
+					"zwave_probe"
+				]
+			},
+			"uci": [
+				"bcm6858_smarthub"
+			]
+		}
+	}
+}

@@ -13,10 +13,16 @@ msgstr ""
 msgid "%d HW Counters (%s)"
 msgstr ""
 
+msgid "%d KiB PSRAM · %s×128B BNs"
+msgstr ""
+
 msgid "%d Physical Ports"
 msgstr ""
 
 msgid "%d Ports Up"
+msgstr ""
+
+msgid "%d Quads × 4 Cores × 16 HW Threads"
 msgstr ""
 
 msgid "%d RAM + %d CAM = %d Entries"
@@ -29,6 +35,9 @@ msgid "%d idle Runner core(s) halted cleanly"
 msgstr ""
 
 msgid "%d standby 96B CNTXT hardware slots ready for zero-cycle switch"
+msgstr ""
+
+msgid "%d/%d Cores · %d/%d Bound"
 msgstr ""
 
 msgid "%d/%d Packet Engines Ready · Hit Rate %s"
@@ -46,25 +55,73 @@ msgstr ""
 msgid "%d/8 HW Banks"
 msgstr ""
 
+msgid "%d× DMEM + CNTXT + PRED (18.5K/Core)"
+msgstr ""
+
+msgid "%d× IMEM (32K/Core)"
+msgstr ""
+
+msgid "%d×%dB Ring"
+msgstr ""
+
+msgid "%d×Quad · %d / %d Cores"
+msgstr ""
+
+msgid "%d×Runner Quad · %d Threads"
+msgstr ""
+
+msgid "%s %s × 256-bit On-Chip Ternary Classifier (0x82e00000) · Shared BBUS Accelerator (0 Extra Runner Cores)"
+msgstr ""
+
 msgid "%s (+urngd)"
 msgstr ""
 
 msgid "%s (urngd removed)"
 msgstr ""
 
+msgid "%s 10G"
+msgstr ""
+
+msgid "%s Active · %dQ"
+msgstr ""
+
 msgid "%s DDR"
+msgstr ""
+
+msgid "%s ECN"
 msgstr ""
 
 msgid "%s G/Y"
 msgstr ""
 
+msgid "%s NATC hardware flow offload & zero-PSRAM host datapath (%d MiB FPM DDR TX + GIC_SPI 128/129 IRQ)"
+msgstr ""
+
+msgid "%s NATC hardware flow offload & zero-PSRAM host datapath (%d MiB FPM DDR TX + GIC_SPI 128–131 IRQ)"
+msgstr ""
+
+msgid "%s PMC %s / PVT telemetry, CPU frequency scaling, %d-domain BPCM power gating, CCI-400 S3 & Dying Gasp"
+msgstr ""
+
+msgid "%s RX"
+msgstr ""
+
 msgid "%s TX"
+msgstr ""
+
+msgid "%s TX (%s drop) · %s RX (%s slow)"
+msgstr ""
+
+msgid "%s XRDP %s · %d Quads × 4 Cores × 16 HW Threads (%d Contexts)"
 msgstr ""
 
 msgid "%s XRDP %s · 2 Quads × 4 Cores × 16 HW Threads (128 Contexts)"
 msgstr ""
 
 msgid "%s active"
+msgstr ""
+
+msgid "%s cap"
 msgstr ""
 
 msgid "%s free"
@@ -94,6 +151,9 @@ msgstr ""
 msgid "%s verified / %s miss"
 msgstr ""
 
+msgid "+%d MiB FPM DDR3 TX · SBPM Used %s"
+msgstr ""
+
 msgid "+%d standby"
 msgstr ""
 
@@ -103,10 +163,34 @@ msgstr ""
 msgid "0/16 · BPCM Off"
 msgstr ""
 
+msgid "0/8 HW Banks"
+msgstr ""
+
+msgid "1.0D Vcore Telemetry"
+msgstr ""
+
+msgid "10G FP %s"
+msgstr ""
+
+msgid "10G Optical WAN Fastpath"
+msgstr ""
+
+msgid "10G eth3 + XGS-PON FP"
+msgstr ""
+
+msgid "10G eth3 + pon0"
+msgstr ""
+
 msgid "128 HW Thread Contexts"
 msgstr ""
 
 msgid "128-Slot RSS Q1 (CPU1)"
+msgstr ""
+
+msgid "128-Slot RSS Q2 (CPU2)"
+msgstr ""
+
+msgid "128-Slot RSS Q3 (CPU3)"
 msgstr ""
 
 msgid "128-Slot RX Q0 (CPU0)"
@@ -121,6 +205,18 @@ msgstr ""
 msgid "19-Domain BPCM Hardware Power Gating"
 msgstr ""
 
+msgid "1ms Microburst Events"
+msgstr ""
+
+msgid "2.4 GHz Radio (wl1 · Core 9 · pcie2)"
+msgstr ""
+
+msgid "2.4GHz BCM43684 WFO"
+msgstr ""
+
+msgid "2.4GHz WFO"
+msgstr ""
+
 msgid "2.5G Balanced"
 msgstr ""
 
@@ -128,6 +224,9 @@ msgid "255.5 KiB PSRAM · 2,044×128B BNs"
 msgstr ""
 
 msgid "256-Bit Match Criteria"
+msgstr ""
+
+msgid "256×240B Ring"
 msgstr ""
 
 msgid "2×Quad · %d / %d Cores"
@@ -151,13 +250,28 @@ msgstr ""
 msgid "4-Core Pool ~%s Mpps"
 msgstr ""
 
+msgid "4-Quad Symmetric RX DMA (CPU 0..3)"
+msgstr ""
+
 msgid "4-engine CRC16 hash RAM + 64-entry overflow CAM (0x82e20000), packet-driven L2 FDB learned directly by Runner Core 4"
+msgstr ""
+
+msgid "4Q Active"
+msgstr ""
+
+msgid "5 GHz Radio (wl0 · Core 8 · pcie0)"
 msgstr ""
 
 msgid "5-Tuple"
 msgstr ""
 
 msgid "512 MiB DDR3 memory controller"
+msgstr ""
+
+msgid "5GHz BCM43684 WFO"
+msgstr ""
+
+msgid "5GHz WFO"
 msgstr ""
 
 msgid "60-bit (12b VID + 48b MAC) · Zero DDR Access"
@@ -187,6 +301,12 @@ msgstr ""
 msgid "AES-CE Only"
 msgstr ""
 
+msgid "AQM Drops"
+msgstr ""
+
+msgid "AQM Packets / Ops"
+msgstr ""
+
 msgid "ARM CCI-400 S3 Snoop"
 msgstr ""
 
@@ -194,6 +314,9 @@ msgid "ARMv8 PMUv3 Counters"
 msgstr ""
 
 msgid "AVS Auto-Undervolted"
+msgstr ""
+
+msgid "Action"
 msgstr ""
 
 msgid "Action failed"
@@ -214,6 +337,12 @@ msgstr ""
 msgid "Active CAM Slots / Audits"
 msgstr ""
 
+msgid "Active Flowrings"
+msgstr ""
+
+msgid "Active Flows %s · Faults %s"
+msgstr ""
+
 msgid "Active Hardware TCAM Rules"
 msgstr ""
 
@@ -226,7 +355,16 @@ msgstr ""
 msgid "Active TCAM Rules"
 msgstr ""
 
+msgid "Active WFO Radios"
+msgstr ""
+
+msgid "Active · %d TCAM"
+msgstr ""
+
 msgid "Active · %s dropped"
+msgstr ""
+
+msgid "Add Domain Rule"
 msgstr ""
 
 msgid "Add Hardware TCAM Rule"
@@ -235,10 +373,28 @@ msgstr ""
 msgid "Add Hardware TCAM Rule (256-Bit Single-Cycle Key)"
 msgstr ""
 
+msgid "Added DNS/SNI rule: %s %s"
+msgstr ""
+
+msgid "Algorithm"
+msgstr ""
+
 msgid "All"
 msgstr ""
 
+msgid "All 16 Option A engines active + wire-speed Fake-IP QUIC HW drop on Core 0"
+msgstr ""
+
+msgid "All 16 Option A engines ready (4-Quad RX DMA + 10G FP + Quad 3 AQM/NetFlow/Tap; Wi-Fi WFO opt-in)"
+msgstr ""
+
 msgid "All 8/8 cores active (+ 14-Check DoS Shield + IPTV M2U/VXLAN + Core 7 Dual-CPU RX RSS Q1 + QUIC HW drop)"
+msgstr ""
+
+msgid "All Ports"
+msgstr ""
+
+msgid "All active worker roles online (Cores 0–7: + 14-Check DoS Shield + IPTV M2U/VXLAN + RX RSS Q1 + QUIC HW drop)"
 msgstr ""
 
 msgid "All fields are combined with AND; blank fields are hardware ternary wildcards (Don't Care). Lower slot index wins first."
@@ -265,16 +421,43 @@ msgstr ""
 msgid "Apply"
 msgstr ""
 
+msgid "Apply Mask"
+msgstr ""
+
+msgid "Apply Mode"
+msgstr ""
+
 msgid "Applying CNPL trTCM policer on %s (%d Mbps)…"
 msgstr ""
 
 msgid "Applying role…"
 msgstr ""
 
+msgid "Architecture"
+msgstr ""
+
+msgid "Armed"
+msgstr ""
+
+msgid "Armed (88°C OC Exit · 95°C -> 750 · 102°C -> 500 MHz)"
+msgstr ""
+
 msgid "Armed (95°C -> 750 · 102°C -> 500 MHz)"
 msgstr ""
 
+msgid "Armed (Paused)"
+msgstr ""
+
+msgid "Armed (Thermal Step-Down Guard)"
+msgstr ""
+
 msgid "Armed · IRQ %d · cnt=%d"
+msgstr ""
+
+msgid "Audit"
+msgstr ""
+
+msgid "Auto (0–23)"
 msgstr ""
 
 msgid "Auto (0–63)"
@@ -289,7 +472,16 @@ msgstr ""
 msgid "Auto-Free ON"
 msgstr ""
 
+msgid "BAR0 / BAR2"
+msgstr ""
+
 msgid "BBUS Shared Accelerators"
+msgstr ""
+
+msgid "BCM43684 WFO offload disabled"
+msgstr ""
+
+msgid "BCM43684 WFO offload enabled"
 msgstr ""
 
 msgid "BCM68560_B1 512 × 256-bit On-Chip Ternary Classifier (0x82e00000) · Shared BBUS Accelerator (0 Extra Runner Cores)"
@@ -301,6 +493,27 @@ msgstr ""
 msgid "BCM68560_B1 PMC v3.1 / PVT sensor telemetry, BIU_PLL CPU frequency scaling, 19-domain BPCM power gating, CCI-400 S3 & Dying Gasp"
 msgstr ""
 
+msgid "BCM685xx 256-bit On-Chip Ternary Classifier (0x82e00000) · Shared BBUS Accelerator (0 Extra Runner Cores)"
+msgstr ""
+
+msgid "BCM685xx NATC hardware flow offload & zero-PSRAM host datapath (FPM DDR TX + GIC_SPI 128/129 IRQ)"
+msgstr ""
+
+msgid "BCM685xx PMC / PVT sensor telemetry, CPU frequency scaling, BPCM power gating, CCI-400 S3 & Dying Gasp"
+msgstr ""
+
+msgid "BCM84891L XFI 10G Copper"
+msgstr ""
+
+msgid "BIU"
+msgstr ""
+
+msgid "BIU_PLL %s · %d MHz"
+msgstr ""
+
+msgid "BIU_PLL (%s) VCO / Ch0"
+msgstr ""
+
 msgid "BIU_PLL (0x0026) VCO / Ch0"
 msgstr ""
 
@@ -310,7 +523,13 @@ msgstr ""
 msgid "BIU_PLL Ch2 (CCI-400 / BIU Bus)"
 msgstr ""
 
+msgid "BIU_PLL VCO / Ch0"
+msgstr ""
+
 msgid "BPCM Domain Power Control"
+msgstr ""
+
+msgid "BPCM Hardware Power Gating"
 msgstr ""
 
 msgid "BPCM Off"
@@ -337,13 +556,22 @@ msgstr ""
 msgid "BPCM power-gated OFF (zero leakage)"
 msgstr ""
 
+msgid "Balanced"
+msgstr ""
+
 msgid "Balanced Cool (mdiv 3)"
 msgstr ""
 
 msgid "Bit %s"
 msgstr ""
 
+msgid "Blocked Packets"
+msgstr ""
+
 msgid "Blocks 198.18.0.0/15 & port 53 from polluting NATC flow tables"
+msgstr ""
+
+msgid "Blocks 198.18.0.0/15, fc00::/18 & port 53 from polluting NATC flow tables"
 msgstr ""
 
 msgid "Bound"
@@ -355,28 +583,85 @@ msgstr ""
 msgid "Bound %d / 64T"
 msgstr ""
 
+msgid "Bound 0 / 64T"
+msgstr ""
+
+msgid "Brahma-B53 ARMv8 AES-CE"
+msgstr ""
+
 msgid "Brahma-B53 ARMv8 AES-CE · 6.5 Gbps"
+msgstr ""
+
+msgid "Brahma-B53 ARMv8 CPU core 0 (Protected)"
+msgstr ""
+
+msgid "Brahma-B53 ARMv8 CPU core 1 (Protected)"
+msgstr ""
+
+msgid "Brahma-B53 ARMv8 CPU core 2 (Protected)"
+msgstr ""
+
+msgid "Brahma-B53 ARMv8 CPU core 3 (Protected)"
+msgstr ""
+
+msgid "Brahma-B53 ARS ring oscillators (AVS telemetry)"
+msgstr ""
+
+msgid "Brahma-B53 CPU Clock Scaling & PMC AVS"
 msgstr ""
 
 msgid "Brahma-B53 CPU Clock Scaling & PMC v3.1 AVS"
 msgstr ""
 
+msgid "Brahma-B53 CPU clock switched glitch-free to %d MHz (Runner %d MHz & CCI-400 %d MHz untouched)"
+msgstr ""
+
 msgid "Brahma-B53 CPU clock switched glitch-free to %d MHz (Runner 1400 MHz & CCI-400 750 MHz untouched)"
+msgstr ""
+
+msgid "Brahma-B53 shared L2 cache & SCU (Protected)"
+msgstr ""
+
+msgid "Broadcom XRDP %d×Quad · %d-Thread Topology & Memory Hierarchy"
 msgstr ""
 
 msgid "Broadcom XRDP 2×Quad · 128-Thread Topology & Memory Hierarchy"
 msgstr ""
 
+msgid "Broadcom XRDP Runner Coprocessor Topology & Telemetry"
+msgstr ""
+
+msgid "Burst PPS"
+msgstr ""
+
 msgid "Burst Pacer & 8Q TX QoS"
 msgstr ""
 
+msgid "Burst Rate"
+msgstr ""
+
+msgid "Burst Threshold (Mbps)"
+msgstr ""
+
 msgid "Bus / Reset GPIO"
+msgstr ""
+
+msgid "Busiest Q%d · Total Queued %s"
 msgstr ""
 
 msgid "Bypass (0 ns)"
 msgstr ""
 
 msgid "Bypassed %s pkts"
+msgstr ""
+
+msgid "Bypassed 0 pkts"
+msgstr ""
+
+msgid "Bytes"
+msgstr ""
+
+msgid "C3 %s · C7 %s · C11 %s · C15 %s"
 msgstr ""
 
 msgid "CACHE_FLUSH readback of 28b pkt / 36b byte counters"
@@ -403,19 +688,73 @@ msgstr ""
 msgid "CPU %s"
 msgstr ""
 
+msgid "CPU / GIC SPI"
+msgstr ""
+
+msgid "CPU BIU_PLL clock synthesizer (Protected)"
+msgstr ""
+
+msgid "CPU Bus Interface Unit & N/32 divider (Protected)"
+msgstr ""
+
+msgid "CPU Overclocking (Up to %d MHz)"
+msgstr ""
+
+msgid "CPU Overclocking (Up to 1650 MHz)"
+msgstr ""
+
+msgid "CPU Path"
+msgstr ""
+
+msgid "CPU Scaling & PMC AVS"
+msgstr ""
+
 msgid "CPU clock change failed"
 msgstr ""
 
 msgid "Cancel"
 msgstr ""
 
+msgid "Capture"
+msgstr ""
+
+msgid "Captured / Ring"
+msgstr ""
+
+msgid "Capturing"
+msgstr ""
+
+msgid "Capturing · %s"
+msgstr ""
+
+msgid "Checks"
+msgstr ""
+
 msgid "Checksum"
+msgstr ""
+
+msgid "ChipID Readback"
+msgstr ""
+
+msgid "Clear DNS/SNI Filter Rules"
 msgstr ""
 
 msgid "Clear Hits"
 msgstr ""
 
+msgid "Clear Ring"
+msgstr ""
+
+msgid "Clear Rules"
+msgstr ""
+
 msgid "Clear all active hardware-offloaded entries from NATC DDR table 0? Active connections will smoothly re-learn via TC_SETUP_FT."
+msgstr ""
+
+msgid "Clear failed"
+msgstr ""
+
+msgid "Cleared all Core 13 DNS/SNI rules"
 msgstr ""
 
 msgid "Click Run Core 7 Silicon Bench to wake Core 7 on demand, measure real ALU MIPS and dual-stack NATC lookup latency, then automatically return Core 7 to BPCM power-gated sleep."
@@ -427,6 +766,9 @@ msgstr ""
 msgid "Click Use to pre-fill common home-gateway 2.5G rules into the editor below"
 msgstr ""
 
+msgid "Click Use to pre-fill common home-gateway wire-speed rules into the editor below"
+msgstr ""
+
 msgid "Cluster Profiles & Core 7 Silicon Verification"
 msgstr ""
 
@@ -434,6 +776,9 @@ msgid "Cluster profile switched to %s"
 msgstr ""
 
 msgid "Coherency & Power Protection"
+msgstr ""
+
+msgid "Combined 10G Fastpath"
 msgstr ""
 
 msgid "Complete luci.bcm6856-rnr status payload (XRDP + NATC + Phase A sys)"
@@ -460,7 +805,13 @@ msgstr ""
 msgid "Core %d · %s · %d/16 HW Threads Bound"
 msgstr ""
 
+msgid "Core %d · Ready"
+msgstr ""
+
 msgid "Core & WAN (0x1013) hardware-protected"
+msgstr ""
+
+msgid "Core & WAN domains hardware-protected"
 msgstr ""
 
 msgid "Core 0 NATC fastpath cannot be halted"
@@ -469,13 +820,43 @@ msgstr ""
 msgid "Core 0 fastpath is protected"
 msgstr ""
 
+msgid "Core 0 only, Cores 1–%d BPCM zero-leak off"
+msgstr ""
+
 msgid "Core 0 only, Cores 1–7 BPCM zero-leak off"
 msgstr ""
 
 msgid "Core 0 skips NATC for 198.18.0.0/15 & port 53 so mihomo Fake-IP traffic escalates cleanly to TPROXY without cache pollution"
 msgstr ""
 
+msgid "Core 0 skips NATC for 198.18.0.0/15, fc00::/18 & port 53 so mihomo Fake-IP traffic escalates cleanly to TPROXY without cache pollution"
+msgstr ""
+
 msgid "Core 1 Hardware QoS Queue"
+msgstr ""
+
+msgid "Core 10 Active"
+msgstr ""
+
+msgid "Core 10 Engine State"
+msgstr ""
+
+msgid "Core 10 · Dual-10G Fastpath (eth3 + pon0)"
+msgstr ""
+
+msgid "Core 12 · QM 288-Queue AQM / WRED Shaper"
+msgstr ""
+
+msgid "Core 13 · HW NetFlow & 1024-TCAM DNS/SNI Filter"
+msgstr ""
+
+msgid "Core 14 HW Tap capture enabled"
+msgstr ""
+
+msgid "Core 14 HW Tap capture paused"
+msgstr ""
+
+msgid "Core 14 · Line-Rate HW Tap (.pcap) & 1ms Microburst Monitor"
 msgstr ""
 
 msgid "Core 7 ALU / Bitfield"
@@ -490,6 +871,9 @@ msgstr ""
 msgid "Core 7 silicon benchmark passed (auto-returned to BPCM sleep)"
 msgstr ""
 
+msgid "Core ISA Self-Test"
+msgstr ""
+
 msgid "Core Load"
 msgstr ""
 
@@ -502,13 +886,40 @@ msgstr ""
 msgid "Core started"
 msgstr ""
 
+msgid "Cores 0–4 active (NATC + Burst Pacer/QoS + L7 DPI + 128-Slot RX Q0 + HASH FDB), Cores 5–%d BPCM off"
+msgstr ""
+
 msgid "Cores 0–4 active (NATC + Burst Pacer/QoS + L7 DPI + 128-Slot RX Q0 + HASH FDB), Cores 5–7 BPCM off"
+msgstr ""
+
+msgid "Current %s"
+msgstr ""
+
+msgid "Current %s pps"
 msgstr ""
 
 msgid "Current HW Thread & Program Counter (RNR_PC_STS)"
 msgstr ""
 
+msgid "D2H Ctl on CPU"
+msgstr ""
+
+msgid "D2H Redir"
+msgstr ""
+
 msgid "DDR Idx"
+msgstr ""
+
+msgid "DDR3 memory controller"
+msgstr ""
+
+msgid "DNS %s · SNI %s"
+msgstr ""
+
+msgid "DNS / SNI Hits"
+msgstr ""
+
+msgid "DNS/SNI Rules"
 msgstr ""
 
 msgid "DSCP→%d"
@@ -520,6 +931,9 @@ msgstr ""
 msgid "Decoupled"
 msgstr ""
 
+msgid "Dedicated Quad 2 Core 10 wire-speed dual-10G fastpath between 10GBASE-T eth3 and XGS-PON pon0"
+msgstr ""
+
 msgid "Delete"
 msgstr ""
 
@@ -529,6 +943,18 @@ msgstr ""
 msgid "Delete failed"
 msgstr ""
 
+msgid "Deleted DNS/SNI rule #%d"
+msgstr ""
+
+msgid "Depth"
+msgstr ""
+
+msgid "Dest MAC"
+msgstr ""
+
+msgid "Destination"
+msgstr ""
+
 msgid "Destination IPv4 / CIDR"
 msgstr ""
 
@@ -536,6 +962,9 @@ msgid "Destination MAC (or MAC/mask)"
 msgstr ""
 
 msgid "Destination Port (or port/mask)"
+msgstr ""
+
+msgid "Device"
 msgstr ""
 
 msgid "Device Tree / Driver"
@@ -556,22 +985,58 @@ msgstr ""
 msgid "Direct hardware counters from NATC (IPv4 Tbl0 + IPv6 Tbl1), FPM 32 MiB DDR pool, SBPM 255.5 KiB PSRAM, QM, TCAM, CNPL QoS, and HASH FDB"
 msgstr ""
 
+msgid "Direct hardware counters from NATC (IPv4 Tbl0 + IPv6 Tbl1), FPM DDR pool, SBPM PSRAM, QM, TCAM, CNPL QoS, and HASH FDB"
+msgstr ""
+
 msgid "Disabled"
+msgstr ""
+
+msgid "Disabling Dual-Band BCM43684 WFO offload…"
 msgstr ""
 
 msgid "Disabling NATC flow engine…"
 msgstr ""
 
+msgid "Disabling WFO offload on Radio %d…"
+msgstr ""
+
+msgid "Domain Pattern"
+msgstr ""
+
+msgid "Domain pattern (e.g. ads.example.com)"
+msgstr ""
+
+msgid "Download .pcap"
+msgstr ""
+
 msgid "Download JSON Snapshot"
 msgstr ""
 
+msgid "Downloaded hw_tap.pcap (%s)"
+msgstr ""
+
+msgid "Drop"
+msgstr ""
+
 msgid "Drop UDP/443 QUIC"
+msgstr ""
+
+msgid "Drops"
+msgstr ""
+
+msgid "Drops %s · Snaplen %dB"
 msgstr ""
 
 msgid "Dst "
 msgstr ""
 
 msgid "Dual Watchdog (WDT0 + WDT1)"
+msgstr ""
+
+msgid "Dual-Band BCM43684 WFO (5G/2.4G) / 10G eth3+pon0 Fastpath / 128-Slot RSS Q2 (CPU2)"
+msgstr ""
+
+msgid "Dual-Band BCM43684 Wi-Fi Flow Offload (WFO)"
 msgstr ""
 
 msgid "Dual-Quad Online Cores"
@@ -592,25 +1057,61 @@ msgstr ""
 msgid "Dying Gasp Off"
 msgstr ""
 
+msgid "ECN Disabled"
+msgstr ""
+
+msgid "ECN Enabled"
+msgstr ""
+
+msgid "ECN Marking"
+msgstr ""
+
+msgid "ECN Marks"
+msgstr ""
+
+msgid "Eco"
+msgstr ""
+
 msgid "Eco Quiet (mdiv 4)"
 msgstr ""
 
 msgid "Egress Port"
 msgstr ""
 
+msgid "Elapsed"
+msgstr ""
+
+msgid "Enable HW Tap"
+msgstr ""
+
+msgid "Enable WFO"
+msgstr ""
+
 msgid "Enabled"
+msgstr ""
+
+msgid "Enabling Dual-Band BCM43684 WFO offload…"
 msgstr ""
 
 msgid "Enabling NATC hardware fastpath…"
 msgstr ""
 
+msgid "Enabling WFO offload on Radio %d…"
+msgstr ""
+
 msgid "Engine Fault"
+msgstr ""
+
+msgid "Enter a valid domain pattern (1–55 chars, letters/digits/._*-)"
 msgstr ""
 
 msgid "Errors / Drops"
 msgstr ""
 
 msgid "EtherType"
+msgstr ""
+
+msgid "Ethernet & PON Physical Interfaces"
 msgstr ""
 
 msgid "Executing NATC hardware table add / lookup / delete verification…"
@@ -622,7 +1123,22 @@ msgstr ""
 msgid "Exempt a NAS / gaming host from proxy guard and allow direct NATC offload"
 msgstr ""
 
+msgid "Exporting hardware capture buffer (/sys/kernel/debug/bcm6856_rnr/hw_tap.pcap)…"
+msgstr ""
+
+msgid "Extended Worker Pool (Cores 12–15 · 64 HW Threads)"
+msgstr ""
+
+msgid "Extended Worker Pool (Cores 8–11 · 64 HW Threads)"
+msgstr ""
+
 msgid "FAIL"
+msgstr ""
+
+msgid "FPM %d MiB Active"
+msgstr ""
+
+msgid "FPM %d MiB DDR TX"
 msgstr ""
 
 msgid "FPM 32 MiB Active"
@@ -634,7 +1150,31 @@ msgstr ""
 msgid "FPM Idle"
 msgstr ""
 
+msgid "FPM Pool OK"
+msgstr ""
+
+msgid "FPM Pool Standby"
+msgstr ""
+
+msgid "FPM RX Refill %s"
+msgstr ""
+
+msgid "FPM TX Freed %s"
+msgstr ""
+
+msgid "Failed to add DNS/SNI rule"
+msgstr ""
+
+msgid "Failed to export hw_tap.pcap"
+msgstr ""
+
 msgid "Failed to program TCAM rule"
+msgstr ""
+
+msgid "Failed to set port mask"
+msgstr ""
+
+msgid "Failed to set threshold"
 msgstr ""
 
 msgid "Failed to sleep idle cores"
@@ -677,6 +1217,9 @@ msgid "Fanless Eco"
 msgstr ""
 
 msgid "Filter IP / port / iface…"
+msgstr ""
+
+msgid "FlowID"
 msgstr ""
 
 msgid "Flush"
@@ -733,19 +1276,34 @@ msgstr ""
 msgid "Gated"
 msgstr ""
 
+msgid "Glitch-free BIU N/32 duty-cycle scaling keeps VCO (%d MHz), CCI-400 (%d MHz), all %d Runner cores (%d MHz RDPPLL), and PMC v2 AVS completely untouched — zero packet drop and zero PLL unlock."
+msgstr ""
+
+msgid "Glitch-free BIU_PLL Ch0 post-divider scaling keeps VCO (%d MHz), CCI-400 (%d MHz), all %d Runner cores (%d MHz RDPPLL), and PMC v3.1 AVS completely untouched — zero packet drop and zero PLL unlock."
+msgstr ""
+
 msgid "Glitch-free BIU_PLL Ch0 post-divider scaling keeps VCO (3000 MHz), CCI-400 (750 MHz), all 8 Runner cores (1400 MHz RDPPLL), and PMC v3.1 AVS completely untouched — zero packet drop and zero PLL unlock."
 msgstr ""
 
 msgid "Grant access to BCM6856 Runner & NATC transparent offload dashboard"
 msgstr ""
 
+msgid "Grant access to BCM685xx Runner & NATC transparent offload dashboard"
+msgstr ""
+
 msgid "Guarded %s flows"
+msgstr ""
+
+msgid "Guarded 0 flows"
 msgstr ""
 
 msgid "HASH 2,112-Entry On-Chip L2 FDB Engine"
 msgstr ""
 
 msgid "HASH HW L2 FDB Engine"
+msgstr ""
+
+msgid "HASH On-Chip L2 FDB Engine"
 msgstr ""
 
 msgid "HASH Silicon FDB Self-Test"
@@ -764,6 +1322,9 @@ msgid "HW Drop %s · Proxy Bypass %s"
 msgstr ""
 
 msgid "HW Drop (0% CPU)"
+msgstr ""
+
+msgid "HW Features"
 msgstr ""
 
 msgid "HW Flow Counters"
@@ -799,6 +1360,21 @@ msgstr ""
 msgid "HW Searches %s · Hit Rate %s"
 msgstr ""
 
+msgid "HW Tap .pcap & Burst"
+msgstr ""
+
+msgid "HW Tap capture ring & burst history cleared"
+msgstr ""
+
+msgid "HW Tap port mask set to %s"
+msgstr ""
+
+msgid "HW Tap toggle failed"
+msgstr ""
+
+msgid "HW Thread Contexts"
+msgstr ""
+
 msgid "Half Duplex"
 msgstr ""
 
@@ -806,6 +1382,9 @@ msgid "Halt Runner Core %d and put it into sleep state?"
 msgstr ""
 
 msgid "Halt all idle Runner worker cores (Cores 1–7) that are not actively serving a role? Core 0 fastpath stays protected."
+msgstr ""
+
+msgid "Halt all idle Runner worker cores that are not actively serving a role? Core 0 fastpath stays protected."
 msgstr ""
 
 msgid "Halt worker core"
@@ -826,10 +1405,16 @@ msgstr ""
 msgid "Hardware Action"
 msgstr ""
 
+msgid "Hardware Active Queue Management across 288 XRDP Queue Manager queues (CoDel / PIE / WRED + ECN)"
+msgstr ""
+
 msgid "Hardware Capacity"
 msgstr ""
 
 msgid "Hardware Classifier (TCAM)"
+msgstr ""
+
+msgid "Hardware Closed-Loop AVS"
 msgstr ""
 
 msgid "Hardware Entropy (RNG)"
@@ -874,16 +1459,28 @@ msgstr ""
 msgid "Hardware Watchdogs (WDT0 / WDT1)"
 msgstr ""
 
+msgid "Hardware island power-gating via PMC PMB; core buses, LPORT, and WAN SerDes are locked against gating"
+msgstr ""
+
 msgid "Hardware island power-gating via PMC v3.1 PMB; core buses and WAN SerDes/QEGPHY (0x1013) are locked against gating"
 msgstr ""
 
 msgid "Hit Rate %s · Tbl0 %s / Tbl1 %s"
 msgstr ""
 
+msgid "Hits"
+msgstr ""
+
 msgid "Host Bridge"
 msgstr ""
 
 msgid "Host Bridge Mode"
+msgstr ""
+
+msgid "ID"
+msgstr ""
+
+msgid "IF"
 msgstr ""
 
 msgid "IPTV M2U & VXLAN/GRE"
@@ -905,6 +1502,9 @@ msgid "IRQs"
 msgstr ""
 
 msgid "Idle"
+msgstr ""
+
+msgid "Idx"
 msgstr ""
 
 msgid "Inactive"
@@ -934,6 +1534,9 @@ msgstr ""
 msgid "Keyhole kh=2 (0xffb20130)"
 msgstr ""
 
+msgid "L2 HASH FDB / 14-Check DoS Shield / IPTV M2U & VXLAN / 128-Slot RSS Q1"
+msgstr ""
+
 msgid "L3 Forward"
 msgstr ""
 
@@ -944,6 +1547,9 @@ msgid "L7 DPI & Domain Audit"
 msgstr ""
 
 msgid "LOS / Telemetry Source"
+msgstr ""
+
+msgid "LPORT 10G/1G MAC & Dual SerDes (feeds eth0..eth3 — Protected)"
 msgstr ""
 
 msgid "Laser OFF (Safe)"
@@ -964,13 +1570,31 @@ msgstr ""
 msgid "Level"
 msgstr ""
 
+msgid "Line-rate NetFlow accounting paired with 1024-entry TCAM DNS/TLS-SNI domain filtering"
+msgstr ""
+
+msgid "Link Down"
+msgstr ""
+
+msgid "Linux IRQ"
+msgstr ""
+
+msgid "Live Ethernet & PON Ports"
+msgstr ""
+
 msgid "Live NATC DDR table 0 flow entries with 28-bit packet / 36-bit byte hardware counters"
 msgstr ""
 
 msgid "Live Register Detail"
 msgstr ""
 
+msgid "Live link speed, traffic counters, TC_SETUP_FT flowtable bindings, and PHY/MAC telemetry"
+msgstr ""
+
 msgid "Live link speed, traffic counters, TC_SETUP_FT flowtable bindings, and hardware LED mapping"
+msgstr ""
+
+msgid "Lock-free hardware ADC telemetry via PMC / PROCMON PVT sensors"
 msgstr ""
 
 msgid "Lock-free hardware ADC telemetry via PROCMON PMB keyhole 2"
@@ -985,10 +1609,25 @@ msgstr ""
 msgid "Maestro PMC v3.1 Closed-Loop AVS"
 msgstr ""
 
+msgid "Magic / FW Ver"
+msgstr ""
+
+msgid "Managed"
+msgstr ""
+
 msgid "Manual TCAM hardware rules (#0–#23) flushed; managed QoS and Multi-WAN slots preserved"
 msgstr ""
 
+msgid "Mark"
+msgstr ""
+
 msgid "Mask %s"
+msgstr ""
+
+msgid "Mask %s · %d/4 Quads"
+msgstr ""
+
+msgid "Mask 0x0"
 msgstr ""
 
 msgid "Match DSCP (0–63)"
@@ -997,22 +1636,43 @@ msgstr ""
 msgid "Match DSCP EF (46) UDP traffic into hardware Q6 Games/Voice queue with EF remark"
 msgstr ""
 
+msgid "Max Queue Depth"
+msgstr ""
+
 msgid "Measured"
 msgstr ""
 
 msgid "Measured CPU Clock (PMCCNTR)"
 msgstr ""
 
+msgid "Microburst threshold must be 1–20000 Mbps"
+msgstr ""
+
+msgid "Microburst threshold set to %d Mbps"
+msgstr ""
+
 msgid "Microcode"
+msgstr ""
+
+msgid "Min Idle"
 msgstr ""
 
 msgid "Multi-WAN"
 msgstr ""
 
+msgid "Multicast"
+msgstr ""
+
 msgid "N/A"
 msgstr ""
 
+msgid "N/A (PHY/Linux LEDs)"
+msgstr ""
+
 msgid "NAT / Rewrite"
+msgstr ""
+
+msgid "NATC %d · HASH %s · TCAM %d"
 msgstr ""
 
 msgid "NATC %d · HASH 2K · CNPL 96"
@@ -1048,7 +1708,25 @@ msgstr ""
 msgid "NATC table 0 flushed"
 msgstr ""
 
+msgid "Name"
+msgstr ""
+
 msgid "Native IPv6 TCP/UDP L3 routing offloaded via NATC Table 1 (32-byte key, 8,192 flows, zero checksum recompute)"
+msgstr ""
+
+msgid "NetFlow + 1024-TCAM"
+msgstr ""
+
+msgid "Next"
+msgstr ""
+
+msgid "No 1ms microburst threshold exceedances recorded."
+msgstr ""
+
+msgid "No DNS/SNI filter rules configured."
+msgstr ""
+
+msgid "No Queue Override"
 msgstr ""
 
 msgid "No RX"
@@ -1063,7 +1741,13 @@ msgstr ""
 msgid "No active NATC hardware flows match the current filter."
 msgstr ""
 
+msgid "No active NetFlow records captured yet."
+msgstr ""
+
 msgid "No active PVT voltage rails detected."
+msgstr ""
+
+msgid "No active Wi-Fi flowrings reported. Flowrings appear automatically once Wi-Fi stations transmit."
 msgstr ""
 
 msgid "No active hardware-offloaded flows in NATC table 0. Flows appear automatically via nftables TC_SETUP_FT."
@@ -1072,13 +1756,34 @@ msgstr ""
 msgid "No active idle worker core needed halting"
 msgstr ""
 
+msgid "No active non-empty QM queues reported."
+msgstr ""
+
 msgid "No core records reported."
+msgstr ""
+
+msgid "No data"
+msgstr ""
+
+msgid "Non-destructive silicon self-test on reserved slot #%d (does not disturb active user rules #0–#63)."
 msgstr ""
 
 msgid "Non-destructive silicon self-test on reserved slot #509 (does not disturb active user rules #0–#63)."
 msgstr ""
 
+msgid "Not Detected"
+msgstr ""
+
+msgid "Not Populated"
+msgstr ""
+
+msgid "Not Registered"
+msgstr ""
+
 msgid "Not Run"
+msgstr ""
+
+msgid "Not bound (load brcmfmac / enable radio)"
 msgstr ""
 
 msgid "OFF"
@@ -1090,10 +1795,22 @@ msgstr ""
 msgid "ON (%d/%d)"
 msgstr ""
 
+msgid "Occupancy"
+msgstr ""
+
+msgid "Off"
+msgstr ""
+
 msgid "Off (QUIC Allowed)"
 msgstr ""
 
 msgid "Offline"
+msgstr ""
+
+msgid "Offload Active"
+msgstr ""
+
+msgid "Offloaded: %s"
 msgstr ""
 
 msgid "On-Chip + DDR3 HW Pools"
@@ -1111,7 +1828,28 @@ msgstr ""
 msgid "Online %d / 4"
 msgstr ""
 
+msgid "Online 0 / 4"
+msgstr ""
+
+msgid "Online · Rev %s"
+msgstr ""
+
+msgid "Ops %s · Faults %s"
+msgstr ""
+
+msgid "Ops Delta"
+msgstr ""
+
 msgid "Optical BOSA (GN28L97B)"
+msgstr ""
+
+msgid "Optical DDM"
+msgstr ""
+
+msgid "Optical Transceiver"
+msgstr ""
+
+msgid "Optical Transceiver DDM"
 msgstr ""
 
 msgid "PASS"
@@ -1126,6 +1864,12 @@ msgstr ""
 msgid "PC / Ret"
 msgstr ""
 
+msgid "PCIe Device"
+msgstr ""
+
+msgid "PCIe Device / ID"
+msgstr ""
+
 msgid "PCIe Gen2 port 0 (unpopulated on PCB)"
 msgstr ""
 
@@ -1133,6 +1877,30 @@ msgid "PCIe Gen2 port 1 (unpopulated on PCB)"
 msgstr ""
 
 msgid "PCIe Gen2 port 2 (unpopulated on PCB)"
+msgstr ""
+
+msgid "PCIe UBUS4 Hardware Verification Result"
+msgstr ""
+
+msgid "PCIe UBUS4 Runner verification passed"
+msgstr ""
+
+msgid "PCIe UBUS4 Test"
+msgstr ""
+
+msgid "PCIe UBUS4 Verify"
+msgstr ""
+
+msgid "PCIe UBUS4 test failed"
+msgstr ""
+
+msgid "PCIe root complex port 0"
+msgstr ""
+
+msgid "PCIe root complex port 1"
+msgstr ""
+
+msgid "PCIe root complex port 2"
 msgstr ""
 
 msgid "PCM / ISI GPIOs"
@@ -1147,6 +1915,21 @@ msgstr ""
 msgid "PMB Addr"
 msgstr ""
 
+msgid "PMC / PVT Voltage Rails"
+msgstr ""
+
+msgid "PMC Closed-Loop AVS"
+msgstr ""
+
+msgid "PMC DQM Offline"
+msgstr ""
+
+msgid "PMC v2 DQM (0x80200000)"
+msgstr ""
+
+msgid "PMC v2 DQM Hardware AVS"
+msgstr ""
+
 msgid "PMC v3.1 / PVT Voltage Rails"
 msgstr ""
 
@@ -1156,13 +1939,34 @@ msgstr ""
 msgid "PPPoE Encap"
 msgstr ""
 
+msgid "PVT 1.0D Core Rail"
+msgstr ""
+
 msgid "Packet-Driven Ready"
+msgstr ""
+
+msgid "Packets"
 msgstr ""
 
 msgid "Packets handled: %s"
 msgstr ""
 
 msgid "Packs Port + VLAN + EtherType + IPv4 CIDR + Proto + DSCP + L4 Ports + SMAC/DMAC into one 32-byte TCAM lookup"
+msgstr ""
+
+msgid "Path"
+msgstr ""
+
+msgid "Peak"
+msgstr ""
+
+msgid "Peak / Current PPS"
+msgstr ""
+
+msgid "Peak / Current Rate"
+msgstr ""
+
+msgid "Per-CPU 128-slot RX DMA rings distributed across Cores 3 / 7 / 11 / 15 (GIC_SPI 128–131)"
 msgstr ""
 
 msgid "Per-core CNTXT thread binding, hardware scheduler state & RNR_STALL_CNT pipeline counters (business dashboards live in their own tabs)"
@@ -1177,10 +1981,16 @@ msgstr ""
 msgid "Phase B heterogenous split: direct IPv4/IPv6 at 2.5G wire-speed in Runner NATC, Fake-IP proxy traffic to Brahma-B53 ARMv8 AES-CE"
 msgstr ""
 
+msgid "Phase B heterogenous split: direct IPv4/IPv6 at wire-speed in Runner NATC, Fake-IP proxy traffic to Brahma-B53 ARMv8 AES-CE"
+msgstr ""
+
 msgid "Pipeline Counters"
 msgstr ""
 
 msgid "Pipeline Stalls (RNR_STALL_CNT1/2) · LD %s · ACC %s · IO %s · ST %s · JMP Miss %s"
+msgstr ""
+
+msgid "Pkts %s · Ops %s"
 msgstr ""
 
 msgid "Platform Hardware Infrastructure"
@@ -1190,6 +2000,9 @@ msgid "Please specify at least one match condition (Port, VLAN, CIDR, Protocol, 
 msgstr ""
 
 msgid "Policy %s"
+msgstr ""
+
+msgid "Policy 0x5"
 msgstr ""
 
 msgid "Pool %s · Fail %s"
@@ -1207,6 +2020,12 @@ msgstr ""
 msgid "Port %s"
 msgstr ""
 
+msgid "Port %s · %s"
+msgstr ""
+
+msgid "Port / Core"
+msgstr ""
+
 msgid "Port 0 · Internal QEGPHY 1G"
 msgstr ""
 
@@ -1219,7 +2038,19 @@ msgstr ""
 msgid "Port 5 · SGMIIPLUS2 -> YT8821C 2.5G"
 msgstr ""
 
+msgid "Port Mask"
+msgstr ""
+
+msgid "Port Mask Presets…"
+msgstr ""
+
+msgid "Port mask must be a valid hex value (e.g. 0x57)"
+msgstr ""
+
 msgid "Power Control"
+msgstr ""
+
+msgid "Power Domain"
 msgstr ""
 
 msgid "Power OFF"
@@ -1231,16 +2062,34 @@ msgstr ""
 msgid "Power ON BPCM hardware domain %s (%s)?"
 msgstr ""
 
+msgid "Power On"
+msgstr ""
+
+msgid "Power State"
+msgstr ""
+
 msgid "Power-gate OFF BPCM hardware domain %s (%s) to save power and reduce SoC temperature?"
 msgstr ""
 
 msgid "Preset loaded into rule editor: %s — adjust IP/port if needed and click Add Hardware TCAM Rule."
 msgstr ""
 
+msgid "Prev"
+msgstr ""
+
 msgid "Primary Counter"
 msgstr ""
 
+msgid "Primary Packet Pipeline (NATC / TX Burst Pacer / L7 DPI / 128-Slot RX Q0)"
+msgstr ""
+
+msgid "Prio"
+msgstr ""
+
 msgid "Priority Slot (0 = Highest)"
+msgstr ""
+
+msgid "Priority slot must be a number between 0 and 23 (slots 24–63 are reserved for Multi-WAN & Smart QoS)."
 msgstr ""
 
 msgid "Priority slot must be a number between 0 and 63 (or blank for Auto)."
@@ -1268,6 +2117,9 @@ msgid "Profile switch failed"
 msgstr ""
 
 msgid "Programming 256-bit ternary entry into BCM68560_B1 TCAM hardware…"
+msgstr ""
+
+msgid "Programming 256-bit ternary entry into BCM685xx TCAM hardware…"
 msgstr ""
 
 msgid "Protected"
@@ -1318,6 +2170,33 @@ msgstr ""
 msgid "Q7 · Control / DNS / ICMP (Highest)"
 msgstr ""
 
+msgid "QM 288Q AQM / WRED"
+msgstr ""
+
+msgid "QM 288Q AQM Shaper / NetFlow + 1024-TCAM DNS-SNI / HW Tap .pcap & Burst / RSS Q3 (CPU3)"
+msgstr ""
+
+msgid "QM AQM ECN marking disabled"
+msgstr ""
+
+msgid "QM AQM ECN marking enabled"
+msgstr ""
+
+msgid "QM AQM counters reset"
+msgstr ""
+
+msgid "QM AQM mode set to %s"
+msgstr ""
+
+msgid "QM AQM reset failed"
+msgstr ""
+
+msgid "QM AQM target latency set to %d µs"
+msgstr ""
+
+msgid "QM AQM update failed"
+msgstr ""
+
 msgid "QoS Classify & DSCP Remark"
 msgstr ""
 
@@ -1336,10 +2215,16 @@ msgstr ""
 msgid "Quad 0: %d/4 · Quad 1: %d/4 · %d MHz"
 msgstr ""
 
+msgid "Queue"
+msgstr ""
+
 msgid "Quick Classification Presets"
 msgstr ""
 
 msgid "RFC 2698 dual-bucket hardware token-bucket shaping (0x82e48000, 12 KiB SRAM, 0% overhead when unlimited)"
+msgstr ""
+
+msgid "RFC 2698 dual-bucket hardware token-bucket shaping (0x82e48000, on-chip SRAM, 0% overhead when unlimited)"
 msgstr ""
 
 msgid "RNR_QUAD0 0x82d08400 · Primary Packet Pipeline (NATC / TX Burst Pacer / L7 DPI / 128-Slot RX Q0)"
@@ -1351,16 +2236,40 @@ msgstr ""
 msgid "RX IRQ Affinity: CPU %s"
 msgstr ""
 
+msgid "RX Packets"
+msgstr ""
+
+msgid "Radio"
+msgstr ""
+
+msgid "Radio %d WFO state updated"
+msgstr ""
+
+msgid "Radio / Core"
+msgstr ""
+
+msgid "Radio WFO toggle failed"
+msgstr ""
+
 msgid "Rail"
 msgstr ""
 
 msgid "Rate Limit Control"
 msgstr ""
 
+msgid "Real-time ARMv8 PMUv3 clock verification, glitch-free CPU frequency scaling, and PMC hardware AVS telemetry"
+msgstr ""
+
 msgid "Real-time ARMv8 PMUv3 clock verification, glitch-free Ch0 divider switching, and on-chip 1.0D SWREG AVS telemetry"
 msgstr ""
 
 msgid "Refresh"
+msgstr ""
+
+msgid "Registered"
+msgstr ""
+
+msgid "Registered: %d / 2 BCM43684"
 msgstr ""
 
 msgid "Released"
@@ -1390,7 +2299,13 @@ msgstr ""
 msgid "Remark EF (46) · Games / VoIP"
 msgstr ""
 
+msgid "Remove all Core 13 hardware DNS/SNI domain rules?"
+msgstr ""
+
 msgid "Remove hardware TCAM rule #%d%s from BCM68560_B1 TCAM banks and UCI config?"
+msgstr ""
+
+msgid "Remove hardware TCAM rule #%d%s from BCM685xx TCAM banks and UCI config?"
 msgstr ""
 
 msgid "Removing CNPL policer on %s (Unlimited)…"
@@ -1420,7 +2335,16 @@ msgstr ""
 msgid "Reset: %s"
 msgstr ""
 
+msgid "Reset: —"
+msgstr ""
+
 msgid "Resetting core…"
+msgstr ""
+
+msgid "Result"
+msgstr ""
+
+msgid "Ring"
 msgstr ""
 
 msgid "Role"
@@ -1462,6 +2386,9 @@ msgstr ""
 msgid "Run worker core self-test"
 msgstr ""
 
+msgid "Runner %d×Quad · %d-Thread Hardware Telemetry"
+msgstr ""
+
 msgid "Runner 2×Quad · 128-Thread Hardware Telemetry"
 msgstr ""
 
@@ -1469,6 +2396,9 @@ msgid "Runner Active"
 msgstr ""
 
 msgid "Runner Coprocessor"
+msgstr ""
+
+msgid "Runner Core"
 msgstr ""
 
 msgid "Runner Core 0 — live Ethernet & NATC fastpath (Protected)"
@@ -1495,19 +2425,52 @@ msgstr ""
 msgid "Runner Core 7 — programmable coprocessor worker"
 msgstr ""
 
+msgid "Runner Online Cores"
+msgstr ""
+
+msgid "Runner Ops / Faults"
+msgstr ""
+
+msgid "Runner Quad %d · Cores %d–%d (64 HW Threads)"
+msgstr ""
+
+msgid "Runner Quad 0 (Cores 0..3 — live Ethernet & NATC fastpath — Protected)"
+msgstr ""
+
 msgid "Runner Quad 0 · Cores 0–3 (64 HW Threads)"
+msgstr ""
+
+msgid "Runner Quad 1 (Cores 4..7 — programmable coprocessor workers)"
 msgstr ""
 
 msgid "Runner Quad 1 · Cores 4–7 (64 HW Threads)"
 msgstr ""
 
+msgid "Runner Quad 2 (Cores 8..11 — programmable coprocessor workers)"
+msgstr ""
+
+msgid "Runner Quad 2 Cores 8 (5GHz wl0) & 9 (2.4GHz wl1) PCIe HWA/iDMA flowring offload with D2H control path pinned to CPU"
+msgstr ""
+
+msgid "Runner Quad 3 (Cores 12..15 — programmable coprocessor workers)"
+msgstr ""
+
 msgid "Running"
+msgstr ""
+
+msgid "Running BCM43684 H2D/D2H soft-doorbell verification on Cores 8 & 9…"
+msgstr ""
+
+msgid "Running Quad 2 PCIe UBUS4 outbound/inbound BAR1/DDR verification…"
 msgstr ""
 
 msgid "Running core self-test…"
 msgstr ""
 
 msgid "Running…"
+msgstr ""
+
+msgid "SATA controller (unpopulated on PCB)"
 msgstr ""
 
 msgid "SBPM Fallback: %s · Err: %s"
@@ -1517,6 +2480,9 @@ msgid "SBPM TX"
 msgstr ""
 
 msgid "SKIP"
+msgstr ""
+
+msgid "SPU hardware crypto / IPsec engine"
 msgstr ""
 
 msgid "SW Crypto"
@@ -1535,6 +2501,18 @@ msgid "Self-test passed"
 msgstr ""
 
 msgid "Self-test passed (%s)"
+msgstr ""
+
+msgid "Set Target"
+msgstr ""
+
+msgid "Set Threshold"
+msgstr ""
+
+msgid "Share"
+msgstr ""
+
+msgid "Showing %d–%d of %d"
 msgstr ""
 
 msgid "Si32192 FXS SLIC Power-Down (GPIO 24)"
@@ -1576,6 +2554,9 @@ msgstr ""
 msgid "Slot"
 msgstr ""
 
+msgid "Slots #24–#63 are managed automatically by Multi-WAN & Smart QoS"
+msgstr ""
+
 msgid "SoC Die"
 msgstr ""
 
@@ -1583,6 +2564,15 @@ msgid "SoC Die Temperature"
 msgstr ""
 
 msgid "SoC master clock & reset fabric"
+msgstr ""
+
+msgid "Soft-Doorbell Test"
+msgstr ""
+
+msgid "Software Fallback"
+msgstr ""
+
+msgid "Source"
 msgstr ""
 
 msgid "Source IPv4 / CIDR"
@@ -1597,6 +2587,12 @@ msgstr ""
 msgid "Src "
 msgstr ""
 
+msgid "Stalls / AQM Drops"
+msgstr ""
+
+msgid "Stalls / Blocked"
+msgstr ""
+
 msgid "Stalls / Faults"
 msgstr ""
 
@@ -1606,10 +2602,16 @@ msgstr ""
 msgid "Stalls / Red-Drops"
 msgstr ""
 
+msgid "Stalls / Ring Drops"
+msgstr ""
+
 msgid "Stalls / Spoof Alerts"
 msgstr ""
 
 msgid "Stalls / Tail-Drops"
+msgstr ""
+
+msgid "Stalls / WFO Faults"
 msgstr ""
 
 msgid "Standby"
@@ -1634,6 +2636,9 @@ msgid "Steer Client to Proxy"
 msgstr ""
 
 msgid "Stopped"
+msgstr ""
+
+msgid "Switch %d-core BPCM power profiles or wake Core 7 on demand for ALU & dual-stack NATC verification (auto BPCM-OFF)"
 msgstr ""
 
 msgid "Switch 8-core BPCM power profiles or wake Core 7 on demand for ALU & dual-stack NATC verification (auto BPCM-OFF)"
@@ -1669,7 +2674,13 @@ msgstr ""
 msgid "TCAM 256-Bit Ternary & Context RAM Self-Test"
 msgstr ""
 
+msgid "TCAM Cap %s"
+msgstr ""
+
 msgid "TCAM Engine"
+msgstr ""
+
+msgid "TCAM Hits"
 msgstr ""
 
 msgid "TCAM hardware rule programmed at priority slot #%d"
@@ -1681,10 +2692,34 @@ msgstr ""
 msgid "TC_SETUP_FT Bound"
 msgstr ""
 
+msgid "TX / RX Offload"
+msgstr ""
+
 msgid "TX / RX Optical Power"
 msgstr ""
 
+msgid "TX Packets"
+msgstr ""
+
+msgid "TXCpl / RXCpl / Refill"
+msgstr ""
+
 msgid "Table 1 Active"
+msgstr ""
+
+msgid "Tap OFF"
+msgstr ""
+
+msgid "Target %s µs"
+msgstr ""
+
+msgid "Target (µs)"
+msgstr ""
+
+msgid "Target latency must be 100–1000000 µs"
+msgstr ""
+
+msgid "Tbl0 v4 + Tbl1 v6 · CNPL 96 · QM %dQ"
 msgstr ""
 
 msgid "Tbl0 v4 + Tbl1 v6 · TCAM · QM 160Q"
@@ -1711,7 +2746,13 @@ msgstr ""
 msgid "Threads / Sched"
 msgstr ""
 
+msgid "Threshold %s Mbps · Faults %s"
+msgstr ""
+
 msgid "Throttled Active"
+msgstr ""
+
+msgid "Timestamp"
 msgstr ""
 
 msgid "Toggle transparent Linux TC_SETUP_FT flow offload features backed by NATC DDR table 0"
@@ -1720,10 +2761,19 @@ msgstr ""
 msgid "Total %d Domains"
 msgstr ""
 
+msgid "Type"
+msgstr ""
+
 msgid "UART / GPIO / SPI / NAND / I2C peripherals"
 msgstr ""
 
 msgid "UBUS_SLV Host RX IRQ"
+msgstr ""
+
+msgid "UNIMAC / LPORT physical interfaces, SerDes, BBUS accelerators (NATC / TCAM / CNPL / QM / FPM / SBPM) & raw telemetry"
+msgstr ""
+
+msgid "UNIMAC / LPORT reference PLL"
 msgstr ""
 
 msgid "UNIMAC 2.5G/1G physical interfaces, SGMIIPLUS2 SerDes, BBUS accelerators (NATC / TCAM / CNPL / QM / FPM / SBPM) & raw telemetry"
@@ -1732,7 +2782,13 @@ msgstr ""
 msgid "UNIMAC Physical Ethernet Ports"
 msgstr ""
 
+msgid "USB 3.0 / 2.0 XHCI host controller"
+msgstr ""
+
 msgid "USB 3.0 controller (unpopulated on board PCB)"
+msgstr ""
+
+msgid "Ultra-Cool"
 msgstr ""
 
 msgid "Ultra-Cool Idle (mdiv 6)"
@@ -1751,6 +2807,9 @@ msgid "Unarmed"
 msgstr ""
 
 msgid "Unbound"
+msgstr ""
+
+msgid "Unicast"
 msgstr ""
 
 msgid "Unlimited"
@@ -1777,6 +2836,9 @@ msgstr ""
 msgid "VLAN %s · PPPoE %s"
 msgstr ""
 
+msgid "VLAN 0 · PPPoE 0"
+msgstr ""
+
 msgid "Verifies 60-bit (12b VID + 48b MAC) on-chip CAM match, 6B context readback, RAM engine write, and clean delete."
 msgstr ""
 
@@ -1786,13 +2848,46 @@ msgstr ""
 msgid "Verifies silicon token-bucket color transition (Green -> Yellow -> Red) and 3.998 ms hardware PER_UP automatic refill."
 msgstr ""
 
+msgid "Verifying reserved slot #%d ternary CIDR write, CPU indirect COMPARE, 16B Context RAM readback & invalidate…"
+msgstr ""
+
 msgid "Verifying reserved slot #509 ternary CIDR write, CPU indirect COMPARE, 16B Context RAM readback & invalidate…"
+msgstr ""
+
+msgid "WAN / PON / QEGPHY SerDes (Protected)"
 msgstr ""
 
 msgid "WAN / QEGPHY / SGMIIPLUS2 SerDes (feeds eth0..eth3 — Protected)"
 msgstr ""
 
 msgid "WDT0 Only"
+msgstr ""
+
+msgid "WFO"
+msgstr ""
+
+msgid "WFO Enabled (%d/2)"
+msgstr ""
+
+msgid "WFO RX Offload"
+msgstr ""
+
+msgid "WFO Soft-Doorbell Verification Result"
+msgstr ""
+
+msgid "WFO Standby"
+msgstr ""
+
+msgid "WFO TX Offload"
+msgstr ""
+
+msgid "WFO control command failed"
+msgstr ""
+
+msgid "WFO soft-doorbell test failed"
+msgstr ""
+
+msgid "WFO soft-doorbell verification passed"
 msgstr ""
 
 msgid "Wake and start Runner Core %d with its assigned microcode?"
@@ -1807,10 +2902,22 @@ msgstr ""
 msgid "Wire-speed 0% CPU drop for UDP/443 to force TCP/HTTP2 + GRO fallback"
 msgstr ""
 
+msgid "Wire-speed drops UDP/443 destined to 198.18.0.0/15 & fc00::/18 on Core 0 (0% CPU) to force TCP/443 HTTP/2 + GRO + XTLS-Vision"
+msgstr ""
+
 msgid "Wire-speed drops UDP/443 destined to 198.18.0.0/15 on Core 0 (0% CPU) to force TCP/443 HTTP/2 + GRO + XTLS-Vision"
 msgstr ""
 
 msgid "XRDP / Runner 1400 MHz PLL"
+msgstr ""
+
+msgid "XRDP / Runner PLL"
+msgstr ""
+
+msgid "XRDP Network Interface"
+msgstr ""
+
+msgid "XRDP Queue Manager (288 queues — Protected)"
 msgstr ""
 
 msgid "XRDP Registers & Diagnostic Telemetry"
@@ -1826,6 +2933,9 @@ msgid "Zero Idle Poll"
 msgstr ""
 
 msgid "Zero Leakage"
+msgstr ""
+
+msgid "Zero-CPU 256-slot × 240B hardware packet tap with 1ms microburst peak detector and one-click .pcap export"
 msgstr ""
 
 msgid "Zero-Leakage Power Savings"
@@ -1870,6 +2980,12 @@ msgstr ""
 msgid "e.g. game_q6 / block_iot"
 msgstr ""
 
+msgid "eth3 · 10GBASE-T (Port 4)"
+msgstr ""
+
+msgid "flowrings"
+msgstr ""
+
 msgid "hrtimer"
 msgstr ""
 
@@ -1888,6 +3004,12 @@ msgstr ""
 msgid "ns/lkp"
 msgstr ""
 
+msgid "pkts"
+msgstr ""
+
+msgid "pon0 · 10G XGS-PON (Port 6)"
+msgstr ""
+
 msgid "slots"
 msgstr ""
 
@@ -1903,23 +3025,5 @@ msgstr ""
 msgid "v6 Hits %s · Miss %s"
 msgstr ""
 
-msgid "Armed (88°C OC Exit · 95°C -> 750 · 102°C -> 500 MHz)"
-msgstr ""
-
-msgid "CPU Overclocking (Up to 1650 MHz)"
-msgstr ""
-
-msgid "Software Fallback"
-msgstr ""
-
-msgid "Power Domain"
-msgstr ""
-
-msgid "Link Down"
-msgstr ""
-
-msgid "Not Detected"
-msgstr ""
-
-msgid "Power On"
+msgid "v6 Hits 0 · Miss 0"
 msgstr ""

@@ -1,16 +1,19 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+> 🌐 Language: **English** | [简体中文](README.zh-CN.md)
+
 # bcm685xx-packages — Broadcom BCM685xx Open SoC Enablement Feed
 
 100% pure-source (`GPL-2.0-or-later`), zero-binary-blob out-of-tree OpenWrt / ImmortalWrt
-package feed for **Broadcom BCM685xx** (`BCM68560_B1` TEWA-1108V and `BCM68580_B0`
-Sony NSD-G3000T) optical gateways running mainline **Linux 6.18+**.
+package feed for **Broadcom BCM685xx** (`BCM68560_B1` TEWA-1108V / FiberHome HG5382A3
+and `BCM68580_B0` Sony NSD-G3000T) optical gateways running mainline **Linux 6.18+**.
 
 ## Supported Platforms
 
 | Platform | SoC / CPU | XRDP / Runner | Ethernet | Optics / PON |
 | --- | --- | --- | --- | --- |
-| **TEWA-1108V** | `BCM68560_B1` · 2× Brahma-B53 (`500..1650 MHz`) | 8-Core (2-Quad) GEN4 v41 · 512×256b TCAM · 2,048 HASH · 160-Queue QM · 2 MiB PSRAM | `eth0` 2.5G YT8821C + `eth1..eth3` 1G EGPHY | Semtech `GN28L97B` BOSA (`XG-PON1` / `10G-EPON` / `GPON` / `EPON`) + `Si32192` FXS |
-| **Sony NSD-G3000T** | `BCM68580_B0` · 4× Brahma-B53 (`187..1500 MHz`) | 16-Core (4-Quad) GEN4 · 1,024×256b TCAM (banked) · 6,144 HASH · 288-Queue QM · 4 MiB PSRAM | `eth0..eth2` 1G QEGPHY + `eth3` 10G XFI (`BCM84891L`) | SFF-8472 SFP+ cage (`XGS-PON` 10G/10G + `XG-PON1` / `10G-EPON` / `GPON` / `EPON`) |
+| **TEWA-1108V** | `BCM68560_B1` · 2× Brahma-B53 (`500..1700 MHz` Dynamic Turbo) | 8-Core (2-Quad) GEN4 v41 · 512×256b TCAM · 2,048 HASH · 160-Queue QM · 2 MiB PSRAM | `eth0` 2.5G YT8821C/RTL8221B + `eth1..eth3` 1G EGPHY | Semtech `GN28L97B` BOSA (`XG-PON1` / `10G-EPON` / `GPON` / `EPON`) + `Si32192` FXS |
+| **FiberHome HG5382A3** | `BCM68560_B1` · 2× Brahma-B53 (`500..1700 MHz` Dynamic Turbo) | 8-Core (2-Quad) GEN4 v41 · 512×256b TCAM · 2,048 HASH · 160-Queue QM · 2 MiB PSRAM | `eth0` 2.5G RTL8221B + `eth1..eth3` 1G EGPHY | UX3361 / `fiberhomebdbob` BOSA (`XG-PON1` / `10G-EPON` / `GPON` / `EPON`) + USB 3.0/2.0 |
+| **Sony NSD-G3000T** | `BCM68580_B0` · 4× Brahma-B53 (`187..1500 MHz`) | 16-Core (4-Quad) GEN4 · 1,024×256b TCAM (banked) · 6,144 HASH · 288-Queue QM · 4 MiB PSRAM | `eth0..eth2` 1G QEGPHY + `eth3` 10G XFI (`BCM84891L`) | SFF-8472 SFP+ cage (`XGS-PON` 10G/10G + `XG-PON1` / `10G-EPON` / `GPON` / `EPON`) + Wi-Fi 6 WFO |
 
 ## Clean-Room & Zero-Blob Architecture
 
@@ -35,6 +38,7 @@ Sony NSD-G3000T) optical gateways running mainline **Linux 6.18+**.
 | `bcm6856-fxs-sip/` | Pure-C11 SIP/UDP user agent (`fxs-sipd`) with Digest MD5, 100rel/PRACK, RFC 4733 & Goertzel DTMF, 256-tap Q15 NLMS echo canceller, sequence-aware jitter buffer + PLC, and G.711 PCMA/PCMU RTP |
 | `bcm6856-fxs-h248/` | Pure-C11 H.248.1 / MEGACO (RFC 3525) carrier voice gateway (`fxs-h248d`) with primary/backup MGC failover, Bell 202 CID, and shared NLMS/PLC media engine |
 | `luci-app-bcm6856-fxs/` | Bilingual LuCI FXS telephony & VoIP cockpit (SLIC/VBAT telemetry, ringing/tone tests, bit-exact PCM loopback self-test, SIP/IMS & H.248 management) |
+| `bcm6858-smarthub/` & `luci-app-bcm6858-smarthub/` | Pure-Rust Smart Home Hub for `BCM68580` / Sony NSD-G3000T (Matter 1.4 Aggregator Bridge, BlueZ HCI MiBeacon/BTHome BLE gateway, ZGM130S Z-Wave 700, local automation & Home Assistant MQTT auto-discovery) with LuCI UI |
 | `luci-lib-bcm685xx-ui/` | Shared multi-theme LuCI design system (`.bcm-*` / `--bcm-*` tokens, Vantage/Argon/Bootstrap Light & Dark, monochrome SVG icons, charts, tabular KPIs) |
 | `bcm685xx-toys/` | 4 zero-dependency pure-C11 helpers: `bcm685xx-iptv-msd` (Multicast/FCC/RTSP→HTTP hub), `bcm685xx-iptv-m2u-joiner` (IGMPv2/v3 keeper), `bcm685xx-mwan-tcn` (362-param 1D-TCN + CBF shield), `bcm685xx-fault-logd` (PON/Runner/XRDP/thermal JSONL blackbox) |
 | `luci-app-bcm685xx-iptv/` | Full IPTV suite (routed/bridge/single-wire, Error-1302 anti-MAC-flap, DHCP Option 60/61/121/249, 4 unicast proxy engines, M3U converter, Runner Core 6 `m2u_tunnel` hardware M2U offload) |

@@ -1,0 +1,15 @@
+{
+	"admin/services/bcm6858_smarthub": {
+		"title": "SmartHub / HA 中枢",
+		"order": 35,
+		"action": {
+			"type": "view",
+			"path": "bcm6858-smarthub/smarthub"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-bcm6858-smarthub"
+			]
+		}
+	}
+}

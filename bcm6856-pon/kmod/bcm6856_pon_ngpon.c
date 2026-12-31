@@ -480,7 +480,7 @@
 #define XGPON_US_FRAME_BITS		311040U  /* 2.48832 Gbps * 125 us */
 #define XGPON_MIN_RESP_BITS		87091U   /* (35 * 2488320) / 1000 */
 #define XGSPON_US_FRAME_BITS		1244160U /* 9.95328 Gbps * 125 us */
-#define XGSPON_MIN_RESP_BITS		348365U  /* (35 * 9953280) / 1000 */
+#define XGSPON_MIN_RESP_BITS		348364U  /* (35 * 9953280) / 1000 */
 #define GPON_US_FRAME_BITS		155520U  /* 1.24416 Gbps * 125 us */
 #define GPON_MIN_RESP_BITS		43545U   /* (35 * 1244160) / 1000 */
 
@@ -488,6 +488,26 @@
 static const u8 xgpon_default_ploam_ik[16] = {
 	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
 	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+};
+
+/* ITU-T G.987.3 §15.2 / Table 15-1 key derivation labels */
+static const u8 xgpon_label_sk[8] = {
+	0x53, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x4b, /* "SessionK" */
+};
+
+static const u8 xgpon_label_ploam_ik[16] = {
+	0x50, 0x4c, 0x4f, 0x41, 0x4d, 0x49, 0x6e, 0x74, /* "PLOAMIntegrtyKey" */
+	0x65, 0x67, 0x72, 0x74, 0x79, 0x4b, 0x65, 0x79,
+};
+
+static const u8 xgpon_label_omci_ik[16] = {
+	0x4f, 0x4d, 0x43, 0x49, 0x49, 0x6e, 0x74, 0x65, /* "OMCIIntegrityKey" */
+	0x67, 0x72, 0x69, 0x74, 0x79, 0x4b, 0x65, 0x79,
+};
+
+static const u8 xgpon_label_kek[16] = {
+	0x4b, 0x65, 0x79, 0x45, 0x6e, 0x63, 0x72, 0x79, /* "KeyEncryptionKey" */
+	0x70, 0x74, 0x69, 0x6f, 0x6e, 0x4b, 0x65, 0x79,
 };
 
 /* ITU-T G.987.3 §15.5.5 Key_Name ASCII suffix "3141592653589793" (16 bytes) */
@@ -880,16 +900,27 @@ static void gpon_wait_tx_sync_ready(struct bcm6856_pon_dev *pon)
 	writel(0U, pon->gpon_tx + GPON_TX_RDYIND);
 }
 
-static void ngpon_program_eqd(struct bcm6856_pon_dev *pon, u32 eqd_bits)
+/*
+ * Program NGPON Equalization Delay (`TX_RNG_DLY`).
+ * Per ITU-T G.987.3 / G.9807.1 §C.11.2.6.4, Ranging_Time & SN_ONU random delay
+ * carry EqD in 2.5G bit-time units (311,040 bits/125 us); for XGS-PON 10G US,
+ * multiply by 4 (eqd_2p5g_bits << 2) before adding XGSPON_MIN_RESP_BITS!
+ */
+static void ngpon_program_eqd(struct bcm6856_pon_dev *pon, u32 eqd_2p5g_bits)
 {
 	bool is_xgs = (READ_ONCE(pon->mac.hw_mode) == BCM6856_PON_MODE_XGSPON);
 	u32 frame_bits = is_xgs ? XGSPON_US_FRAME_BITS : XGPON_US_FRAME_BITS;
 	u32 min_resp = is_xgs ? XGSPON_MIN_RESP_BITS : XGPON_MIN_RESP_BITS;
-	u64 total = (u64)eqd_bits + min_resp;
+	u64 eqd_us_bits = is_xgs ? ((u64)eqd_2p5g_bits << 2) : (u64)eqd_2p5g_bits;
+	u64 total = eqd_us_bits + min_resp;
+	u64 max_total = (u64)frame_bits * 16ULL - 1ULL;
 	u32 fdly, rem, wdly, bdly, reg;
 
 	if (!ngpon_regs_safe(pon))
 		return;
+
+	if (total > max_total)
+		total = max_total;
 
 	fdly = (u32)(total / frame_bits);
 	rem = (u32)(total % frame_bits);
@@ -898,7 +929,90 @@ static void ngpon_program_eqd(struct bcm6856_pon_dev *pon, u32 eqd_bits)
 
 	reg = (wdly & 0x3ffffU) | ((fdly & 0xfU) << 18) | ((bdly & 0x1fU) << 22);
 	writel(reg, pon->ngpon_tx + NGPON_TX_RNG_DLY);
-	pon->mac.eqd_tq = eqd_bits;
+	pon->mac.eqd_tq = eqd_2p5g_bits;
+}
+
+/*
+ * ITU-T G.987.3 §15.2 / G.9807.1 §C.15 Registration_ID key derivation:
+ *   MSK      = AES-CMAC-128(0x55*16, Registration_ID[36])
+ *   SK       = AES-CMAC-128(MSK, SN[8] || PON-TAG[8] || "SessionK")
+ *   PLOAM_IK = AES-CMAC-128(SK,  "PLOAMIntegrtyKey")
+ *   OMCI_IK  = AES-CMAC-128(SK,  "OMCIIntegrityKey")
+ *   KEK      = AES-CMAC-128(SK,  "KeyEncryptionKey")
+ *
+ * When activate_ploam_ik is true (after Request_Registration 0x09), immediately
+ * arms ONU1 HW PLOAM_IK while preserving default 0x55*16 in the BCST/DFLT slot.
+ * When false (pre-Registration O5 entry), seeds KEK + OMCI_IK so initial OMCI
+ * MIC and Key_Control work even on OLTs that defer or omit Request_Registration.
+ */
+static int ngpon_derive_reg_keys_locked(struct bcm6856_pon_dev *pon,
+					bool activate_ploam_ik)
+{
+	u8 own_sn[8], msk[16], sk_in[24], sk[16];
+	u8 ploam_ik[16], omci_ik[16], kek[16];
+	int ret;
+
+	if (!pon_own_sn_valid(pon, own_sn))
+		return -EINVAL;
+
+	ret = ngpon_aes_cmac128(xgpon_default_ploam_ik,
+				pon->registration_id_raw, 36U, msk);
+	if (ret)
+		goto out_zero;
+
+	memcpy(sk_in, own_sn, 8);
+	memcpy(sk_in + 8, pon->pon_tag, 8);
+	memcpy(sk_in + 16, xgpon_label_sk, 8);
+
+	ret = ngpon_aes_cmac128(msk, sk_in, sizeof(sk_in), sk);
+	if (ret)
+		goto out_zero;
+
+	ret = ngpon_aes_cmac128(sk, xgpon_label_ploam_ik,
+				sizeof(xgpon_label_ploam_ik), ploam_ik);
+	if (ret)
+		goto out_zero;
+
+	ret = ngpon_aes_cmac128(sk, xgpon_label_omci_ik,
+				sizeof(xgpon_label_omci_ik), omci_ik);
+	if (ret)
+		goto out_zero;
+
+	ret = ngpon_aes_cmac128(sk, xgpon_label_kek,
+				sizeof(xgpon_label_kek), kek);
+	if (ret)
+		goto out_zero;
+
+	memcpy(pon->mac.kek, kek, sizeof(kek));
+	pon->mac.kek_valid = true;
+	memcpy(pon->mac.omci_ik, omci_ik, sizeof(omci_ik));
+	pon->mac.omci_ik_valid = true;
+	pon->mac.key_epoch++;
+
+	if (activate_ploam_ik) {
+		ret = bcm6856_pon_ngpon_set_ploam_ik(pon, ploam_ik);
+		if (!ret) {
+			pon->mac.reg_keys_derived = true;
+			bcm6856_pon_log_event(
+				pon, "crypto", pon->state, pon->state,
+				"G.987.3 RegID keys derived & PLOAM_IK armed (epoch=%u)",
+				pon->mac.key_epoch);
+		}
+	} else {
+		bcm6856_pon_log_event(
+			pon, "crypto", pon->state, pon->state,
+			"G.987.3 initial KEK/OMCI_IK seeded from RegID (epoch=%u)",
+			pon->mac.key_epoch);
+	}
+
+out_zero:
+	memzero_explicit(msk, sizeof(msk));
+	memzero_explicit(sk_in, sizeof(sk_in));
+	memzero_explicit(sk, sizeof(sk));
+	memzero_explicit(ploam_ik, sizeof(ploam_ik));
+	memzero_explicit(omci_ik, sizeof(omci_ik));
+	memzero_explicit(kek, sizeof(kek));
+	return ret;
 }
 
 /*
@@ -1132,8 +1246,14 @@ static int ngpon_hw_init(struct bcm6856_pon_dev *pon,
 	if (!pon->soc || pon->soc->has_aux_reset_cfg)
 		writel(0U, pon->ngpon_tx + NGPON_TX_AUX_RESET_CFG);
 
-	/* 4. TX framing, DV/LBE polarity, TX FIFOs/PDs & HW DBRu */
-	writel(pon->lbe_active_low ? 1U : 0U, pon->ngpon_tx + NGPON_TX_DV_CFG);
+	/*
+	 * 4. TX framing, DV/LBE polarity, TX FIFOs/PDs & HW DBRu:
+	 * Keep MAC internal DV active-HIGH (dv_pol=0, matching tx_sd_polarity=1
+	 * for the hardware rogue-ONU comparator). WAN_TOP_MISC_3.laser_invert
+	 * performs the single output inversion when lbe_active_low == true
+	 * (matches OEM ngponstack _config_transceiver_dv / bcm_pondrv).
+	 */
+	writel(0U, pon->ngpon_tx + NGPON_TX_DV_CFG);
 	writel(0U, pon->ngpon_tx + NGPON_TX_DAT_POL);
 
 	for (q = 0; q < 8U; q++) {
@@ -1208,9 +1328,15 @@ static int ngpon_hw_init(struct bcm6856_pon_dev *pon,
 	pon->mac.def_tcont_q = 0U;
 	pon->mac.ploam_ik_valid = false;
 	pon->mac.kek_valid = false;
+	pon->mac.omci_ik_valid = false;
+	pon->mac.reg_keys_derived = false;
 	memzero_explicit(pon->mac.kek, sizeof(pon->mac.kek));
+	memzero_explicit(pon->mac.omci_ik, sizeof(pon->mac.omci_ik));
 	pon->active_pik_index = 0;
 	pon->mac.burst_profile_valid_mask = 0;
+	pon->mac.saw_2p5g_profile = false;
+	pon->mac.saw_10g_profile = false;
+	pon->mac.profile_mismatch_cnt = 0;
 	pon->mac.us_aes_enabled = false;
 	pon->mac.ds_fec_active = true;
 	pon->mac.us_fec_active = false;
@@ -1313,7 +1439,12 @@ static int gpon_hw_init(struct bcm6856_pon_dev *pon)
 	writel(0U, pon->gpon_tx + GPON_TX_TPCLR);
 	writel(0x0000023fU, pon->gpon_rx + GPON_RX_CONG_THRESH);
 
-	writel(pon->lbe_active_low ? 1U : 0U, pon->gpon_tx + GPON_TX_DVSLP);
+	/*
+	 * Keep GPON TX MAC DV active-HIGH (dvpol=0, matching tx_sd_polarity=1);
+	 * WAN_TOP_MISC_3.laser_invert performs the single output inversion when
+	 * lbe_active_low == true (prevents double-inversion!).
+	 */
+	writel(0U, pon->gpon_tx + GPON_TX_DVSLP);
 	writel(0x00000fffU, pon->gpon_tx + GPON_TX_DVSTP);
 	writel(0x0000fff0U, pon->gpon_tx + GPON_TX_DVHLD);
 	writel((0U << 0) | (1U << 8) | (2U << 16) | (3U << 24),
@@ -1436,6 +1567,11 @@ void bcm6856_pon_ngpon_stop(struct bcm6856_pon_dev *pon)
 	pon->mac.loopback_active = false;
 	pon->mac.ploam_ik_valid = false;
 	pon->mac.kek_valid = false;
+	pon->mac.omci_ik_valid = false;
+	pon->mac.reg_keys_derived = false;
+	pon->mac.saw_2p5g_profile = false;
+	pon->mac.saw_10g_profile = false;
+	pon->mac.profile_mismatch_cnt = 0;
 	pon->active_pik_index = 0;
 	pon->tdma_ready = false;
 	smp_wmb();
@@ -1456,6 +1592,7 @@ void bcm6856_pon_ngpon_stop(struct bcm6856_pon_dev *pon)
 	memzero_explicit(pon->mac.ploam_ik, sizeof(pon->mac.ploam_ik));
 	memzero_explicit(pon->mac.ploam_k2, sizeof(pon->mac.ploam_k2));
 	memzero_explicit(pon->mac.kek, sizeof(pon->mac.kek));
+	memzero_explicit(pon->mac.omci_ik, sizeof(pon->mac.omci_ik));
 	memzero_explicit(g_xgpon_data_key, sizeof(g_xgpon_data_key));
 	memzero_explicit(g_gpon_pending_key, sizeof(g_gpon_pending_key));
 	g_xgpon_data_key_valid[0] = false;
@@ -1595,7 +1732,12 @@ int bcm6856_pon_ngpon_set_gem(struct bcm6856_pon_dev *pon, u8 flow_id,
 
 		return bcm6856_xrdp_pon_cfg_flow(flow_id, gem_id, tcont_q,
 						 is_omci,
-						 enc && pon->mac.us_aes_enabled,
+						 (flow_id < BCM6856_MAX_GEMS &&
+						  pon->gems[flow_id].active &&
+						  pon->gems[flow_id].gem_id == gem_id) ?
+						 (pon->gems[flow_id].us_encrypted &&
+						  pon->mac.us_aes_enabled) :
+						 (enc && pon->mac.us_aes_enabled),
 						 enable);
 	}
 
@@ -1675,7 +1817,7 @@ int bcm6856_pon_ngpon_set_aes_key(struct bcm6856_pon_dev *pon, bool upstream,
 {
 	u32 w, val;
 
-	if (!pon || !key)
+	if (!pon)
 		return -EINVAL;
 
 	if (pon_mode_is_ngpon(pon->mac.hw_mode)) {
@@ -1687,6 +1829,16 @@ int bcm6856_pon_ngpon_set_aes_key(struct bcm6856_pon_dev *pon, bool upstream,
 		/* Normalize key index (1/2 = unicast ONU1, 3/4 = DS MCST 1/2) */
 		if (!upstream && (key_idx == 3U || key_idx == 4U)) {
 			use_k2 = (key_idx == 4U);
+			if (!key) {
+				val = readl(pon->ngpon + NGPON_RX_ENC_KEY_VALID);
+				val &= ~(use_k2 ? BIT(5) : BIT(4));
+				writel(val, pon->ngpon + NGPON_RX_ENC_KEY_VALID);
+				for (w = 0; w < 4U; w++)
+					writel(0U, pon->ngpon +
+					       (use_k2 ? NGPON_RX_ENC_KEY2_MCST(w) :
+							 NGPON_RX_ENC_KEY1_MCST(w)));
+				return 0;
+			}
 			for (w = 0; w < 4U; w++) {
 				u32 kw = get_unaligned_be32(key + w * 4U);
 
@@ -1703,6 +1855,16 @@ int bcm6856_pon_ngpon_set_aes_key(struct bcm6856_pon_dev *pon, bool upstream,
 		use_k2 = (key_idx == 2U);
 
 		if (!upstream) {
+			if (!key) {
+				val = readl(pon->ngpon + NGPON_RX_ENC_KEY_VALID);
+				val &= ~(use_k2 ? BIT(1) : BIT(0));
+				writel(val, pon->ngpon + NGPON_RX_ENC_KEY_VALID);
+				for (w = 0; w < 4U; w++)
+					writel(0U, pon->ngpon +
+					       (use_k2 ? NGPON_RX_ENC_KEY2_ONU1(w) :
+							 NGPON_RX_ENC_KEY1_ONU1(w)));
+				return 0;
+			}
 			for (w = 0; w < 4U; w++) {
 				u32 kw = get_unaligned_be32(key + w * 4U);
 
@@ -1715,6 +1877,16 @@ int bcm6856_pon_ngpon_set_aes_key(struct bcm6856_pon_dev *pon, bool upstream,
 			writel(val, pon->ngpon + NGPON_RX_ENC_KEY_VALID);
 			pon->mac.ds_key_idx = use_k2 ? 2U : 1U;
 		} else {
+			if (!key) {
+				val = readl(pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU1);
+				val &= ~(use_k2 ? BIT(1) : BIT(0));
+				writel(val, pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU1);
+				for (w = 0; w < 4U; w++)
+					writel(0U, pon->ngpon_tx +
+					       (use_k2 ? NGPON_TX_ENC_KEY2_ONU1(w) :
+							 NGPON_TX_ENC_KEY1_ONU1(w)));
+				return 0;
+			}
 			for (w = 0; w < 4U; w++) {
 				u32 kw = get_unaligned_be32(key + w * 4U);
 
@@ -1739,7 +1911,7 @@ int bcm6856_pon_ngpon_set_aes_key(struct bcm6856_pon_dev *pon, bool upstream,
 
 		if (!gpon_regs_safe(pon))
 			return -ENODEV;
-		if (upstream)
+		if (upstream || !key)
 			return 0;
 
 		for (w = 0; w < 4U; w++)
@@ -1753,6 +1925,67 @@ int bcm6856_pon_ngpon_set_aes_key(struct bcm6856_pon_dev *pon, bool upstream,
 	}
 
 	return -ENODEV;
+}
+
+int bcm6856_pon_ngpon_set_us_aes(struct bcm6856_pon_dev *pon, bool enable)
+{
+	if (!pon)
+		return -EINVAL;
+
+	pon->mac.us_aes_enabled = enable;
+
+	if (!ngpon_regs_safe(pon))
+		return 0;
+
+	if (enable) {
+		u8 pref = (pon->mac.us_key_idx == 2U || pon->mac.ds_key_idx == 2U) ? 2U : 1U;
+		u8 other = (pref == 2U) ? 1U : 2U;
+
+		/* Load any already-exchanged session key(s) into TX ENC, ending on active idx */
+		if (g_xgpon_data_key_valid[other - 1U])
+			(void)bcm6856_pon_ngpon_set_aes_key(pon, true, other,
+							    g_xgpon_data_key[other - 1U]);
+		if (g_xgpon_data_key_valid[pref - 1U])
+			(void)bcm6856_pon_ngpon_set_aes_key(pon, true, pref,
+							    g_xgpon_data_key[pref - 1U]);
+	} else {
+		writel(0U, pon->ngpon_tx + NGPON_TX_ENC_KEY_CFG_ONU1);
+	}
+
+	return 0;
+}
+
+int bcm6856_pon_ngpon_set_omcc_enc(struct bcm6856_pon_dev *pon, bool enable)
+{
+	if (!pon)
+		return -EINVAL;
+
+	pon->omcc_encrypted = enable;
+
+	if (!ngpon_regs_safe(pon) || pon->onu_id > 1022U)
+		return 0;
+
+	if (enable && !pon->mac.us_aes_enabled &&
+	    (g_xgpon_data_key_valid[0] || g_xgpon_data_key_valid[1]))
+		(void)bcm6856_pon_ngpon_set_us_aes(pon, true);
+
+	/*
+	 * BCM68560/68580 NGPON HW: ENC_RING=0 selects ONU1 unicast AES key ring
+	 * while still passing plaintext XGEM headers (Key_Index==00); ENC_RING=3
+	 * disables decryption completely.
+	 */
+	writel((u32)pon->onu_id |
+	       (3U << NGPON_RX_FLOW_PRIO_SHIFT) |
+	       ((enable ? 0U : 3U) << NGPON_RX_FLOW_ENC_SHIFT) |
+	       NGPON_RX_FLOW_EN,
+	       pon->ngpon + NGPON_RX_FLOW(BCM6856_OMCI_DEFAULT_FLOW));
+
+	return bcm6856_xrdp_pon_cfg_flow(BCM6856_OMCI_DEFAULT_FLOW,
+					 pon->onu_id,
+					 BCM6856_OMCI_NGPON_TCONT,
+					 true,
+					 enable && pon->mac.us_aes_enabled,
+					 true);
 }
 
 int bcm6856_pon_ngpon_set_ploam_ik(struct bcm6856_pon_dev *pon,
@@ -1849,11 +2082,15 @@ static void ngpon_deactivate_locked(struct bcm6856_pon_dev *pon,
 	memzero_explicit(pon->mac.ploam_ik, sizeof(pon->mac.ploam_ik));
 	memzero_explicit(pon->mac.ploam_k2, sizeof(pon->mac.ploam_k2));
 	memzero_explicit(pon->mac.kek, sizeof(pon->mac.kek));
+	memzero_explicit(pon->mac.omci_ik, sizeof(pon->mac.omci_ik));
 	memzero_explicit(g_xgpon_data_key, sizeof(g_xgpon_data_key));
 	g_xgpon_data_key_valid[0] = false;
 	g_xgpon_data_key_valid[1] = false;
 	pon->mac.ploam_ik_valid = false;
 	pon->mac.kek_valid = false;
+	pon->mac.omci_ik_valid = false;
+	pon->mac.reg_keys_derived = false;
+	pon->mac.us_aes_enabled = false;
 	pon->mac.def_wan_flow = 0U;
 	pon->active_pik_index = 0;
 	pon->link_up = false;
@@ -1872,31 +2109,86 @@ static void ngpon_deactivate_locked(struct bcm6856_pon_dev *pon,
 }
 
 static void ngpon_handle_burst_profile(struct bcm6856_pon_dev *pon,
-				       const u8 *msg, bool is_mine, u8 seq)
+				       const u8 *msg, u16 dst_onu,
+				       bool is_mine, u8 seq)
 {
+	bool is_xgs = (READ_ONCE(pon->mac.hw_mode) == BCM6856_PON_MODE_XGSPON);
 	u8 idx = msg[4] & 0x03U;
+	/*
+	 * ITU-T G.9807.1 Table C.11.4:
+	 *   - Octet 5 (msg[4]): VVVV 0FPP -> BIT(2) (F) = 1 for 10G US, 0 for 2.5G US
+	 *   - Broadcast ONU-ID 0x03FE targets XGS-PON (10G US) even on pre-Amd1 OLTs
+	 *   - Octet 6 (msg[5]): BIT(0) = US FEC indicator
+	 */
+	bool us_10g = !!(msg[4] & BIT(2)) || (dst_onu == 0x3feU);
 	bool fec_ind = !!(msg[5] & BIT(0));
-	bool us_10g = !!(msg[5] & BIT(2));
-	u8 delim_len = msg[6] & 0x0fU;	/* 4-bit wire field, no 8B cap */
-	u8 pre_len = msg[15] & 0x0fU;	/* 4-bit wire field, no 8B cap */
-	u8 pre_rep = msg[16];
+	u8 delim_len = msg[6] & 0x0fU;
+	u8 pre_len = msg[15] & 0x0fU;
+	u8 pre_rep = is_xgs ? msg[16] : (msg[16] & 0x1fU);
 	u32 pre_total, ctrl;
+	bool pon_tag_changed = false;
+
+	if (us_10g)
+		pon->mac.saw_10g_profile = true;
+	else
+		pon->mac.saw_2p5g_profile = true;
+
+	/* Latch real 8-byte PON-Tag (bytes 25..32) whenever non-zero */
+	if (memchr_inv(msg + 25, 0, 8)) {
+		if (memcmp(pon->pon_tag, msg + 25, 8) != 0) {
+			memcpy(pon->pon_tag, msg + 25, 8);
+			pon_tag_changed = true;
+		}
+	}
 
 	/*
-	 * R-PLOAM-03: Coexistence ODNs broadcast both 2.5G and 10G profiles.
-	 * Silently skip broadcast 10G upstream profiles in XG-PON1 2.5G US mode;
-	 * ACK(PARAM_ERR) only if addressed unicast to this ONU in O4/O5.
+	 * Coexistence ODN upstream-rate matching (XG-PON1 2.5G US vs XGS-PON 10G US):
+	 *   - Never program a 10G profile in XG-PON1 mode or a 2.5G profile in XGS-PON mode!
+	 *   - If XGS-PON sees any 2.5G profile on a Combo PON, immediately disarm
+	 *     fallback SN Alloc-ID 0x3ff (BIT(2)) so 10G TX never hits a 2.5G window.
+	 *   - In AUTO mode while stuck in O2 with zero matched profiles, auto-switch
+	 *     between XGSPON and XGPON after 3 mismatched Burst_Profiles (solves shared
+	 *     9.95328 Gbps DS PSync ambiguity!).
 	 */
-	if (us_10g) {
+	if (us_10g != is_xgs) {
+		if (is_xgs && !us_10g && ngpon_regs_safe(pon)) {
+			u32 rng_en = readl(pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
+
+			if (rng_en & BIT(2))
+				writel(rng_en & ~BIT(2),
+				       pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
+		}
+		if (pon->mode == BCM6856_PON_MODE_AUTO &&
+		    pon->state == PON_STATE_O2 &&
+		    pon->mac.burst_profile_valid_mask == 0) {
+			pon->mac.profile_mismatch_cnt++;
+			if (pon->mac.profile_mismatch_cnt >= 3U) {
+				enum bcm6856_pon_mode alt =
+					is_xgs ? BCM6856_PON_MODE_XGPON :
+						 BCM6856_PON_MODE_XGSPON;
+
+				pon->mac.profile_mismatch_cnt = 0;
+				if (bcm6856_pon_mode_supported_by_bob(pon, alt)) {
+					bcm6856_pon_request_auto_mode_switch_locked(
+						pon, alt,
+						is_xgs ? "auto_2p5g_profile_fallback" :
+							 "auto_10g_profile_promote");
+					return;
+				}
+			}
+		}
 		if (is_mine && (pon->state == PON_STATE_O4 ||
 				pon->state == PON_STATE_O5))
 			ngpon_tx_ack(pon, seq, XGPON_ACK_PARAM_ERR);
 		return;
 	}
 
-	/* Latch real 8-byte PON-Tag (bytes 25..32) if non-zero */
-	if (memchr_inv(msg + 25, 0, 8))
-		memcpy(pon->pon_tag, msg + 25, 8);
+	pon->mac.profile_mismatch_cnt = 0;
+
+	/* Refresh Registration_ID-derived keys if PON-Tag arrived/updated late */
+	if (pon_tag_changed && pon->mac.omci_ik_valid &&
+	    (!pon->mac.ploam_ik_valid || pon->mac.reg_keys_derived))
+		(void)ngpon_derive_reg_keys_locked(pon, pon->mac.reg_keys_derived);
 
 	if (ngpon_regs_safe(pon)) {
 		writel(0U, pon->ngpon_tx + NGPON_TX_PROF_CTRL(idx));
@@ -1908,7 +2200,9 @@ static void ngpon_handle_burst_profile(struct bcm6856_pon_dev *pon,
 		       pon->ngpon_tx + NGPON_TX_PROF_DELIM0(idx));
 		writel(get_unaligned_be32(msg + 11),
 		       pon->ngpon_tx + NGPON_TX_PROF_DELIM1(idx));
-		writel(0U, pon->ngpon_tx + NGPON_TX_PROF_FEC_TYPE(idx));
+		/* 0 = XG-PON1 2.5G US RS(248,232), 1 = XGS-PON 10G US RS(248,216) */
+		writel(is_xgs ? 1U : 0U,
+		       pon->ngpon_tx + NGPON_TX_PROF_FEC_TYPE(idx));
 
 		pre_total = (u32)pre_len * (u32)(pre_rep ? pre_rep : 1U);
 		if (pre_total > 0x7ffU)
@@ -1935,6 +2229,7 @@ static void ngpon_handle_burst_profile(struct bcm6856_pon_dev *pon,
 			u8 sn_msg[40] = { 0 };
 			u32 rnd = readl(pon->ngpon + NGPON_RX_RANDOM_SEED);
 			u32 rand_delay = (rnd % 48U) * 16U;
+			u32 rng_en;
 
 			put_unaligned_be16(0x03ffU, sn_msg);
 			sn_msg[2] = XGPON_PLOAMU_SN_ONU;
@@ -1946,16 +2241,35 @@ static void ngpon_handle_burst_profile(struct bcm6856_pon_dev *pon,
 			ngpon_tx_ploam_buf2(pon, sn_msg, true);
 			writel((2U << 24) | (2U << 16) | 0x3ffU,
 			       pon->ngpon_tx + NGPON_TX_ONU_PLM_MAP(2));
-			writel(0x3ffU, pon->ngpon + NGPON_RX_RNGNG_ALLOCID(0));
-			writel(readl(pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN) |
-			       BIT(0),
-			       pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
+
+			rng_en = readl(pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
+			if (is_xgs) {
+				/* XGS-PON 10G US SN Grant Alloc-ID = 0x3FE (1022) */
+				writel(0x3feU,
+				       pon->ngpon + NGPON_RX_RNGNG_ALLOCID(0));
+				rng_en |= BIT(0);
+				/* Pure single-rate XGS-PON fallback on 0x3FF if no 2.5G profile seen */
+				if (!pon->mac.saw_2p5g_profile && dst_onu == 0x3ffU) {
+					writel(0x3ffU,
+					       pon->ngpon + NGPON_RX_RNGNG_ALLOCID(2));
+					rng_en |= BIT(2);
+				} else {
+					rng_en &= ~BIT(2);
+				}
+			} else {
+				writel(0x3ffU,
+				       pon->ngpon + NGPON_RX_RNGNG_ALLOCID(0));
+				rng_en |= BIT(0);
+				rng_en &= ~BIT(2);
+			}
+			writel(rng_en, pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
 			ngpon_set_tx_enable(pon, true);
 
 			pon->tdma_ready = true;
 			bcm6856_pon_sync_laser_gate_locked(pon);
 			bcm6856_pon_set_state_locked(pon, PON_STATE_O3,
-						     "burst_profile_arm_sn");
+						     is_xgs ? "xgs_burst_profile_arm_sn" :
+							      "burst_profile_arm_sn");
 		}
 	} else if (is_mine && (pon->state == PON_STATE_O4 ||
 			       pon->state == PON_STATE_O5)) {
@@ -1995,9 +2309,9 @@ static void ngpon_handle_assign_onuid(struct bcm6856_pon_dev *pon,
 		idle_msg[2] = XGPON_PLOAMU_NO_MESSAGE;
 		ngpon_tx_ploam_buf2(pon, idle_msg, ngpon_use_default_pik(pon));
 
-		/* Switch ranging Alloc-ID from SN (0x3ff) to assigned ONU-ID */
+		/* Switch ranging Alloc-ID from SN (0x3ff/0x3fe) to assigned ONU-ID */
 		rng_en = readl(pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
-		rng_en &= ~BIT(0);
+		rng_en &= ~(BIT(0) | BIT(2));
 		writel(assigned_onu, pon->ngpon + NGPON_RX_RNGNG_ALLOCID(1));
 		writel(rng_en | BIT(1), pon->ngpon + NGPON_RX_RNGNG_ALLOCID_EN);
 
@@ -2072,6 +2386,13 @@ static void ngpon_handle_ranging_time(struct bcm6856_pon_dev *pon,
 	}
 
 	if (pon->state != PON_STATE_O5) {
+		/*
+		 * Pre-seed G.987.3 KEK & OMCI_IK from Registration_ID on O5
+		 * entry if Request_Registration has not run yet (without
+		 * switching PLOAM_IK away from default 0x55*16!).
+		 */
+		if (!pon->mac.kek_valid && !pon->mac.omci_ik_valid)
+			(void)ngpon_derive_reg_keys_locked(pon, false);
 		pon->link_up = true;
 		pon->o6_popup_deadline = 0;
 		bcm6856_pon_set_state_locked(pon, PON_STATE_O5,
@@ -2180,6 +2501,10 @@ static void ngpon_handle_key_control(struct bcm6856_pon_dev *pon,
 		struct crypto_aes_ctx aes_ctx;
 		u8 enc_key[16];
 
+		/* Ensure KEK is derived from Registration_ID if ME 332 hasn't run yet */
+		if (!pon->mac.kek_valid)
+			(void)ngpon_derive_reg_keys_locked(pon, false);
+
 		/* Generate new AES-128 key and load DS (+ US if enabled) */
 		get_random_bytes(g_xgpon_data_key[slot], 16);
 		g_xgpon_data_key_valid[slot] = true;
@@ -2189,6 +2514,18 @@ static void ngpon_handle_key_control(struct bcm6856_pon_dev *pon,
 		if (pon->mac.us_aes_enabled)
 			bcm6856_pon_ngpon_set_aes_key(pon, true, key_idx,
 						      g_xgpon_data_key[slot]);
+
+		/*
+		 * Enable ONU1 key ring (ENC_RING=0) on OMCC RX FLOW[0] once a
+		 * unicast data key is installed so encrypted DS OMCC decrypts
+		 * transparently while plaintext OMCC (Key_Index=00) still passes.
+		 */
+		if (ngpon_regs_safe(pon) && pon->onu_id <= 1022U)
+			writel((u32)pon->onu_id |
+			       (3U << NGPON_RX_FLOW_PRIO_SHIFT) |
+			       (0U << NGPON_RX_FLOW_ENC_SHIFT) |
+			       NGPON_RX_FLOW_EN,
+			       pon->ngpon + NGPON_RX_FLOW(BCM6856_OMCI_DEFAULT_FLOW));
 
 		if (!aes_expandkey(&aes_ctx, pon->mac.kek, AES_KEYSIZE_128)) {
 			aes_encrypt(&aes_ctx, enc_key, g_xgpon_data_key[slot]);
@@ -2206,6 +2543,9 @@ static void ngpon_handle_key_control(struct bcm6856_pon_dev *pon,
 		 * G.987.3 §15.5.5: Key_Name = AES-CMAC(KEK, key || "3141592653589793")
 		 */
 		u8 key_name[16] = { 0 };
+
+		if (!pon->mac.kek_valid)
+			(void)ngpon_derive_reg_keys_locked(pon, false);
 
 		if (pon->mac.us_aes_enabled && g_xgpon_data_key_valid[slot])
 			bcm6856_pon_ngpon_set_aes_key(pon, true, key_idx,
@@ -2314,10 +2654,14 @@ void bcm6856_pon_ngpon_enter_o7_locked(struct bcm6856_pon_dev *pon)
 	memzero_explicit(pon->mac.ploam_ik, sizeof(pon->mac.ploam_ik));
 	memzero_explicit(pon->mac.ploam_k2, sizeof(pon->mac.ploam_k2));
 	memzero_explicit(pon->mac.kek, sizeof(pon->mac.kek));
+	memzero_explicit(pon->mac.omci_ik, sizeof(pon->mac.omci_ik));
 	memzero_explicit(g_xgpon_data_key, sizeof(g_xgpon_data_key));
 	memzero_explicit(g_gpon_pending_key, sizeof(g_gpon_pending_key));
 	pon->mac.ploam_ik_valid = false;
 	pon->mac.kek_valid = false;
+	pon->mac.omci_ik_valid = false;
+	pon->mac.reg_keys_derived = false;
+	pon->mac.us_aes_enabled = false;
 	g_xgpon_data_key_valid[0] = false;
 	g_xgpon_data_key_valid[1] = false;
 	g_gpon_pending_key_valid = false;
@@ -2352,7 +2696,7 @@ static void ngpon_rx_ploam_xgpon(struct bcm6856_pon_dev *pon,
 
 	switch (msg_id) {
 	case XGPON_PLOAMD_BURST_PROFILE:
-		ngpon_handle_burst_profile(pon, msg, is_mine, seq);
+		ngpon_handle_burst_profile(pon, msg, dst_onu, is_mine, seq);
 		break;
 
 	case XGPON_PLOAMD_ASSIGN_ONUID:
@@ -2405,8 +2749,16 @@ static void ngpon_rx_ploam_xgpon(struct bcm6856_pon_dev *pon,
 			reg_msg[2] = XGPON_PLOAMU_REGISTRATION;
 			reg_msg[3] = seq;
 			memcpy(reg_msg + 4, pon->registration_id_raw, 36);
-			ngpon_tx_ploam(pon, reg_msg, ngpon_use_default_pik(pon),
-				       3);
+			/*
+			 * ITU-T G.987.3 §11.3.4.2 / §15.2:
+			 * Registration(0x02) itself is sent 3x authenticated with
+			 * Default_PLOAM_IK (0x55*16), then both sides derive and
+			 * activate MSK -> SK -> (PLOAM_IK, OMCI_IK, KEK) from the
+			 * 36-byte Registration_ID (DFLT slot remains 0x55*16 for
+			 * the already-queued Buf 0 Registration frames!).
+			 */
+			ngpon_tx_ploam(pon, reg_msg, true, 3);
+			(void)ngpon_derive_reg_keys_locked(pon, true);
 		}
 		break;
 

@@ -385,6 +385,7 @@ struct bcm685xx_pon_soc_data {
 	u32 teng_gbox_off;
 	u32 top_osr_off;
 	u32 ngpon_tx_off;
+	u32 epon_rst_xif;
 	u32 epon_rst_xpcstx;
 	u32 epon_rst_xpcsrx;
 	bool has_aux_reset_cfg;
@@ -558,7 +559,14 @@ struct bcm6856_mac_state {
 	bool ploam_ik_valid;
 	u8 kek[16];
 	bool kek_valid;
+	u8 omci_ik[16];
+	bool omci_ik_valid;
+	bool reg_keys_derived;
+	u32 key_epoch;
 	u8 burst_profile_valid_mask;
+	bool saw_2p5g_profile;
+	bool saw_10g_profile;
+	u8 profile_mismatch_cnt;
 	u8 ploam_tx_seq;
 
 	/* EPON / 10G-EPON hardware state */
@@ -566,9 +574,13 @@ struct bcm6856_mac_state {
 	u32 epon_fec_poll_ticks;
 	u32 mpcp_contention_streak;
 	unsigned long mpcp_last_gate_jiffies;
+	unsigned long llid_last_gate_jiffies[BCM6856_MAX_LLIDS];
 	u16 llid_val[BCM6856_MAX_LLIDS];
 	bool llid_registered[BCM6856_MAX_LLIDS];
 	u64 llid_epoch[BCM6856_MAX_LLIDS];
+	u32 epon_us_fec_mask;
+	bool epon_force_asym;
+	u8 epon_1g_disc_only_cnt;
 
 	/* Hardware PM & MAC counters */
 	u64 bip_errors;
@@ -659,6 +671,7 @@ struct bcm6856_gem_entry {
 	u16 alloc_id;
 	u8 dir;
 	bool encrypted;
+	bool us_encrypted;
 	bool multicast;
 	bool pending_alloc;
 	u64 rx_packets;
@@ -704,10 +717,17 @@ struct bcm6856_pon_dev {
 	struct gpio_desc *mod_def0_gpio;
 	struct gpio_desc *tx_pwr_down_gpio;
 	struct gpio_desc *rogue_gpio;
+	bool has_tx_power_gpio_pin;
+	u32 tx_power_gpio_pin;
 	bool has_lbe_pin;
 	u32 lbe_pin;
 	u32 lbe_func;
 	bool lbe_active_low;
+	bool has_dt_lbe_pol;
+	bool los_gpio_is_sd;
+	bool has_dt_los_pol;
+	bool i2c_rx_los_is_sd;
+	bool has_dt_i2c_los_pol;
 	bool has_rogue_pin;
 	u32 rogue_pin;
 	u32 rogue_func;
@@ -754,6 +774,8 @@ struct bcm6856_pon_dev {
 
 	/* Active identity */
 	struct bcm6856_factory_id factory;
+	char default_vendor_id[8];
+	char default_equip_id[24];
 	char serial_number[20];
 	char ploam_password[40];
 	u8 ploam_password_raw[10];
@@ -881,6 +903,14 @@ const char *bcm6856_pon_mode_str(enum bcm6856_pon_mode mode);
 int bcm6856_pon_parse_mode(const char *s, enum bcm6856_pon_mode *out);
 enum bcm6856_bob_optical_class
 bcm6856_pon_bob_optical_class(const struct bcm6856_pon_dev *pon);
+
+static inline bool pon_epon_10g_is_sym(const struct bcm6856_pon_dev *pon)
+{
+	return pon && pon->soc && pon->soc->supports_xgspon &&
+	       !pon->mac.epon_force_asym &&
+	       bcm6856_pon_bob_optical_class(pon) ==
+	       BCM6856_BOB_OPT_10G_SYM_XGSPON;
+}
 bool bcm6856_pon_mode_supported_by_bob(const struct bcm6856_pon_dev *pon,
 				       enum bcm6856_pon_mode mode);
 enum bcm6856_pon_mode
@@ -909,6 +939,9 @@ void bcm6856_pon_apply_carrier_locked(struct bcm6856_pon_dev *pon,
 void bcm6856_pon_sync_laser_gate_locked(struct bcm6856_pon_dev *pon);
 void bcm6856_pon_resolve_pending_gems_locked(struct bcm6856_pon_dev *pon,
 					     u16 alloc_id);
+void bcm6856_pon_request_auto_mode_switch_locked(struct bcm6856_pon_dev *pon,
+						 enum bcm6856_pon_mode new_mode,
+						 const char *reason);
 
 /* bcm6856_pon_bob.c */
 s32 bcm6856_pon_uw01_to_mdbm(u16 raw_0p1uw);
@@ -955,6 +988,8 @@ int bcm6856_pon_ngpon_set_aes_key(struct bcm6856_pon_dev *pon, bool upstream,
 				  u8 key_idx, const u8 key[16]);
 int bcm6856_pon_ngpon_set_ploam_ik(struct bcm6856_pon_dev *pon,
 				   const u8 ik[16]);
+int bcm6856_pon_ngpon_set_us_aes(struct bcm6856_pon_dev *pon, bool enable);
+int bcm6856_pon_ngpon_set_omcc_enc(struct bcm6856_pon_dev *pon, bool enable);
 void bcm6856_pon_ngpon_enter_o7_locked(struct bcm6856_pon_dev *pon);
 void bcm6856_pon_ngpon_read_counters(struct bcm6856_pon_dev *pon);
 int bcm6856_pon_ngpon_set_loopback(struct bcm6856_pon_dev *pon,
@@ -962,7 +997,7 @@ int bcm6856_pon_ngpon_set_loopback(struct bcm6856_pon_dev *pon,
 irqreturn_t bcm6856_pon_ngpon_irq_handler(int irq, void *dev_id);
 void bcm6856_pon_ngpon_irq_work(struct bcm6856_pon_dev *pon);
 
-/* bcm6856_pon_epon.c (10G-EPON Asym + 1G-EPON 0x82dac000..0x82daffff MAC) */
+/* bcm6856_pon_epon.c (10G-EPON Asym/Sym + 1G-EPON 0x82dac000..0x82daffff MAC) */
 int bcm6856_pon_epon_init(struct bcm6856_pon_dev *pon,
 			  enum bcm6856_pon_mode mode);
 void bcm6856_pon_epon_stop(struct bcm6856_pon_dev *pon);
@@ -974,6 +1009,10 @@ int bcm6856_pon_epon_deregister(struct bcm6856_pon_dev *pon, u8 llid_idx,
 				u64 expected_epoch, bool check_epoch);
 int bcm6856_pon_epon_set_key(struct bcm6856_pon_dev *pon, u8 llid_idx,
 			     u8 key_idx, u8 mode, const u8 key[16]);
+int bcm6856_pon_epon_set_us_fec(struct bcm6856_pon_dev *pon, u8 llid_idx,
+				bool enable);
+int bcm6856_pon_epon_set_dba(struct bcm6856_pon_dev *pon, u8 llid_idx,
+			     u8 qsets, u16 thresh);
 void bcm6856_pon_epon_read_counters(struct bcm6856_pon_dev *pon);
 int bcm6856_pon_epon_set_loopback(struct bcm6856_pon_dev *pon, bool enable);
 

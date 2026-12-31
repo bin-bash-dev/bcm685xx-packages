@@ -178,6 +178,15 @@ static int sfp_read_a0_eeprom(struct bcm6856_pon_dev *pon)
 	bob->calibrated = true;
 	bob->cal.valid = true;
 	strscpy(bob->cal.source, "sfp_internal", sizeof(bob->cal.source));
+	/*
+	 * Sercomm 10G_EPON SFP+ (Sony NSD-G3000T) asserts A2h[0x6E] bit 1 = 1
+	 * when optical signal is present (-21 dBm, GPIO 49 WAN SD = 1), i.e.,
+	 * active-high Signal Detect (SD) just like GN28L97B.
+	 */
+	if (!pon->has_dt_i2c_los_pol &&
+	    !strcmp(bob->sfp_vendor, "Sercomm") &&
+	    !strcmp(bob->sfp_part, "10G_EPON"))
+		pon->i2c_rx_los_is_sd = true;
 	return 0;
 }
 
@@ -647,9 +656,12 @@ int bcm6856_pon_bob_load_nvmem_cal(struct bcm6856_pon_dev *pon)
 		}
 	}
 
+	bool bak_blank = false;
+
 	if (!ret_bak && bak_buf) {
 		bool use_backup = !cal->valid;
 
+		bak_blank = !fh_bob_block_non_uniform(bak_buf, bak_len);
 		if (!parse_bob_cal_blob(bak_buf, bak_len, cal,
 					&cal->backup_crc, use_backup)) {
 			cal->backup_valid = true;
@@ -661,6 +673,9 @@ int bcm6856_pon_bob_load_nvmem_cal(struct bcm6856_pon_dev *pon)
 					 "using backup bosa_calibration (crc=0x%08x)\n",
 					 cal->backup_crc);
 			}
+		} else if (cal->primary_valid && bak_blank) {
+			dev_dbg(pon->dev,
+				"backup bosa_calibration cell is empty/unused (primary ok)\n");
 		} else {
 			dev_warn(pon->dev,
 				 "backup bosa_calibration CRC/parse failed (got 0x%08x)\n",
@@ -680,12 +695,12 @@ int bcm6856_pon_bob_load_nvmem_cal(struct bcm6856_pon_dev *pon)
 			 cal->source, bcm6856_pon_fh_chip_name(cal->fh_chip_id),
 			 cal->fh_chip_id, cal->fh_wavelength_nm,
 			 cal->fh_version, cal->active_crc,
-			 cal->backup_valid ? "ok" : "invalid");
+			 cal->backup_valid ? "ok" : (bak_blank ? "absent" : "invalid"));
 	} else {
 		dev_info(pon->dev,
 			 "verified GN28L97B NVMEM calibration (%s, crc=0x%08x, backup=%s)\n",
 			 cal->source, cal->active_crc,
-			 cal->backup_valid ? "ok" : "invalid");
+			 cal->backup_valid ? "ok" : (bak_blank ? "absent" : "invalid"));
 	}
 
 	return 0;
@@ -814,8 +829,7 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 	if (pon->los_gpio) {
 		bool raw_val = !!gpiod_get_value_cansleep(pon->los_gpio);
 
-		bob->los_gpio = (pon->soc && pon->soc->los_gpio_is_sd) ?
-				!raw_val : raw_val;
+		bob->los_gpio = pon->los_gpio_is_sd ? !raw_val : raw_val;
 	} else {
 		bob->los_gpio = true;
 	}
@@ -927,7 +941,11 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 
 	bob->soft_tx_disable = !!(bob->status_reg & GN28L97B_STATUS_SOFT_TX_DIS);
 	bob->tx_fault = !!(bob->status_reg & GN28L97B_STATUS_TX_FAULT);
-	bob->rx_los_i2c = !!(bob->status_reg & GN28L97B_STATUS_RX_LOS);
+	{
+		bool raw_i2c_los = !!(bob->status_reg & GN28L97B_STATUS_RX_LOS);
+
+		bob->rx_los_i2c = pon->i2c_rx_los_is_sd ? !raw_i2c_los : raw_i2c_los;
+	}
 
 	/* Read GN28L97B vendor Page 0x80[0x80..0x8F] ONLY on GN28L97B BoB */
 	bob->p80_valid = false;
@@ -2079,6 +2097,12 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 	 */
 	bcm6856_pon_serdes_set_laser_oe(pon, false);
 
+	if (!bob_resolve_dt_gpio_pin(pon->dev->of_node,
+				     "tx-power-gpios", &gpio_pin)) {
+		pon->tx_power_gpio_pin = gpio_pin;
+		pon->has_tx_power_gpio_pin = true;
+	}
+
 	if (!pon->soc || pon->soc->soc_id == BCM685XX_PON_SOC_6856) {
 		if (!bob_resolve_dt_gpio_pin(pon->dev->of_node, "los-gpios",
 					     &gpio_pin)) {
@@ -2087,9 +2111,8 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 			if (ret)
 				return ret;
 		}
-		if (!bob_resolve_dt_gpio_pin(pon->dev->of_node,
-					     "tx-power-gpios", &gpio_pin)) {
-			ret = bob_set_pinmux(pon, gpio_pin,
+		if (pon->has_tx_power_gpio_pin) {
+			ret = bob_set_pinmux(pon, pon->tx_power_gpio_pin,
 					     BCM6856_PINMUX_FUNC_GPIO);
 			if (ret)
 				return ret;
@@ -2176,6 +2199,22 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 		    (!pon->bob.cal.valid &&
 		     bob_chiptype_looks_fiberhome(pon->factory.bob_chiptype)))
 			pon->bob.trx_type = BCM6856_TRX_FIBERHOME_BOB;
+
+		/*
+		 * Semtech GN28L97B BoB (Tianyi TEWA-1108V) wires active-HIGH RX
+		 * Signal Detect on both GPIO 8 and A2h[0x6E] bit 1, plus
+		 * active-LOW pon_lbe_n on GPIO 22. Apply safe defaults when an
+		 * older DTB omits explicit polarity flags (never overrides DT or
+		 * affects FiberHome HG5382A3 / Sony NSD-G3000T).
+		 */
+		if (pon->bob.trx_type == BCM6856_TRX_GN28L97B_BOB) {
+			if (!pon->has_dt_los_pol)
+				pon->los_gpio_is_sd = true;
+			if (!pon->has_dt_i2c_los_pol)
+				pon->i2c_rx_los_is_sd = true;
+			if (!pon->has_dt_lbe_pol)
+				pon->lbe_active_low = true;
+		}
 	}
 
 	/* IMMEDIATELY force laser strictly OFF before any transceiver inspection */

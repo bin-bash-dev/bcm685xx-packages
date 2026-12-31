@@ -126,8 +126,49 @@ case 'dos':
 case 'm2u':
 	res = rnr.m2u_status();
 	break;
+case 'selftest-all':
+case 'selftest_all':
+	res = rnr.selftest_all();
+	break;
+case 'wfo':
+	if (!ARGV[1] || ARGV[1] == 'status')
+		res = rnr.wfo_status();
+	else if (ARGV[1] == 'enable' || ARGV[1] == 'disable')
+		res = rnr.wfo_ctrl(ARGV[1], ARGV[2] ?? -1);
+	else if (ARGV[1] == 'pcie-test' || ARGV[1] == 'pcie_test')
+		res = rnr.wfo_ctrl('pcie_test', -1);
+	else if (ARGV[1] == 'db-test' || ARGV[1] == 'db_test')
+		res = rnr.wfo_ctrl('db_test', -1);
+	else
+		res = { ok: false, error: 'Usage: bcm6856-rnr-ctl wfo [status|enable [0|1]|disable [0|1]|pcie-test|db-test]' };
+	break;
+case 'pcie-test':
+case 'pcie_test':
+	res = rnr.wfo_ctrl('pcie_test', -1);
+	break;
+case 'wfo-db-test':
+case 'wfo_db_test':
+	res = rnr.wfo_ctrl('db_test', -1);
+	break;
+case 'rx-quads':
+case 'rx_quads':
+	res = rnr.xrdp_rx_10g_status();
+	break;
+case 'quad3':
+	if (!ARGV[1] || ARGV[1] == 'status') {
+		res = rnr.quad3_status();
+	} else if (ARGV[1] == 'aqm') {
+		res = (length(ARGV) > 2) ? rnr.qm_aqm_ctrl(join(' ', slice(ARGV, 2))) : rnr.qm_aqm_status();
+	} else if (ARGV[1] == 'netflow') {
+		res = (length(ARGV) > 2) ? rnr.netflow_ctrl(join(' ', slice(ARGV, 2))) : rnr.netflow_status();
+	} else if (ARGV[1] == 'tap') {
+		res = (length(ARGV) > 2) ? rnr.hw_tap_ctrl(join(' ', slice(ARGV, 2))) : rnr.hw_tap_status();
+	} else {
+		res = { ok: false, error: 'Usage: bcm6856-rnr-ctl quad3 [status|aqm [mode|target|ecn|reset ...]|netflow [add|del|clear ...]|tap [enable|mask|thresh|clear|pcap_info|pcap_b64 ...]]' };
+	}
+	break;
 default:
-	warn('Usage: bcm6856-rnr-ctl <status|apply|enable [0|1]|disable|flows|stats|selftest|flush|set_feature <id> <0|1>|profile <balanced|performance|eco>|bench [core]|dpi|fdb|dos|m2u|qos|set_qos <port> <cir_kbps> [pir_kbps] [burst_kb]|tx_quanta <default|q0..q7>|cnpl_selftest|hash|hash_selftest|fastpath|natc|cores|qm|fpm|cnpl|sbpm|tcam|tcam_del <slot>|tcam_flush|tcam_enable [0|1]|tcam_selftest|unimac|phy|optical|voice>\n');
+	warn('Usage: bcm6856-rnr-ctl <status|apply|enable [0|1]|disable|flows|stats|selftest|selftest-all|flush|set_feature <id> <0|1>|profile <balanced|performance|eco>|bench [core]|dpi|fdb|dos|m2u|wfo [status|enable [0|1]|disable [0|1]]|pcie-test|wfo-db-test|rx-quads|quad3 [status|aqm|netflow|tap ...]|qos|set_qos <port> <cir_kbps> [pir_kbps] [burst_kb]|tx_quanta <default|q0..q7>|cnpl_selftest|hash|hash_selftest|fastpath|natc|cores|qm|fpm|cnpl|sbpm|tcam|tcam_del <slot>|tcam_flush|tcam_enable [0|1]|tcam_selftest|unimac|phy|optical|voice>\n');
 	exit(1);
 }
 

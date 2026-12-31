@@ -27,6 +27,23 @@ const CORE_BOUND_ROLE = {
 	'6': 'm2u_tunnel',
 	'7': 'rx_dma_rss'
 };
+const CORE_BOUND_ROLE_6858 = {
+	'1': 'tx_qos_engine',
+	'2': 'l7_dpi',
+	'3': 'rx_dma_engine',
+	'4': 'hash_l2_fdb',
+	'5': 'dos_shield',
+	'6': 'm2u_tunnel',
+	'7': 'rx_dma_rss',
+	'8': 'wfo_5g_engine',
+	'9': 'wfo_2g_engine',
+	'10': 'fp_10g_dual',
+	'11': 'rx_dma_rss',
+	'12': 'qm_aqm_shaper',
+	'13': 'hw_netflow_filter',
+	'14': 'hw_tap_burst',
+	'15': 'rx_dma_rss'
+};
 const LEGACY_ROLE_MAP = {
 	heartbeat: 'tx_qos_engine',
 	flow_telemetry: 'tx_qos_engine',
@@ -38,6 +55,12 @@ const LEGACY_ROLE_MAP = {
 	natc_shadow: 'rx_dma_engine',
 	natc_audit: 'rx_dma_engine',
 	hash_fdb: 'hash_l2_fdb',
+	wfo_5g: 'wfo_5g_engine',
+	wfo_2g: 'wfo_2g_engine',
+	fp_10g: 'fp_10g_dual',
+	qm_aqm: 'qm_aqm_shaper',
+	netflow_filter: 'hw_netflow_filter',
+	hw_tap: 'hw_tap_burst',
 	pktgen_bench: 'idle',
 	silicon_bench: 'idle'
 };
@@ -192,6 +215,8 @@ function get_soc_meta() {
 		soc_name = is_6858 ? 'BCM68580_B0' : 'BCM68560_B1';
 	}
 	let num_cores = parse_num(read_str(SYS_ROOT + '/num_cores')) || (is_6858 ? 16 : 8);
+	if (num_cores >= 16)
+		is_6858 = true;
 	let num_quads = parse_num(read_str(SYS_ROOT + '/num_quads')) || (is_6858 ? 4 : 2);
 	let tcam_entries = parse_num(read_str(SYS_ROOT + '/tcam_entries')) || (is_6858 ? 1024 : 512);
 	let hash_entries = parse_num(read_str(SYS_ROOT + '/hash_entries')) || (is_6858 ? 6208 : 2112);
@@ -210,6 +235,36 @@ function get_soc_meta() {
 		fw_dir: is_6858 ? '/lib/firmware/bcm6858/' : '/lib/firmware/bcm6856/'
 	};
 	return soc_meta_cache;
+}
+
+function get_core_bound_role(cid, meta) {
+	let m = meta || get_soc_meta();
+	let tbl = (m.is_6858 || m.num_cores >= 16) ? CORE_BOUND_ROLE_6858 : CORE_BOUND_ROLE;
+	return tbl['' + cid] || 'idle';
+}
+
+function has_6858_ext(meta) {
+	let m = meta || get_soc_meta();
+	return !!(m.is_6858 || m.num_cores >= 16);
+}
+
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function b64_encode(data) {
+	let n = length(data);
+	let out = [];
+	for (let i = 0; i < n; i += 3) {
+		let b0 = ord(data, i);
+		let b1 = (i + 1 < n) ? ord(data, i + 1) : 0;
+		let b2 = (i + 2 < n) ? ord(data, i + 2) : 0;
+		let trip = (b0 << 16) | (b1 << 8) | b2;
+		push(out,
+			substr(B64_CHARS, (trip >> 18) & 63, 1) +
+			substr(B64_CHARS, (trip >> 12) & 63, 1) +
+			((i + 1 < n) ? substr(B64_CHARS, (trip >> 6) & 63, 1) : '=') +
+			((i + 2 < n) ? substr(B64_CHARS, trip & 63, 1) : '=')
+		);
+	}
+	return join('', out);
 }
 
 let static_caps_cache = null;
@@ -1005,8 +1060,9 @@ export function core_status(fp_in, natc_en_in) {
 				detail = sprintf('RX Q0 %d · SBPM blks %d · Freed %d · IRQs %d · MaxChain %d',
 					s[0], s[1], s[2], s[6], s[7]);
 			} else if (rname == 'rx_dma_rss') {
-				detail = sprintf('RX Q1 %d · SBPM blks %d · Freed %d · IRQs %d · MaxChain %d',
-					s[0], s[1], s[2], s[6], s[7]);
+				let rq = (i == 11) ? 2 : ((i == 15) ? 3 : 1);
+				detail = sprintf('RX Q%d %d · SBPM blks %d · Freed %d · IRQs %d · MaxChain %d',
+					rq, s[0], s[1], s[2], s[6], s[7]);
 			} else if (rname == 'hash_l2_fdb') {
 				detail = sprintf('HASH Hits %d · Learned %d · Moves %d · Spoof %d · CAM %d/48',
 					s[0], s[1], s[2], s[3], s[6]);
@@ -1016,6 +1072,26 @@ export function core_status(fp_in, natc_en_in) {
 			} else if (rname == 'm2u_tunnel') {
 				detail = sprintf('Mcast %d · M2U %d · IGMP %d · VXLAN %d (VNI %d) · GRE %d',
 					s[0], s[1], s[2], s[3], s[7], s[4]);
+			} else if (rname == 'wfo_5g_engine') {
+				detail = sprintf('5GHz BCM43684 WFO · TX %d · RX %d · Ops %d · Faults %d',
+					s[0], s[1], ops, faults);
+			} else if (rname == 'wfo_2g_engine') {
+				detail = sprintf('2.4GHz BCM43684 WFO · TX %d · RX %d · Ops %d · Faults %d',
+					s[0], s[1], ops, faults);
+			} else if (rname == 'fp_10g_dual') {
+				detail = sprintf('10G eth3 %d · XGS-PON pon0 %d · Ops %d',
+					s[0], s[1], ops);
+			} else if (rname == 'qm_aqm_shaper') {
+				detail = sprintf('QM 288Q AQM · Pkts %d · ECN %d · Drops %d · MaxQ %d',
+					hb, s[0], s[1], s[2]);
+			} else if (rname == 'hw_netflow_filter') {
+				detail = sprintf('NetFlow + 1024-TCAM · TCAM %d · DNS %d · SNI %d · Blocked %d',
+					s[0], s[1], s[2], s[3]);
+			} else if (rname == 'hw_tap_burst') {
+				detail = sprintf('HW Tap .pcap · Cap %d · Drops %d · Peak %d kbps · Bursts %d',
+					s[0], s[1], s[2], s[3]);
+			} else if (rname == 'pcie_ubus_test' || rname == 'selftest') {
+				detail = sprintf('Hardware Verification · Ops %d · PC %s', ops, src.pc || '0x0000');
 			} else if (rname == 'silicon_bench' || rname == 'pktgen_bench') {
 				detail = sprintf('On-Demand ALU + Dual-Stack NATC Verification · PC %s', src.pc || '0x0000');
 			} else {
@@ -1351,6 +1427,29 @@ export function selftest() {
 	};
 };
 
+export function selftest_all() {
+	if (!fs.stat(SYS_ROOT + '/core_ctrl'))
+		return { ok: false, passed: false, error: 'core_ctrl sysfs unavailable' };
+	let ok = write_str(SYS_ROOT + '/core_ctrl', 'selftest_all');
+	let det = parse_cores_detail();
+	let meta = get_soc_meta();
+	let results = [];
+	let all_pass = ok;
+	for (let c = 1; c < meta.num_cores; c++) {
+		let d = det['' + c];
+		let pass = !!(d && int(d.test_pass || 0) == 1);
+		if (!pass) all_pass = false;
+		push(results, {
+			core: c,
+			pass,
+			csum: d && d.test_csum ? d.test_csum : '0x00000000',
+			us: d && d.test_us != null ? int(d.test_us) : 0,
+			hb: d && d.test_hb != null ? int(d.test_hb) : 0
+		});
+	}
+	return { ok: all_pass, passed: all_pass, cores: results };
+};
+
 export function flush() {
 	if (!is_dir(SYS_ROOT))
 		return { ok: false, error: 'bcm6856_natc kernel module not loaded' };
@@ -1360,12 +1459,13 @@ export function flush() {
 
 export function host_path_status(fpm_raw_in) {
 	let ports_raw = read_str(DBG_XRDP + '/ports_status') || '';
+	let xrdp_st_raw = read_str(DBG_XRDP + '/status') || '';
 	let rnr_raw = read_str(DBG_XRDP + '/runner_status') || '';
 	let fpm_raw = (fpm_raw_in != null) ? fpm_raw_in : (read_debug('fpm_status') || '');
 	let sbpm_raw = read_str(DBG_XRDP + '/sbpm_status') || '';
 
 	let hp = {
-		available: length(ports_raw) > 0,
+		available: length(ports_raw) > 0 || length(xrdp_st_raw) > 0,
 		use_rx_irq: false,
 		rx_irq: 0,
 		rx_irq_count: 0,
@@ -1373,6 +1473,10 @@ export function host_path_status(fpm_raw_in) {
 		rx_irq1_count: 0,
 		rx_c3_pkts: 0,
 		rx_c7_pkts: 0,
+		rx_c11_pkts: 0,
+		rx_c15_pkts: 0,
+		rx_quads_mask: '0x0',
+		rx_irqs: null,
 		ubus_slv_ier: '0x00000000',
 		ubus_slv_isr: '0x00000000',
 		tx_ring_active: false,
@@ -1402,6 +1506,14 @@ export function host_path_status(fpm_raw_in) {
 			hp.rx_irq1_count = int(kv.irq1_cnt || 0);
 			hp.rx_c3_pkts = int(kv.rx_c3_pkts || 0);
 			hp.rx_c7_pkts = int(kv.rx_c7_pkts || 0);
+			if (kv.rx_c11_pkts != null)
+				hp.rx_c11_pkts = int(kv.rx_c11_pkts || 0);
+			if (kv.rx_c15_pkts != null)
+				hp.rx_c15_pkts = int(kv.rx_c15_pkts || 0);
+			if (kv.rx_quads_mask != null)
+				hp.rx_quads_mask = '' + kv.rx_quads_mask;
+			if (kv.rx_irqs != null)
+				hp.rx_irqs = '' + kv.rx_irqs;
 		} else if (index(line, 'tx_ring_active=') >= 0) {
 			let kv = parse_kv(line);
 			hp.tx_ring_active = int(kv.tx_ring_active || 0) == 1;
@@ -1414,6 +1526,22 @@ export function host_path_status(fpm_raw_in) {
 			hp.sbpm_pkts = int(kv.sbpm_pkts || 0);
 			hp.bbh_ddrbyte = int(kv.bbh_ddrbyte || 0);
 		}
+	}
+
+	if (length(xrdp_st_raw) > 0) {
+		let xkv = parse_kv(xrdp_st_raw);
+		if (xkv.rx_quads_mask != null)
+			hp.rx_quads_mask = '' + xkv.rx_quads_mask;
+		if (xkv.rx_c3_pkts != null)
+			hp.rx_c3_pkts = int(xkv.rx_c3_pkts || 0);
+		if (xkv.rx_c7_pkts != null)
+			hp.rx_c7_pkts = int(xkv.rx_c7_pkts || 0);
+		if (xkv.rx_c11_pkts != null)
+			hp.rx_c11_pkts = int(xkv.rx_c11_pkts || 0);
+		if (xkv.rx_c15_pkts != null)
+			hp.rx_c15_pkts = int(xkv.rx_c15_pkts || 0);
+		if (xkv.rx_irqs != null)
+			hp.rx_irqs = '' + xkv.rx_irqs;
 	}
 
 	let u_idx = index(rnr_raw, 'UBUS_SLV');
@@ -2462,6 +2590,612 @@ export function tcam_selftest() {
 	return { ok: passed, passed, output: raw, parsed: parse_kv(raw) };
 };
 
+export function xrdp_rx_10g_status() {
+	let raw = read_str(DBG_XRDP + '/status');
+	let ports_raw = raw ? '' : (read_str(DBG_XRDP + '/ports_status') || '');
+	let kv = parse_kv(raw || ports_raw);
+	let mask_raw = kv.rx_quads_mask != null ? ('' + kv.rx_quads_mask) : '0x0';
+	let mask = parse_num(mask_raw);
+	let irqs = [ 0, 0, 0, 0 ];
+	if (kv.rx_irqs != null) {
+		let parts = split('' + kv.rx_irqs, '/');
+		for (let i = 0; i < 4 && i < length(parts); i++)
+			irqs[i] = int(parts[i] || 0);
+	}
+	let c3 = int(kv.rx_c3_pkts || 0);
+	let c7 = int(kv.rx_c7_pkts || 0);
+	let c11 = int(kv.rx_c11_pkts || 0);
+	let c15 = int(kv.rx_c15_pkts || 0);
+	let active_quads = ((mask & 1) ? 1 : 0) + ((mask & 2) ? 1 : 0) +
+		((mask & 4) ? 1 : 0) + ((mask & 8) ? 1 : 0);
+	let eth3_pkts = int(kv.fp10g_eth3_pkts || 0);
+	let pon0_pkts = int(kv.fp10g_pon0_pkts || 0);
+	return {
+		rx_quads: {
+			available: raw != null || kv.rx_quads_mask != null,
+			mask,
+			mask_hex: sprintf('0x%02x', mask),
+			active_quads,
+			irqs,
+			irqs_raw: kv.rx_irqs != null ? ('' + kv.rx_irqs) : null,
+			rx_c3_pkts: c3,
+			rx_c7_pkts: c7,
+			rx_c11_pkts: c11,
+			rx_c15_pkts: c15,
+			total_pkts: c3 + c7 + c11 + c15,
+			quads: [
+				{ quad: 0, core: 3,  cpu: 0, gic_spi: 128, irq: irqs[0], active: !!(mask & 1), pkts: c3 },
+				{ quad: 1, core: 7,  cpu: 1, gic_spi: 129, irq: irqs[1], active: !!(mask & 2), pkts: c7 },
+				{ quad: 2, core: 11, cpu: 2, gic_spi: 130, irq: irqs[2], active: !!(mask & 4), pkts: c11 },
+				{ quad: 3, core: 15, cpu: 3, gic_spi: 131, irq: irqs[3], active: !!(mask & 8), pkts: c15 }
+			]
+		},
+		fp10g: {
+			available: raw != null || kv.fp10g_core10 != null,
+			active: int(kv.fp10g_core10 || 0) == 1,
+			core: 10,
+			eth3_pkts,
+			pon0_pkts,
+			total_pkts: eth3_pkts + pon0_pkts
+		}
+	};
+};
+
+export function pcie_test_status() {
+	let raw = is_dir(SYS_ROOT) ? read_str(SYS_ROOT + '/pcie_test_result') : null;
+	if (!raw)
+		return { available: false, valid: false, pass: false, radios: [] };
+	let lines = split(raw, '\n');
+	let hdr = parse_kv(lines[0] || '');
+	if (int(hdr.valid || 0) != 1)
+		return { available: true, valid: false, pass: false, radios: [] };
+	let radios = [];
+	for (let i = 1; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (substr(line, 0, 4) != 'pcie')
+			continue;
+		let sp = index(line, ' ');
+		let pcie_name = sp > 0 ? substr(line, 0, sp) : line;
+		let kv = parse_kv(sp > 0 ? substr(line, sp + 1) : '');
+		let core = int(kv.core || (pcie_name == 'pcie2' ? 9 : 8));
+		push(radios, {
+			pcie: pcie_name,
+			radio: (pcie_name == 'pcie2' || core == 9) ? 1 : 0,
+			core,
+			found: int(kv.found || 0) == 1,
+			pass: int(kv.pass || 0) == 1,
+			out_ok: int(kv.out_ok || 0) == 1,
+			bar1_ok: int(kv.bar1_ok || 0) == 1,
+			ddr_ok: int(kv.ddr_ok || 0) == 1,
+			dev: '' + (kv.dev || 'none'),
+			id: '' + (kv.id || '0000:0000'),
+			bar0: '' + (kv.bar0 || '0x0'),
+			bar1: '' + (kv.bar1 || '0x0/0x0'),
+			bar2: '' + (kv.bar2 || '0x0/0x0'),
+			cpu_id: '' + (kv.cpu_id || '0x0'),
+			rnr_id: '' + (kv.rnr_id || '0x0'),
+			cpu_caps: '' + (kv.cpu_caps || '0x0'),
+			rnr_caps: '' + (kv.rnr_caps || '0x0'),
+			rnr_ddr: '' + (kv.rnr_ddr || '0x0'),
+			us: int(kv.us || 0)
+		});
+	}
+	return {
+		available: true,
+		valid: true,
+		pass: int(hdr.pass || 0) == 1,
+		quad2_win2: hdr.quad2_win2 ? ('' + hdr.quad2_win2) : null,
+		quad2_win3: hdr.quad2_win3 ? ('' + hdr.quad2_win3) : null,
+		ts_ms: int(hdr.ts_ms || 0),
+		radios
+	};
+};
+
+export function wfo_status() {
+	let raw = is_dir(SYS_ROOT) ? read_str(SYS_ROOT + '/wfo_status') : null;
+	let pcie_test = pcie_test_status();
+	let out = {
+		ok: true,
+		available: raw != null,
+		radios: [],
+		db_test: { valid: false, pass: false, ts_ms: 0, radios: [] },
+		engine: {
+			present: false,
+			enabled: false,
+			radios_active: 0,
+			fpm_pool_ok: false,
+			flowrings_total: 0,
+			tx_offload_pkts: 0,
+			rx_offload_pkts: 0,
+			fpm_tx_freed: 0,
+			fpm_rx_refill: 0
+		},
+		engine_radios: [],
+		flowrings: [],
+		pcie_test
+	};
+	if (!raw)
+		return out;
+
+	let cur_radio = null;
+	let radio_by_id = {};
+	for (let line in split(raw, '\n')) {
+		let t = trim(line);
+		if (!length(t))
+			continue;
+		let m;
+		if ((m = match(t, /^radio([0-9]+)[ \t]+(.*)$/))) {
+			let rid = int(m[1]);
+			let kv = parse_kv(m[2]);
+			let rec = {
+				id: rid,
+				name: rid == 0 ? 'wl0' : 'wl1',
+				band: rid == 0 ? '5GHz' : '2.4GHz',
+				registered: int(kv.registered || 0) == 1,
+				core: int(kv.core || (8 + rid)),
+				dev: kv.dev != null ? ('' + kv.dev) : null,
+				pci_id: kv.id != null ? ('' + kv.id) : null,
+				bar0: kv.bar0 != null ? ('' + kv.bar0) : null,
+				bar2: kv.bar2 != null ? ('' + kv.bar2) : null,
+				mb2: kv.mb2 != null ? ('' + kv.mb2) : null,
+				db1_2: kv.db1_2 != null ? ('' + kv.db1_2) : null,
+				msi: kv.msi != null ? ('' + kv.msi) : null,
+				hwa: int(kv.hwa || 0) == 1,
+				idma: int(kv.idma || 0) == 1,
+				bca_msi: int(kv.bca_msi || 0) == 1,
+				idxbuf: kv.idxbuf != null ? ('' + kv.idxbuf) : null,
+				idx_sz: int(kv.idx_sz || 0),
+				common_rings: [],
+				engine: null
+			};
+			push(out.radios, rec);
+			radio_by_id['' + rid] = rec;
+			cur_radio = rec;
+		} else if ((m = match(t, /^r([0-9]+)\(([^)]+)\)[ \t]+(.*)$/))) {
+			if (cur_radio) {
+				let kv = parse_kv(m[3]);
+				push(cur_radio.common_rings, {
+					id: int(m[1]),
+					name: m[2],
+					buf: kv.buf != null ? ('' + kv.buf) : null,
+					widx: kv.widx != null ? ('' + kv.widx) : null,
+					ridx: kv.ridx != null ? ('' + kv.ridx) : null,
+					depth: int(kv.depth || 0),
+					isz: int(kv.isz || 0),
+					r: int(kv.r || 0),
+					w: int(kv.w || 0)
+				});
+			}
+		} else if (substr(t, 0, 8) == 'db_test ') {
+			let kv = parse_kv(substr(t, 8));
+			out.db_test.valid = int(kv.valid || 0) == 1;
+			out.db_test.pass = int(kv.pass || 0) == 1;
+			out.db_test.ts_ms = int(kv.ts_ms || 0);
+		} else if ((m = match(t, /^db_radio([0-9]+)[ \t]+(.*)$/))) {
+			let rid = int(m[1]);
+			let kv = parse_kv(m[2]);
+			push(out.db_test.radios, {
+				radio: rid,
+				core: int(kv.core || (8 + rid)),
+				found: int(kv.found || 0) == 1,
+				pass: int(kv.pass || 0) == 1,
+				ctl_ok: int(kv.ctl_ok || 0) == 1,
+				wake_ok: int(kv.wake_ok || 0) == 1,
+				restore_ok: int(kv.restore_ok || 0) == 1,
+				wakeup_pa: kv.wakeup_pa != null ? ('' + kv.wakeup_pa) : null,
+				ops: kv.ops != null ? ('' + kv.ops) : '',
+				magic: kv.magic != null ? ('' + kv.magic) : null,
+				ver: kv.ver != null ? ('' + kv.ver) : '',
+				ret: kv.ret != null ? ('' + kv.ret) : '',
+				us: int(kv.us || 0)
+			});
+		} else if (substr(t, 0, 11) == 'wfo_engine ') {
+			let kv = parse_kv(substr(t, 11));
+			out.engine = {
+				present: true,
+				enabled: int(kv.enabled || 0) == 1,
+				radios_active: int(kv.radios_active || 0),
+				fpm_pool_ok: int(kv.fpm_pool_ok || 0) == 1,
+				flowrings_total: int(kv.flowrings_total || 0),
+				tx_offload_pkts: int(kv.tx_offload_pkts || 0),
+				rx_offload_pkts: int(kv.rx_offload_pkts || 0),
+				fpm_tx_freed: int(kv.fpm_tx_freed || 0),
+				fpm_rx_refill: int(kv.fpm_rx_refill || 0)
+			};
+		} else if ((m = match(t, /^wfo_r([0-9]+)[ \t]+(.*)$/))) {
+			let rid = int(m[1]);
+			let kv = parse_kv(m[2]);
+			let er = {
+				radio: rid,
+				core: int(kv.core || (8 + rid)),
+				active: int(kv.active || 0) == 1,
+				d2h_redir: int(kv.d2h_redir || 0) == 1,
+				ctl_on_cpu: kv.ctl_on_cpu != null ? (int(kv.ctl_on_cpu) == 1) : true,
+				flowrings: int(kv.flowrings || 0),
+				tx_pkts: int(kv.tx_pkts || 0),
+				tx_drops: int(kv.tx_drops || 0),
+				rx_pkts: int(kv.rx_pkts || 0),
+				rx_slow: int(kv.rx_slow || 0),
+				txcpl: int(kv.txcpl || 0),
+				rxcpl: int(kv.rxcpl || 0),
+				rx_refill: int(kv.rx_refill || 0),
+				rnr_ops: int(kv.rnr_ops || 0),
+				rnr_faults: int(kv.rnr_faults || 0)
+			};
+			push(out.engine_radios, er);
+			if (radio_by_id['' + rid])
+				radio_by_id['' + rid].engine = er;
+		} else if (substr(t, 0, 3) == 'fr ') {
+			let kv = parse_kv(substr(t, 3));
+			push(out.flowrings, {
+				radio: int(kv.r || 0),
+				id: int(kv.id || 0),
+				ring: int(kv.ring || 0),
+				if_idx: int(kv['if'] || 0),
+				prio: int(kv.prio || 0),
+				uc: int(kv.uc || 0) == 1,
+				off: int(kv.off || 0) == 1,
+				da: kv.da != null ? ('' + kv.da) : '00:00:00:00:00:00',
+				tx: int(kv.tx || 0)
+			});
+		}
+	}
+	return out;
+};
+
+export function wfo_ctrl(action, radio) {
+	if (!fs.stat(SYS_ROOT + '/core_ctrl'))
+		return { ok: false, error: 'core_ctrl sysfs unavailable' };
+	let act = trim('' + (action || ''));
+	if (act == 'pcie_test') {
+		let ok = write_str(SYS_ROOT + '/core_ctrl', 'pcie_test');
+		let pt = pcie_test_status();
+		return {
+			ok: ok && pt.valid && pt.pass,
+			action: 'pcie_test',
+			pcie_test: pt,
+			wfo: wfo_status(),
+			error: (ok && pt.valid && pt.pass) ? null : 'PCIe UBUS4 Runner test failed'
+		};
+	}
+	if (act == 'db_test' || act == 'wfo_db_test') {
+		let ok = write_str(SYS_ROOT + '/core_ctrl', 'wfo_db_test');
+		let ws = wfo_status();
+		let pass = ok && ws.db_test && ws.db_test.valid && ws.db_test.pass;
+		return {
+			ok: pass,
+			action: 'db_test',
+			db_test: ws.db_test,
+			wfo: ws,
+			error: pass ? null : 'WFO soft-doorbell verification failed'
+		};
+	}
+	if (act != 'enable' && act != 'disable')
+		return { ok: false, error: 'unsupported WFO action: ' + act };
+
+	let rid = null;
+	let radio_omitted = (radio == null || radio === '' || radio === -1 || trim('' + radio) == '-1');
+	if (!radio_omitted) {
+		rid = parse_int_range(radio, 0, 1);
+		if (rid == null)
+			return { ok: false, error: 'radio out of range (0..1)' };
+	}
+	let cmd = (rid != null) ? sprintf('wfo %s %d', act, rid) : ('wfo ' + act);
+	let ok = write_str(SYS_ROOT + '/core_ctrl', cmd);
+	if (ok && rid == null) {
+		let cur = uci.cursor();
+		if (!cur.get('bcm6856_rnr', 'wfo'))
+			cur.set('bcm6856_rnr', 'wfo', 'wfo');
+		cur.set('bcm6856_rnr', 'wfo', 'enabled', act == 'enable' ? '1' : '0');
+		cur.commit('bcm6856_rnr');
+	}
+	return {
+		ok,
+		action: act,
+		radio: rid,
+		cmd,
+		wfo: wfo_status(),
+		error: ok ? null : ('kernel rejected WFO command: ' + cmd)
+	};
+};
+
+export function qm_aqm_status() {
+	let raw = is_dir(SYS_ROOT) ? read_str(SYS_ROOT + '/qm_aqm_status') : null;
+	if (!raw)
+		return { ok: true, available: false, active: false, core: 12, qm_queues: 288, mode: 'codel', target_us: 5000, ecn_en: false, queues: [] };
+	let lines = split(raw, '\n');
+	let hdr = parse_kv(lines[0] || '');
+	if (hdr.supported != null && int(hdr.supported) == 0)
+		return { ok: true, available: false, active: false, core: 12, qm_queues: 288, mode: 'codel', target_us: 5000, ecn_en: false, queues: [] };
+	let queues = [];
+	for (let i = 1; i < length(lines); i++) {
+		let t = trim(lines[i]);
+		if (substr(t, 0, 2) != 'q ')
+			continue;
+		let kv = parse_kv(substr(t, 2));
+		push(queues, {
+			id: int(kv.id || 0),
+			depth: int(kv.depth || 0),
+			peak: int(kv.peak || 0),
+			marks: int(kv.marks || 0),
+			drops: int(kv.drops || 0),
+			name: kv.name != null ? ('' + kv.name) : ('Q' + int(kv.id || 0))
+		});
+	}
+	return {
+		ok: true,
+		available: true,
+		active: int(hdr.active || 0) == 1,
+		core: int(hdr.core || 12),
+		role: '' + (hdr.role || 'qm_aqm_shaper'),
+		qm_queues: int(hdr.qm_queues || 288),
+		mode: '' + (hdr.mode || 'codel'),
+		target_us: int(hdr.target_us || 5000),
+		ecn_en: int(hdr.ecn_en || 0) == 1,
+		pkts: int(hdr.pkts || 0),
+		ops: int(hdr.ops || 0),
+		ecn_marks: int(hdr.ecn_marks || 0),
+		aqm_drops: int(hdr.aqm_drops || 0),
+		max_q_depth: int(hdr.max_q_depth || 0),
+		busiest_q: int(hdr.busiest_q || 0),
+		total_queued: int(hdr.total_queued || 0),
+		faults: int(hdr.faults || 0),
+		queues
+	};
+};
+
+export function qm_aqm_ctrl(cmd) {
+	if (!fs.stat(SYS_ROOT + '/qm_aqm_status'))
+		return { ok: false, error: 'qm_aqm_status sysfs unavailable' };
+	let c = trim('' + (cmd || ''));
+	let norm = null;
+	let uci_key = null;
+	let uci_val = null;
+	let m;
+	if (c == 'reset') {
+		norm = 'reset';
+	} else if ((m = match(c, /^mode[ \t]+(codel|pie|wred)$/))) {
+		norm = 'mode ' + m[1];
+		uci_key = 'mode';
+		uci_val = m[1];
+	} else if ((m = match(c, /^target[ \t]+([0-9]+)$/))) {
+		let us = parse_int_range(m[1], 100, 1000000);
+		if (us == null)
+			return { ok: false, error: 'target_us out of range (100..1000000)' };
+		norm = 'target ' + us;
+		uci_key = 'target_us';
+		uci_val = '' + us;
+	} else if ((m = match(c, /^ecn[ \t]+([01])$/))) {
+		norm = 'ecn ' + m[1];
+		uci_key = 'ecn_en';
+		uci_val = m[1];
+	} else {
+		return { ok: false, error: 'unsupported QM AQM command: ' + c };
+	}
+	let ok = write_str(SYS_ROOT + '/qm_aqm_status', norm);
+	if (ok && uci_key) {
+		let cur = uci.cursor();
+		if (!cur.get('bcm6856_rnr', 'qm_aqm'))
+			cur.set('bcm6856_rnr', 'qm_aqm', 'qm_aqm');
+		cur.set('bcm6856_rnr', 'qm_aqm', uci_key, uci_val);
+		cur.commit('bcm6856_rnr');
+	}
+	return { ok, cmd: norm, qm_aqm: qm_aqm_status(), error: ok ? null : 'kernel rejected QM AQM command' };
+};
+
+export function netflow_status() {
+	let raw = is_dir(SYS_ROOT) ? read_str(SYS_ROOT + '/netflow_status') : null;
+	if (!raw)
+		return { ok: true, available: false, active: false, core: 13, tcam_cap: 1024, rules: [], flows: [] };
+	let lines = split(raw, '\n');
+	let hdr = parse_kv(lines[0] || '');
+	if (hdr.supported != null && int(hdr.supported) == 0)
+		return { ok: true, available: false, active: false, core: 13, tcam_cap: 1024, rules: [], flows: [] };
+	let rules = [];
+	let flows = [];
+	for (let i = 1; i < length(lines); i++) {
+		let t = trim(lines[i]);
+		if (substr(t, 0, 5) == 'rule ') {
+			let kv = parse_kv(substr(t, 5));
+			push(rules, {
+				id: int(kv.id || 0),
+				action: '' + (kv.action || 'audit'),
+				hits: int(kv.hits || 0),
+				pat: kv.pat != null ? ('' + kv.pat) : ''
+			});
+		} else if (substr(t, 0, 5) == 'flow ') {
+			let kv = parse_kv(substr(t, 5));
+			push(flows, {
+				idx: int(kv.idx || 0),
+				proto: int(kv.proto || 0),
+				src: kv.src != null ? ('' + kv.src) : '-',
+				dst: kv.dst != null ? ('' + kv.dst) : '-',
+				pkts: int(kv.pkts || 0),
+				bytes: int(kv.bytes || 0)
+			});
+		}
+	}
+	return {
+		ok: true,
+		available: true,
+		active: int(hdr.active || 0) == 1,
+		core: int(hdr.core || 13),
+		role: '' + (hdr.role || 'hw_netflow_filter'),
+		tcam_cap: int(hdr.tcam_cap || 1024),
+		dns_rules: int(hdr.dns_rules || length(rules)),
+		active_flows: int(hdr.active_flows || length(flows)),
+		pkts: int(hdr.pkts || 0),
+		ops: int(hdr.ops || 0),
+		tcam_hits: int(hdr.tcam_hits || 0),
+		dns_hits: int(hdr.dns_hits || 0),
+		sni_hits: int(hdr.sni_hits || 0),
+		blocked: int(hdr.blocked || 0),
+		faults: int(hdr.faults || 0),
+		rules,
+		flows
+	};
+};
+
+export function netflow_ctrl(cmd) {
+	if (!fs.stat(SYS_ROOT + '/netflow_status'))
+		return { ok: false, error: 'netflow_status sysfs unavailable' };
+	let c = trim('' + (cmd || ''));
+	let norm = null;
+	let m;
+	if (c == 'clear') {
+		norm = 'clear';
+	} else if ((m = match(c, /^del[ \t]+([0-9]+)$/))) {
+		let id = parse_int_range(m[1], 0, 15);
+		if (id == null)
+			return { ok: false, error: 'rule id out of range (0..15)' };
+		norm = 'del ' + id;
+	} else if ((m = match(c, /^add[ \t]+(drop|mark|audit)[ \t]+([^\s]+)$/))) {
+		let dom = m[2];
+		if (!length(dom) || length(dom) > 55 || !match(dom, /^[A-Za-z0-9._*-]+$/))
+			return { ok: false, error: 'invalid domain pattern (1..55 chars, [A-Za-z0-9._*-])' };
+		norm = sprintf('add %s %s', m[1], dom);
+	} else {
+		return { ok: false, error: 'unsupported NetFlow command: ' + c };
+	}
+	let ok = write_str(SYS_ROOT + '/netflow_status', norm);
+	return { ok, cmd: norm, netflow: netflow_status(), error: ok ? null : 'kernel rejected NetFlow command' };
+};
+
+export function hw_tap_status() {
+	let raw = is_dir(SYS_ROOT) ? read_str(SYS_ROOT + '/hw_tap_status') : null;
+	let pcap_avail = !!fs.stat(DBG_ROOT + '/hw_tap.pcap');
+	if (!raw)
+		return { ok: true, available: false, active: false, core: 14, tap_en: false, port_mask: '0x0', port_mask_num: 0, snaplen: 240, ring_slots: 256, pcap_available: pcap_avail, bursts: [] };
+	let lines = split(raw, '\n');
+	let hdr = parse_kv(lines[0] || '');
+	if (hdr.supported != null && int(hdr.supported) == 0)
+		return { ok: true, available: false, active: false, core: 14, tap_en: false, port_mask: '0x0', port_mask_num: 0, snaplen: 240, ring_slots: 256, pcap_available: false, bursts: [] };
+	let bursts = [];
+	for (let i = 1; i < length(lines); i++) {
+		let t = trim(lines[i]);
+		if (substr(t, 0, 6) != 'burst ')
+			continue;
+		let kv = parse_kv(substr(t, 6));
+		push(bursts, {
+			idx: int(kv.idx || 0),
+			kbps: int(kv.kbps || 0),
+			pps: int(kv.pps || 0),
+			port: int(kv.port || 0),
+			ifname: port_to_iface(int(kv.port || 0)),
+			ts_ms: int(kv.ts_ms || 0)
+		});
+	}
+	let pm_str = hdr.port_mask != null ? ('' + hdr.port_mask) : '0x0';
+	return {
+		ok: true,
+		available: true,
+		active: int(hdr.active || 0) == 1,
+		core: int(hdr.core || 14),
+		role: '' + (hdr.role || 'hw_tap_burst'),
+		tap_en: int(hdr.tap_en || 0) == 1,
+		port_mask: pm_str,
+		port_mask_num: parse_num(pm_str),
+		snaplen: int(hdr.snaplen || 240),
+		ring_slots: int(hdr.ring_slots || 256),
+		captured: int(hdr.captured || 0),
+		ring_drops: int(hdr.ring_drops || 0),
+		ops: int(hdr.ops || 0),
+		burst_cur_kbps: int(hdr.burst_cur_kbps || 0),
+		burst_peak_kbps: int(hdr.burst_peak_kbps || 0),
+		burst_cur_pps: int(hdr.burst_cur_pps || 0),
+		burst_peak_pps: int(hdr.burst_peak_pps || 0),
+		burst_events: int(hdr.burst_events || 0),
+		burst_thresh_mbps: int(hdr.burst_thresh_mbps || 0),
+		faults: int(hdr.faults || 0),
+		pcap_available: pcap_avail,
+		bursts
+	};
+};
+
+export function hw_tap_ctrl(cmd) {
+	let c = trim('' + (cmd || ''));
+	if (c == 'pcap_info') {
+		let tap = hw_tap_status();
+		return {
+			ok: true,
+			pcap_available: tap.pcap_available,
+			captured: tap.captured || 0,
+			snaplen: tap.snaplen || 240,
+			ring_slots: tap.ring_slots || 256
+		};
+	}
+	if (c == 'pcap_b64') {
+		let pcap_path = DBG_ROOT + '/hw_tap.pcap';
+		let fd = fs.open(pcap_path, 'r');
+		if (!fd)
+			return { ok: false, error: 'hw_tap.pcap debugfs unavailable' };
+		let chunks = [];
+		let total = 0;
+		const MAX_PCAP = 262144;
+		while (total < MAX_PCAP) {
+			let chunk = fd.read(16384);
+			if (!chunk || !length(chunk))
+				break;
+			push(chunks, chunk);
+			total += length(chunk);
+		}
+		fd.close();
+		let raw = join('', chunks);
+		if (length(raw) > MAX_PCAP)
+			raw = substr(raw, 0, MAX_PCAP);
+		return {
+			ok: true,
+			bytes: length(raw),
+			truncated: total >= MAX_PCAP,
+			b64: b64_encode(raw)
+		};
+	}
+
+	if (!fs.stat(SYS_ROOT + '/hw_tap_status'))
+		return { ok: false, error: 'hw_tap_status sysfs unavailable' };
+	let norm = null;
+	let uci_key = null;
+	let uci_val = null;
+	let m;
+	if (c == 'clear') {
+		norm = 'clear';
+	} else if ((m = match(c, /^enable[ \t]+([01])$/))) {
+		norm = 'enable ' + m[1];
+	} else if ((m = match(c, /^mask[ \t]+(?:0[xX])?([0-9a-fA-F]{1,4})$/))) {
+		let mv = hex('0x' + m[1]) & 0xff;
+		norm = sprintf('mask 0x%x', mv);
+		uci_key = 'port_mask';
+		uci_val = sprintf('0x%x', mv);
+	} else if ((m = match(c, /^thresh[ \t]+([0-9]+)$/))) {
+		let mbps = parse_int_range(m[1], 1, 20000);
+		if (mbps == null)
+			return { ok: false, error: 'thresh out of range (1..20000 Mbps)' };
+		norm = 'thresh ' + mbps;
+		uci_key = 'burst_thresh_mbps';
+		uci_val = '' + mbps;
+	} else {
+		return { ok: false, error: 'unsupported HW Tap command: ' + c };
+	}
+	let ok = write_str(SYS_ROOT + '/hw_tap_status', norm);
+	if (ok && uci_key) {
+		let cur = uci.cursor();
+		if (!cur.get('bcm6856_rnr', 'hw_tap'))
+			cur.set('bcm6856_rnr', 'hw_tap', 'hw_tap');
+		cur.set('bcm6856_rnr', 'hw_tap', uci_key, uci_val);
+		cur.commit('bcm6856_rnr');
+	}
+	return { ok, cmd: norm, hw_tap: hw_tap_status(), error: ok ? null : 'kernel rejected HW Tap command' };
+};
+
+export function quad3_status() {
+	return {
+		ok: true,
+		qm_aqm: qm_aqm_status(),
+		netflow: netflow_status(),
+		hw_tap: hw_tap_status()
+	};
+};
+
 const CLUSTER_PROFILES = {
 	balanced: {
 		cores: [ 'tx_qos_engine', 'l7_dpi', 'rx_dma_engine', 'hash_l2_fdb', 'idle', 'idle', 'idle' ],
@@ -2480,21 +3214,39 @@ const CLUSTER_PROFILES = {
 	}
 };
 
-/* BCM68580 XRDP backend feeds Core 2 (l7_dpi) & Core 4 (hash_l2_fdb) directly
- * via ARM64 RX tap; keep Cores 1/3/5/6/7 idle until host tap/ring ops are ported. */
+/* BCM68580 16-Core 4-Quad Option A Role Map:
+ * Quad 0: C0=fastpath, C1=tx_qos_engine, C2=l7_dpi, C3=rx_dma_engine (CPU0 GIC 128)
+ * Quad 1: C4=hash_l2_fdb, C5=dos_shield, C6=m2u_tunnel, C7=rx_dma_rss (CPU1 GIC 129)
+ * Quad 2: C8=wfo_5g_engine, C9=wfo_2g_engine, C10=fp_10g_dual, C11=rx_dma_rss (CPU2 GIC 130)
+ * Quad 3: C12=qm_aqm_shaper, C13=hw_netflow_filter, C14=hw_tap_burst, C15=rx_dma_rss (CPU3 GIC 131) */
 const CLUSTER_PROFILES_6858 = {
 	balanced: {
-		cores: [ 'idle', 'l7_dpi', 'idle', 'hash_l2_fdb', 'idle', 'idle', 'idle' ],
+		cores: [
+			'tx_qos_engine', 'l7_dpi', 'rx_dma_engine',
+			'hash_l2_fdb', 'dos_shield', 'm2u_tunnel', 'rx_dma_rss',
+			'wfo_5g_engine', 'wfo_2g_engine', 'fp_10g_dual', 'rx_dma_rss',
+			'qm_aqm_shaper', 'hw_netflow_filter', 'hw_tap_burst', 'rx_dma_rss'
+		],
 		drop_quic: false,
 		slic_hold: true
 	},
 	performance: {
-		cores: [ 'idle', 'l7_dpi', 'idle', 'hash_l2_fdb', 'idle', 'idle', 'idle' ],
+		cores: [
+			'tx_qos_engine', 'l7_dpi', 'rx_dma_engine',
+			'hash_l2_fdb', 'dos_shield', 'm2u_tunnel', 'rx_dma_rss',
+			'wfo_5g_engine', 'wfo_2g_engine', 'fp_10g_dual', 'rx_dma_rss',
+			'qm_aqm_shaper', 'hw_netflow_filter', 'hw_tap_burst', 'rx_dma_rss'
+		],
 		drop_quic: true,
 		slic_hold: true
 	},
 	eco: {
-		cores: [ 'idle', 'idle', 'idle', 'idle', 'idle', 'idle', 'idle' ],
+		cores: [
+			'idle', 'idle', 'idle',
+			'idle', 'idle', 'idle', 'idle',
+			'idle', 'idle', 'idle', 'idle',
+			'idle', 'idle', 'idle', 'idle'
+		],
 		drop_quic: false,
 		slic_hold: true
 	}
@@ -2502,16 +3254,23 @@ const CLUSTER_PROFILES_6858 = {
 
 function get_cluster_profile(name) {
 	let meta = get_soc_meta();
-	return meta.is_6858 ? CLUSTER_PROFILES_6858[name] : CLUSTER_PROFILES[name];
+	return (meta.is_6858 || meta.num_cores >= 16) ? CLUSTER_PROFILES_6858[name] : CLUSTER_PROFILES[name];
 }
 
-/* Detach datapath-coupled worker cores (7 RX RSS -> 3 RX DMA -> 1 TX QoS)
- * BEFORE disabling offload_enabled / NATC enable so Core 0 host_bridge RX never bricks. */
+/* Detach datapath-coupled worker cores BEFORE disabling offload_enabled / NATC enable
+ * so Core 0 host_bridge RX never bricks. */
 function detach_datapath_workers() {
 	if (!fs.stat(SYS_ROOT + '/core_ctrl'))
 		return;
-	for (let cid in [ 7, 3, 1 ])
-		write_str(SYS_ROOT + '/core_ctrl', sprintf('role %d idle', cid));
+	let meta = get_soc_meta();
+	if (meta.is_6858 || meta.num_cores >= 16) {
+		write_str(SYS_ROOT + '/core_ctrl', 'wfo disable');
+		for (let cid in [ 15, 11, 10, 9, 8, 7, 3, 1 ])
+			write_str(SYS_ROOT + '/core_ctrl', sprintf('role %d idle', cid));
+	} else {
+		for (let cid in [ 7, 3, 1 ])
+			write_str(SYS_ROOT + '/core_ctrl', sprintf('role %d idle', cid));
+	}
 }
 
 export function set_profile(name) {
@@ -2522,13 +3281,15 @@ export function set_profile(name) {
 	if (!is_dir(SYS_ROOT))
 		return { ok: false, error: 'bcm6856_natc kernel module not loaded' };
 
+	let meta = get_soc_meta();
+	let nworkers = length(spec.cores);
 	let cur = uci.cursor();
 	cur.set('bcm6856_rnr', 'global', 'profile', p);
 	cur.set('bcm6856_rnr', 'global', 'enabled', '1');
 	cur.set('bcm6856_rnr', 'global', 'mode', 'natc_fastpath');
 	if (!cur.get('bcm6856_rnr', 'cores'))
 		cur.set('bcm6856_rnr', 'cores', 'cores');
-	for (let i = 0; i < 7; i++)
+	for (let i = 0; i < nworkers; i++)
 		cur.set('bcm6856_rnr', 'cores', 'core' + (i + 1), spec.cores[i]);
 	if (!cur.get('bcm6856_rnr', 'proxy'))
 		cur.set('bcm6856_rnr', 'proxy', 'proxy');
@@ -2537,12 +3298,15 @@ export function set_profile(name) {
 	cur.set('bcm6856_rnr', 'proxy', 'drop_quic', spec.drop_quic ? '1' : '0');
 	cur.commit('bcm6856_rnr');
 
-	/* Kernel manages BPCM power under rnr->lock; idle in reverse (7..1) then start (1..7) */
-	for (let i = 6; i >= 0; i--) {
+	if ((meta.is_6858 || meta.num_cores >= 16) && p == 'eco')
+		write_str(SYS_ROOT + '/core_ctrl', 'wfo disable');
+
+	/* Kernel manages BPCM power under rnr->lock; idle in reverse then start ascending */
+	for (let i = nworkers - 1; i >= 0; i--) {
 		if (spec.cores[i] == 'idle')
 			write_str(SYS_ROOT + '/core_ctrl', sprintf('role %d idle', i + 1));
 	}
-	for (let i = 0; i < 7; i++) {
+	for (let i = 0; i < nworkers; i++) {
 		if (spec.cores[i] != 'idle')
 			write_str(SYS_ROOT + '/core_ctrl', sprintf('role %d %s', i + 1, spec.cores[i]));
 	}
@@ -2676,6 +3440,26 @@ export function status(scope) {
 		};
 	}
 
+	if (sc == 'wfo') {
+		return {
+			ok: true,
+			driver_loaded: sys_present,
+			wfo: wfo_status()
+		};
+	}
+
+	if (sc == 'quad3') {
+		return {
+			ok: true,
+			driver_loaded: sys_present,
+			qm_aqm: qm_aqm_status(),
+			netflow: netflow_status(),
+			hw_tap: hw_tap_status()
+		};
+	}
+
+	let meta = get_soc_meta();
+	let ext_6858 = has_6858_ext(meta);
 	let en = sys_present ? (read_str(SYS_ROOT + '/enable') == '1') : false;
 	let natc_raw = sys_present ? read_str(SYS_ROOT + '/natc_status') : null;
 	let natc_kv = parse_kv(natc_raw);
@@ -2689,8 +3473,10 @@ export function status(scope) {
 		let fp = fastpath_status(false);
 		let rnr_st = core_status(fp, en);
 		let die_c = read_die_temp_c();
-		return {
+		let out = {
 			ok: true,
+			soc: meta.soc_name,
+			is_6858: meta.is_6858,
 			driver_loaded: sys_present,
 			enabled: en,
 			mode,
@@ -2706,6 +3492,16 @@ export function status(scope) {
 			unimac: { interfaces: read_net_ports() },
 			sys: { thermals: { die_temp_c: die_c } }
 		};
+		if (ext_6858) {
+			let rx10g = xrdp_rx_10g_status();
+			out.wfo = wfo_status();
+			out.rx_quads = rx10g.rx_quads;
+			out.fp10g = rx10g.fp10g;
+			out.qm_aqm = qm_aqm_status();
+			out.netflow = netflow_status();
+			out.hw_tap = hw_tap_status();
+		}
+		return out;
 	}
 
 	if (sc == 'offload') {
@@ -2723,9 +3519,8 @@ export function status(scope) {
 		}
 		let fp = fastpath_status(false);
 		let flows_raw = read_debug('flows');
-		let meta = get_soc_meta();
 		let cpu_cores_val = parse_num(read_str(SYS_PLAT + '/cpu_cores')) || (meta.is_6858 ? 4 : 2);
-		return {
+		let out = {
 			ok: true,
 			soc: meta.soc_name,
 			is_6858: meta.is_6858,
@@ -2743,6 +3538,12 @@ export function status(scope) {
 			flows_parsed: parse_flows(flows_raw),
 			host_path: host_path_status()
 		};
+		if (ext_6858) {
+			let rx10g = xrdp_rx_10g_status();
+			out.rx_quads = rx10g.rx_quads;
+			out.fp10g = rx10g.fp10g;
+		}
+		return out;
 	}
 
 	if (sc == 'pipeline') {
@@ -2752,8 +3553,7 @@ export function status(scope) {
 			parsed: fpm_raw != null ? parse_kv(fpm_raw) : {}
 		};
 		let pon_opt_shared = read_str(SYS_PON + '/optical');
-		let meta = get_soc_meta();
-		return {
+		let out = {
 			ok: true,
 			soc: meta.soc_name,
 			is_6858: meta.is_6858,
@@ -2775,6 +3575,16 @@ export function status(scope) {
 			voice: voice_status(),
 			host_path: host_path_status(fpm_raw || '')
 		};
+		if (ext_6858) {
+			let rx10g = xrdp_rx_10g_status();
+			out.wfo = wfo_status();
+			out.rx_quads = rx10g.rx_quads;
+			out.fp10g = rx10g.fp10g;
+			out.qm_aqm = qm_aqm_status();
+			out.netflow = netflow_status();
+			out.hw_tap = hw_tap_status();
+		}
+		return out;
 	}
 
 	/* Full status payload ('all' or unspecified) */
@@ -2800,8 +3610,10 @@ export function status(scope) {
 	let pon_opt_shared = read_str(SYS_PON + '/optical');
 	let fpm_st = block_status('fpm_status', true);
 
-	return {
+	let out = {
 		ok: true,
+		soc: meta.soc_name,
+		is_6858: meta.is_6858,
 		driver_loaded: sys_present,
 		enabled: en,
 		mode,
@@ -2839,6 +3651,16 @@ export function status(scope) {
 		host_path: host_path_status(fpm_st.raw),
 		sys: sys_status(pon_opt_shared)
 	};
+	if (ext_6858) {
+		let rx10g = xrdp_rx_10g_status();
+		out.wfo = wfo_status();
+		out.rx_quads = rx10g.rx_quads;
+		out.fp10g = rx10g.fp10g;
+		out.qm_aqm = qm_aqm_status();
+		out.netflow = netflow_status();
+		out.hw_tap = hw_tap_status();
+	}
+	return out;
 };
 
 export function apply() {
@@ -2888,30 +3710,72 @@ export function apply() {
 	/* Restore persisted worker roles (kernel manages BPCM under rnr->lock) */
 	if (fs.stat(SYS_ROOT + '/core_ctrl')) {
 		let meta = get_soc_meta();
+		let ncores = meta.num_cores;
+		let prof = cur.get('bcm6856_rnr', 'global', 'profile') || 'balanced';
+		let prof_spec = get_cluster_profile(prof) || get_cluster_profile('balanced');
 		let desired = {};
-		for (let c = 1; c < 8; c++) {
-			let r = cur.get('bcm6856_rnr', 'cores', 'core' + c) || 'idle';
-			let bound = CORE_BOUND_ROLE['' + c] || 'idle';
+		for (let c = 1; c < ncores; c++) {
+			let cfg_r = cur.get('bcm6856_rnr', 'cores', 'core' + c);
+			let bound = get_core_bound_role(c, meta);
+			let r;
+			if (cfg_r == null || cfg_r == '') {
+				/* On 16-core BCM68580, unconfigured Option A cores default to active profile */
+				r = (prof_spec && c - 1 < length(prof_spec.cores)) ? prof_spec.cores[c - 1] : 'idle';
+			} else {
+				r = cfg_r;
+			}
 			if (r != 'idle') {
 				if (LEGACY_ROLE_MAP[r] || r != bound)
 					r = bound;
 			}
-			/* Keep Core 0 fastpath-coupled cores (1, 3, 4, 5, 6, 7) idle when fastpath is off */
-			if (!fp_want && (c == 1 || c == 3 || c == 4 || c == 5 || c == 6 || c == 7))
-				r = 'idle';
-			/* BCM68580 XRDP backend activates Core 2 (l7_dpi) & Core 4 (hash_l2_fdb);
-			 * keep Cores 1/3/5/6/7 idle to prevent unfed/cross-Quad UBUS4 stalls. */
-			if (meta.is_6858 && (c == 1 || c == 3 || c == 5 || c == 6 || c == 7))
+			/* Keep Core 0 fastpath-coupled cores idle when fastpath is off */
+			if (!fp_want && c != 2)
 				r = 'idle';
 			desired['' + c] = r;
 		}
-		for (let c = 7; c >= 1; c--) {
+		for (let c = ncores - 1; c >= 1; c--) {
 			if (desired['' + c] == 'idle')
 				write_str(SYS_ROOT + '/core_ctrl', sprintf('role %d idle', c));
 		}
-		for (let c = 1; c < 8; c++) {
+		for (let c = 1; c < ncores; c++) {
 			if (desired['' + c] != 'idle')
 				write_str(SYS_ROOT + '/core_ctrl', sprintf('role %d %s', c, desired['' + c]));
+		}
+
+		/* BCM68580 Wi-Fi WFO data-plane redirection is strictly opt-in (safe when radios disabled) */
+		if ((meta.is_6858 || ncores >= 16) && fs.stat(SYS_ROOT + '/wfo_status')) {
+			let wfo_en = (cur.get('bcm6856_rnr', 'wfo', 'enabled') == '1');
+			if (fp_want && wfo_en)
+				write_str(SYS_ROOT + '/core_ctrl', 'wfo enable');
+		}
+	}
+
+	/* Restore persisted Quad 3 QM AQM & HW Tap settings on BCM68580 */
+	let apply_meta = get_soc_meta();
+	if ((apply_meta.is_6858 || apply_meta.num_cores >= 16) && fs.stat(SYS_ROOT + '/qm_aqm_status')) {
+		let aqm_mode = cur.get('bcm6856_rnr', 'qm_aqm', 'mode');
+		let aqm_target = cur.get('bcm6856_rnr', 'qm_aqm', 'target_us');
+		let aqm_ecn = cur.get('bcm6856_rnr', 'qm_aqm', 'ecn_en');
+		if (aqm_mode && index([ 'codel', 'pie', 'wred' ], aqm_mode) >= 0)
+			write_str(SYS_ROOT + '/qm_aqm_status', 'mode ' + aqm_mode);
+		if (aqm_target != null && is_uint_str('' + aqm_target)) {
+			let us = parse_int_range(aqm_target, 100, 1000000);
+			if (us != null)
+				write_str(SYS_ROOT + '/qm_aqm_status', 'target ' + us);
+		}
+		if (aqm_ecn == '0' || aqm_ecn == '1')
+			write_str(SYS_ROOT + '/qm_aqm_status', 'ecn ' + aqm_ecn);
+	}
+	if ((apply_meta.is_6858 || apply_meta.num_cores >= 16) && fs.stat(SYS_ROOT + '/hw_tap_status')) {
+		let tap_mask = cur.get('bcm6856_rnr', 'hw_tap', 'port_mask');
+		let tap_thresh = cur.get('bcm6856_rnr', 'hw_tap', 'burst_thresh_mbps');
+		let m_tm = tap_mask ? match('' + tap_mask, /^(?:0[xX])?([0-9a-fA-F]{1,4})$/) : null;
+		if (m_tm)
+			write_str(SYS_ROOT + '/hw_tap_status', sprintf('mask 0x%x', hex('0x' + m_tm[1]) & 0xff));
+		if (tap_thresh != null && is_uint_str('' + tap_thresh)) {
+			let mbps = parse_int_range(tap_thresh, 1, 20000);
+			if (mbps != null)
+				write_str(SYS_ROOT + '/hw_tap_status', 'thresh ' + mbps);
 		}
 	}
 
@@ -3021,13 +3885,11 @@ export function set_core_role(core, role) {
 	let meta = get_soc_meta();
 	if (cid < 1 || cid >= meta.num_cores)
 		return { ok: false, error: sprintf('core out of range (0..%d)', meta.num_cores - 1) };
-	let bound_role = CORE_BOUND_ROLE['' + cid] || 'idle';
+	let bound_role = get_core_bound_role(cid, meta);
 	if (LEGACY_ROLE_MAP[rstr])
 		rstr = bound_role != 'idle' ? bound_role : LEGACY_ROLE_MAP[rstr];
 	if (rstr != 'idle' && (bound_role == 'idle' || rstr != bound_role))
 		return { ok: false, error: sprintf('Core %d is hardware-bound to %s or idle', cid, bound_role) };
-	if (meta.is_6858 && rstr != 'idle' && (cid == 1 || cid == 3 || cid == 5 || cid == 6 || cid == 7))
-		return { ok: false, error: sprintf('Core %d (%s) is not enabled on %s XRDP backend', cid, rstr, meta.soc_name) };
 	if (!fs.stat(SYS_ROOT + '/core_ctrl'))
 		return { ok: false, error: 'core_ctrl sysfs unavailable' };
 

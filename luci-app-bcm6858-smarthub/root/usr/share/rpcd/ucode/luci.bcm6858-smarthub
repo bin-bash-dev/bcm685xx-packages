@@ -1,0 +1,384 @@
+#!/usr/bin/ucode
+// SPDX-License-Identifier: GPL-2.0-or-later
+// rpcd ucode backend for luci-app-bcm6858-smarthub
+
+'use strict';
+
+import * as fs from 'fs';
+import * as uci from 'uci';
+
+const STATE_FILE = '/var/run/bcm6858-smarthub/state.json';
+const CMD_FILE = '/var/run/bcm6858-smarthub/cmd';
+
+function read_str(path) {
+	let d = fs.readfile(path);
+	return d != null ? trim(d) : null;
+}
+
+function to_bool(v, def) {
+	if (v == null) return def;
+	let s = lc(trim('' + v));
+	return (s == '1' || s == 'true' || s == 'yes' || s == 'on');
+}
+
+function parse_spu_stats() {
+	let spu_raw = read_str('/sys/kernel/debug/bcm_crypto_spu/stats') || '';
+	let pdc_raw = read_str('/sys/kernel/debug/bcm_pdc_mailbox/pdc0_stats') || '';
+	let irq_raw = read_str('/proc/interrupts') || '';
+	let crypto_raw = read_str('/proc/crypto') || '';
+
+	let out = {
+		present: length(spu_raw) > 0,
+		num_spu: 0,
+		cipher_ops: 0,
+		hash_ops: 0,
+		hmac_ops: 0,
+		aead_ops: 0,
+		bytes_req: 0,
+		bytes_resp: 0,
+		ofifo_high_water: 0,
+		pdc_requests: 0,
+		pdc_responses: 0,
+		pdc_overflow: 0,
+		irq_count: 0,
+		algs_count: 0,
+		algs_sample: []
+	};
+
+	function extract_num(text, prefix) {
+		for (let line in split(text, '\n')) {
+			if (index(line, prefix) >= 0) {
+				let m = match(line, /([0-9]+)\s*$/);
+				if (m) return int(m[1]);
+			}
+		}
+		return 0;
+	}
+
+	if (length(spu_raw)) {
+		out.num_spu = extract_num(spu_raw, 'Number of SPUs');
+		out.cipher_ops = extract_num(spu_raw, 'Cipher Ops');
+		out.hash_ops = extract_num(spu_raw, 'Hash Ops');
+		out.hmac_ops = extract_num(spu_raw, 'HMAC Ops');
+		out.aead_ops = extract_num(spu_raw, 'AEAD Ops');
+		out.bytes_req = extract_num(spu_raw, 'Bytes of req data');
+		out.bytes_resp = extract_num(spu_raw, 'Bytes of resp data');
+		out.ofifo_high_water = extract_num(spu_raw, 'output FIFO high water');
+	}
+	if (length(pdc_raw)) {
+		out.pdc_requests = extract_num(pdc_raw, 'PDC requests');
+		out.pdc_responses = extract_num(pdc_raw, 'PDC responses');
+		out.pdc_overflow = extract_num(pdc_raw, 'Receive overflow');
+	}
+	for (let line in split(irq_raw, '\n')) {
+		if (index(line, '8001c000.mailbox') >= 0) {
+			let cols = split(trim(line), /\s+/);
+			let sum = 0;
+			for (let i = 1; i <= 4 && i < length(cols); i++) {
+				let n = int(cols[i]);
+				if (n != null) sum += n;
+			}
+			out.irq_count = sum;
+		}
+	}
+	let cur_name = null;
+	for (let line in split(crypto_raw, '\n')) {
+		let m1 = match(line, /^name\s*:\s*(\S+)/);
+		if (m1) cur_name = m1[1];
+		let m2 = match(line, /^driver\s*:\s*(\S+)/);
+		if (m2 && index(m2[1], 'iproc') >= 0) {
+			out.algs_count++;
+			if (length(out.algs_sample) < 24 && cur_name)
+				push(out.algs_sample, cur_name);
+		}
+	}
+	return out;
+}
+
+function load_uci_config() {
+	let cur = uci.cursor();
+	let g = cur.get_all('bcm6858_smarthub', 'global') || {};
+	let ble_devices = [];
+	cur.foreach('bcm6858_smarthub', 'ble_device', function(s) {
+		push(ble_devices, {
+			section: s['.name'],
+			mac: uc(trim(s.mac || '')),
+			name: trim(s.name || ''),
+			bindkey: trim(s.bindkey || ''),
+			bridge_matter: to_bool(s.bridge_matter, false)
+		});
+	});
+	let rules = [];
+	cur.foreach('bcm6858_smarthub', 'rule', function(s) {
+		push(rules, {
+			id: s['.name'],
+			name: trim(s.name || s['.name']),
+			enabled: to_bool(s.enabled, true),
+			trigger: trim(s.trigger || 'soc_temp_gt'),
+			target_mac: uc(trim(s.target_mac || '')),
+			threshold: +(s.threshold || 80),
+			action: trim(s.action || 'led_alarm_on'),
+			cooldown_secs: int(s.cooldown_secs || 60)
+		});
+	});
+	return {
+		enabled: to_bool(g.enabled, true),
+		device_name: trim(g.device_name || 'Sony G3000T'),
+		discriminator: int(g.discriminator || 3840) & 0x0FFF,
+		passcode: int(g.passcode || 20202021),
+		matter_port: int(g.matter_port || 5540),
+		wifi_rf_lock: to_bool(g.wifi_rf_lock, true),
+		panel_leds: to_bool(g.panel_leds, true),
+		ble_enabled: to_bool(g.ble_enabled, true),
+		ble_hci_index: int(g.ble_hci_index || 0),
+		ble_offline_secs: int(g.ble_offline_secs || 900),
+		zwave_device: trim(g.zwave_device || '/dev/ttyHS0'),
+		zwave_ser2net_enabled: to_bool(g.zwave_ser2net_enabled, false),
+		zwave_ser2net_port: int(g.zwave_ser2net_port || 3333),
+		mqtt_enabled: to_bool(g.mqtt_enabled, false),
+		mqtt_host: trim(g.mqtt_host || '127.0.0.1'),
+		mqtt_port: int(g.mqtt_port || 1883),
+		mqtt_username: trim(g.mqtt_username || ''),
+		mqtt_password: '' + (g.mqtt_password || ''),
+		mqtt_discovery_prefix: trim(g.mqtt_discovery_prefix || 'homeassistant'),
+		mqtt_client_id: trim(g.mqtt_client_id || 'sony-g3000t-smarthub'),
+		mqtt_interval: int(g.mqtt_interval || 15),
+		ble_devices,
+		rules
+	};
+}
+
+function get_lan_ip() {
+	let p = fs.popen('uci -q get network.lan.ipaddr');
+	let out = p ? trim(p.read('all') || '') : '';
+	if (p) p.close();
+	out = replace(split(out, /\s+/)[0] || '', /\/.*$/, '');
+	if (!length(out)) {
+		let p2 = fs.popen("ip -4 -o addr show dev br-lan | awk '{print $4; exit}'");
+		if (p2) {
+			out = replace(trim(p2.read('all') || ''), /\/.*$/, '');
+			p2.close();
+		}
+	}
+	return length(out) ? out : '192.168.1.1';
+}
+
+function mac_to_section(mac) {
+	return 'ble_' + lc(replace(trim(mac), /[^0-9a-fA-F]/g, ''));
+}
+
+const methods = {
+	status: {
+		call: function() {
+			let cfg = load_uci_config();
+			let st = null;
+			let raw = read_str(STATE_FILE);
+			if (raw) {
+				try { st = json(raw); } catch (e) { st = null; }
+			}
+			let running = false;
+			if (st && st.pid && fs.stat('/proc/' + st.pid)) {
+				running = true;
+			}
+			return {
+				running,
+				lan_ip: get_lan_ip(),
+				config: cfg,
+				state: st,
+				spu: parse_spu_stats()
+			};
+		}
+	},
+
+	save_config: {
+		args: {
+			enabled: true,
+			device_name: 'Sony G3000T',
+			discriminator: 3840,
+			passcode: 20202021,
+			wifi_rf_lock: true,
+			panel_leds: true,
+			ble_enabled: true,
+			zwave_ser2net_enabled: false,
+			zwave_ser2net_port: 3333,
+			mqtt_enabled: false,
+			mqtt_host: '127.0.0.1',
+			mqtt_port: 1883,
+			mqtt_username: '',
+			mqtt_password: '',
+			mqtt_discovery_prefix: 'homeassistant',
+			mqtt_interval: 15
+		},
+		call: function(req) {
+			let a = req.args || {};
+			let cur = uci.cursor();
+			if (!cur.get('bcm6858_smarthub', 'global'))
+				cur.set('bcm6858_smarthub', 'global', 'smarthub');
+
+			let disc = int(a.discriminator != null ? a.discriminator : 3840);
+			if (disc == null || disc < 0 || disc > 4095) disc = 3840;
+			let pass = int(a.passcode != null ? a.passcode : 20202021);
+			if (pass == null || pass < 1 || pass > 99999998) pass = 20202021;
+			let zport = int(a.zwave_ser2net_port != null ? a.zwave_ser2net_port : 3333);
+			if (zport == null || zport < 1024 || zport > 65535) zport = 3333;
+			let mport = int(a.mqtt_port != null ? a.mqtt_port : 1883);
+			if (mport == null || mport < 1 || mport > 65535) mport = 1883;
+			let mint = int(a.mqtt_interval != null ? a.mqtt_interval : 15);
+			if (mint == null || mint < 5) mint = 15;
+
+			cur.set('bcm6858_smarthub', 'global', 'enabled', a.enabled ? '1' : '0');
+			cur.delete('bcm6858_smarthub', 'global', 'mode');
+			cur.set('bcm6858_smarthub', 'global', 'device_name', trim('' + (a.device_name || 'Sony G3000T')));
+			cur.set('bcm6858_smarthub', 'global', 'discriminator', '' + disc);
+			cur.set('bcm6858_smarthub', 'global', 'passcode', '' + pass);
+			cur.set('bcm6858_smarthub', 'global', 'wifi_rf_lock', a.wifi_rf_lock ? '1' : '0');
+			cur.set('bcm6858_smarthub', 'global', 'panel_leds', a.panel_leds ? '1' : '0');
+			cur.set('bcm6858_smarthub', 'global', 'ble_enabled', a.ble_enabled ? '1' : '0');
+			cur.set('bcm6858_smarthub', 'global', 'zwave_ser2net_enabled', a.zwave_ser2net_enabled ? '1' : '0');
+			cur.set('bcm6858_smarthub', 'global', 'zwave_ser2net_port', '' + zport);
+			cur.set('bcm6858_smarthub', 'global', 'mqtt_enabled', a.mqtt_enabled ? '1' : '0');
+			cur.set('bcm6858_smarthub', 'global', 'mqtt_host', trim('' + (a.mqtt_host || '127.0.0.1')));
+			cur.set('bcm6858_smarthub', 'global', 'mqtt_port', '' + mport);
+			cur.set('bcm6858_smarthub', 'global', 'mqtt_username', trim('' + (a.mqtt_username || '')));
+			cur.set('bcm6858_smarthub', 'global', 'mqtt_password', '' + (a.mqtt_password || ''));
+			cur.set('bcm6858_smarthub', 'global', 'mqtt_discovery_prefix', trim('' + (a.mqtt_discovery_prefix || 'homeassistant')));
+			cur.set('bcm6858_smarthub', 'global', 'mqtt_interval', '' + mint);
+			cur.commit('bcm6858_smarthub');
+
+			system(['/etc/init.d/bcm6858-smarthub', a.enabled ? 'restart' : 'stop']);
+			return { ok: true };
+		}
+	},
+
+	matter_cmd: {
+		args: { action: 'open_window' },
+		call: function(req) {
+			let act = trim('' + ((req.args && req.args.action) || ''));
+			let allowed = [ 'open_window', 'close_window', 'factory_reset', 'night_on', 'night_off' ];
+			if (index(allowed, act) < 0)
+				return { ok: false, error: 'Unsupported action: ' + act };
+			fs.mkdir('/var/run/bcm6858-smarthub');
+			fs.writefile(CMD_FILE, act + '\n');
+			return { ok: true, action: act };
+		}
+	},
+
+	save_ble_device: {
+		args: {
+			mac: '',
+			name: '',
+			bindkey: '',
+			bridge_matter: false
+		},
+		call: function(req) {
+			let a = req.args || {};
+			let mac = uc(trim('' + (a.mac || '')));
+			if (!match(mac, /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/))
+				return { ok: false, error: 'MAC 格式无效 (示例 AA:BB:CC:DD:EE:FF)' };
+			let key = lc(replace(trim('' + (a.bindkey || '')), /[^0-9a-fA-F]/g, ''));
+			if (length(key) > 0 && length(key) != 32)
+				return { ok: false, error: 'MiBeacon bindkey 必须为空或 32 位十六进制字符' };
+
+			let sec = mac_to_section(mac);
+			let cur = uci.cursor();
+			cur.set('bcm6858_smarthub', sec, 'ble_device');
+			cur.set('bcm6858_smarthub', sec, 'mac', mac);
+			cur.set('bcm6858_smarthub', sec, 'name', trim('' + (a.name || mac)));
+			cur.set('bcm6858_smarthub', sec, 'bindkey', key);
+			cur.set('bcm6858_smarthub', sec, 'bridge_matter', a.bridge_matter ? '1' : '0');
+			cur.commit('bcm6858_smarthub');
+			system(['/etc/init.d/bcm6858-smarthub', 'restart']);
+			return { ok: true, mac };
+		}
+	},
+
+	delete_ble_device: {
+		args: { mac: '' },
+		call: function(req) {
+			let mac = uc(trim('' + ((req.args && req.args.mac) || '')));
+			let sec = mac_to_section(mac);
+			let cur = uci.cursor();
+			cur.delete('bcm6858_smarthub', sec);
+			cur.commit('bcm6858_smarthub');
+			system(['/etc/init.d/bcm6858-smarthub', 'restart']);
+			return { ok: true };
+		}
+	},
+
+	save_rule: {
+		args: {
+			id: '',
+			name: '',
+			enabled: true,
+			trigger: 'soc_temp_gt',
+			target_mac: '',
+			threshold: 80,
+			action: 'led_alarm_on',
+			cooldown_secs: 60
+		},
+		call: function(req) {
+			let a = req.args || {};
+			let id = replace(trim('' + (a.id || '')), /[^a-zA-Z0-9_]/g, '');
+			if (!length(id))
+				id = 'rule_' + time();
+			let cur = uci.cursor();
+			cur.set('bcm6858_smarthub', id, 'rule');
+			cur.set('bcm6858_smarthub', id, 'name', trim('' + (a.name || id)));
+			cur.set('bcm6858_smarthub', id, 'enabled', a.enabled ? '1' : '0');
+			cur.set('bcm6858_smarthub', id, 'trigger', trim('' + (a.trigger || 'soc_temp_gt')));
+			cur.set('bcm6858_smarthub', id, 'target_mac', uc(trim('' + (a.target_mac || ''))));
+			cur.set('bcm6858_smarthub', id, 'threshold', '' + (a.threshold != null ? a.threshold : 80));
+			cur.set('bcm6858_smarthub', id, 'action', trim('' + (a.action || 'led_alarm_on')));
+			cur.set('bcm6858_smarthub', id, 'cooldown_secs', '' + (int(a.cooldown_secs || 60)));
+			cur.commit('bcm6858_smarthub');
+			system(['/etc/init.d/bcm6858-smarthub', 'restart']);
+			return { ok: true, id };
+		}
+	},
+
+	delete_rule: {
+		args: { id: '' },
+		call: function(req) {
+			let id = replace(trim('' + ((req.args && req.args.id) || '')), /[^a-zA-Z0-9_]/g, '');
+			if (!length(id))
+				return { ok: false, error: 'Missing rule id' };
+			let cur = uci.cursor();
+			cur.delete('bcm6858_smarthub', id);
+			cur.commit('bcm6858_smarthub');
+			system(['/etc/init.d/bcm6858-smarthub', 'restart']);
+			return { ok: true };
+		}
+	},
+
+	zwave_probe: {
+		call: function() {
+			let cfg = load_uci_config();
+			if (cfg.zwave_ser2net_enabled) {
+				return {
+					ok: true,
+					result: {
+						present: !!fs.stat(cfg.zwave_device),
+						device: cfg.zwave_device,
+						version: 'ser2net TCP 透传运行中 (暂停透传后可直接探测)',
+						lib_type: 1,
+						lib_name: 'Static Controller (ser2net)',
+						ser2net_enabled: true,
+						ser2net_port: cfg.zwave_ser2net_port,
+						last_error: ''
+					}
+				};
+			}
+			let p = fs.popen('/usr/sbin/bcm6858-smarthub zwave-probe --device ' + cfg.zwave_device);
+			if (!p) return { ok: false, error: 'popen failed' };
+			let raw = trim(p.read('all') || '');
+			p.close();
+			try {
+				return { ok: true, result: json(raw) };
+			} catch (e) {
+				return { ok: false, error: raw || 'invalid probe output' };
+			}
+		}
+	}
+};
+
+return { 'luci.bcm6858-smarthub': methods };

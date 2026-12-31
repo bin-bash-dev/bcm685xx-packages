@@ -258,6 +258,58 @@ return view.extend({
 				]
 			];
 
+			if (res && res.is_6858) {
+				var wfo = res.wfo || {};
+				var weng = wfo.engine || {};
+				var rxq = res.rx_quads || {};
+				var fp10 = res.fp10g || {};
+				var aqm = res.qm_aqm || {};
+				var nf = res.netflow || {};
+				var tap = res.hw_tap || {};
+				rows.push(
+					[
+						'WFO Dual-Band BCM43684 (C8/C9)',
+						rui.pill(weng.enabled ? _('Active') : _('Standby'), weng.enabled ? 'ok' : ''),
+						_('%s TX').format(rui.fmtNum(weng.tx_offload_pkts || 0)),
+						_('%s RX').format(rui.fmtNum(weng.rx_offload_pkts || 0)),
+						String(weng.flowrings_total || 0) + ' FR',
+						'radios=' + (weng.radios_active || 0) + '/2 · fpm=' + (weng.fpm_pool_ok ? 'OK' : 'OFF') + ' · ctl_on_cpu=1'
+					],
+					[
+						'4-Quad RX DMA + 10G FP (C3/7/10/11/15)',
+						rui.pill((rxq.active_quads || 0) >= 4 ? _('4Q Active') : _('Standby'), (rxq.active_quads || 0) >= 4 ? 'ok' : ''),
+						_('%s RX').format(rui.fmtNum(rxq.total_pkts || 0)),
+						_('%s 10G').format(rui.fmtNum(fp10.total_pkts || 0)),
+						'0',
+						'mask=' + (rxq.mask_hex || '0x00') + ' · eth3=' + rui.fmtNum(fp10.eth3_pkts || 0) + ' · pon0=' + rui.fmtNum(fp10.pon0_pkts || 0)
+					],
+					[
+						'QM 288Q AQM / WRED (Core 12)',
+						rui.pill(aqm.active ? String(aqm.mode || 'codel').toUpperCase() : _('Standby'), aqm.active ? 'ok' : ''),
+						_('%s pkts').format(rui.fmtNum(aqm.pkts || 0)),
+						_('%s ECN').format(rui.fmtNum(aqm.ecn_marks || 0)),
+						rui.fmtNum(aqm.aqm_drops || 0),
+						'target=' + (aqm.target_us || 5000) + 'us · maxQ=' + (aqm.max_q_depth || 0) + ' · busiest=Q' + (aqm.busiest_q || 0)
+					],
+					[
+						'HW NetFlow + 1024-TCAM (Core 13)',
+						rui.pill(nf.active ? _('Online') : _('Standby'), nf.active ? 'ok' : ''),
+						_('%s hits').format(rui.fmtNum(nf.tcam_hits || 0)),
+						String(nf.active_flows || 0) + ' flows',
+						rui.fmtNum(nf.blocked || 0),
+						'rules=' + (nf.dns_rules || 0) + ' · dns=' + rui.fmtNum(nf.dns_hits || 0) + ' · sni=' + rui.fmtNum(nf.sni_hits || 0)
+					],
+					[
+						'HW Tap .pcap & Burst (Core 14)',
+						rui.pill(tap.tap_en ? _('Capturing') : (tap.active ? _('Armed') : _('Standby')), tap.tap_en ? 'ok' : ''),
+						_('%s cap').format(rui.fmtNum(tap.captured || 0)),
+						rui.fmtNum(tap.burst_peak_kbps || 0) + ' kbps',
+						rui.fmtNum(tap.ring_drops || 0),
+						'mask=' + (tap.port_mask || '0x0') + ' · bursts=' + (tap.burst_events || 0) + ' · thresh=' + (tap.burst_thresh_mbps || 0) + 'M'
+					]
+				);
+			}
+
 			dom.content(enginesSlot, rui.card(_('XRDP Silicon Accelerator Engines'), [
 				rui.table([
 					{ label: _('HW Block'), mono: true },

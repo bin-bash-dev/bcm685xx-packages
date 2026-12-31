@@ -1,0 +1,28 @@
+[package]
+name = "bcm6858-smarthub"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Pure open-source Rust Dual-Mode Smart Home Hub (Matter 1.4 Bridge/Device, BlueZ HCI MiBeacon/BTHome BLE Gateway, ZGM130S Z-Wave 700, Local Automation & HA MQTT) for Broadcom BCM68580 / Sony NSD-G3000T"
+
+[dependencies]
+rs-matter = { path = "../../rs-matter-upstream/rs-matter", features = ["async-io", "groups", "persistent-subscriptions", "max-groups-per-fabric-12", "max-group-keys-per-fabric-3", "max-group-endpoints-per-fabric-3", "max-sessions-32"] }
+embassy-time = { version = "0.5", features = ["std"] }
+embassy-time-queue-utils = { version = "0.3", features = ["generic-queue-64"] }
+aes = "0.9"
+ccm = { version = "0.6", default-features = false }
+futures-lite = "2"
+static_cell = "2"
+rand = { version = "0.10", features = ["std", "std_rng", "sys_rng", "thread_rng"] }
+log = "0.4"
+env_logger = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -11,7 +11,7 @@
 		},
 		"write": {
 			"ubus": {
-				"luci.bcm6856-rnr": [ "set_enabled", "set_feature", "apply", "selftest", "flush", "set_core_role", "core_action", "sleep_idle_cores", "set_bpcm_gate", "set_slic_reset", "set_cpu_freq", "set_fp_policy", "set_profile", "run_bench", "dpi_rule", "fdb_ctrl", "m2u_ctrl", "set_qos_policer", "cnpl_selftest", "hash_selftest", "tcam_set_enabled", "tcam_add_rule", "tcam_del_rule", "tcam_toggle_rule", "tcam_flush", "tcam_clear_hits", "tcam_selftest" ]
+				"luci.bcm6856-rnr": [ "set_enabled", "set_feature", "apply", "selftest", "flush", "set_core_role", "core_action", "sleep_idle_cores", "set_bpcm_gate", "set_slic_reset", "set_cpu_freq", "set_fp_policy", "set_profile", "run_bench", "dpi_rule", "fdb_ctrl", "m2u_ctrl", "set_qos_policer", "cnpl_selftest", "hash_selftest", "tcam_set_enabled", "tcam_add_rule", "tcam_del_rule", "tcam_toggle_rule", "tcam_flush", "tcam_clear_hits", "tcam_selftest", "wfo_ctrl", "qm_aqm_ctrl", "netflow_ctrl", "hw_tap_ctrl" ]
 			},
 			"uci": [ "bcm6856_rnr" ]
 		}

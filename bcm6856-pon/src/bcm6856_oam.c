@@ -126,8 +126,9 @@ bool oam_consume_dereg_request(struct oam_state *st)
 	return true;
 }
 
-bool oam_consume_churn_key(struct oam_state *st, uint8_t *llid_idx,
-			   uint8_t *key_idx, uint8_t key[3])
+bool oam_consume_enc_key(struct oam_state *st, uint8_t *llid_idx,
+			 uint8_t *key_idx, uint8_t *mode,
+			 uint8_t key[16], uint8_t *key_len)
 {
 	if (!st || !st->churn_key_pending)
 		return false;
@@ -135,9 +136,66 @@ bool oam_consume_churn_key(struct oam_state *st, uint8_t *llid_idx,
 		*llid_idx = st->churn_llid_idx;
 	if (key_idx)
 		*key_idx = st->last_churn_key_idx;
-	if (key)
-		memcpy(key, st->last_churn_key, 3);
+	if (mode)
+		*mode = st->enc_key_mode ? st->enc_key_mode : 3u;
+	if (key_len)
+		*key_len = st->enc_key_len ? st->enc_key_len : 3u;
+	if (key) {
+		memset(key, 0, 16);
+		memcpy(key, st->last_enc_key,
+		       (st->enc_key_len > 0 && st->enc_key_len <= 16u) ?
+		       st->enc_key_len : 3u);
+	}
 	st->churn_key_pending = false;
+	return true;
+}
+
+bool oam_consume_churn_key(struct oam_state *st, uint8_t *llid_idx,
+			   uint8_t *key_idx, uint8_t key[3])
+{
+	uint8_t tmp[16], m = 0, klen = 0;
+
+	if (!oam_consume_enc_key(st, llid_idx, key_idx, &m, tmp, &klen))
+		return false;
+	if (key)
+		memcpy(key, tmp, 3);
+	memset(tmp, 0, sizeof(tmp));
+	return true;
+}
+
+bool oam_consume_fec_update(struct oam_state *st, uint8_t *llid_idx,
+			    bool *enable)
+{
+	if (!st || !st->us_fec_pending)
+		return false;
+	if (llid_idx)
+		*llid_idx = st->us_fec_llid_idx;
+	if (enable)
+		*enable = st->us_fec_enabled;
+	st->us_fec_pending = false;
+	return true;
+}
+
+bool oam_consume_dba_update(struct oam_state *st, uint8_t *llid_idx,
+			    uint8_t *qsets, uint16_t *thresh)
+{
+	if (!st || !st->dba_sync_pending)
+		return false;
+	if (llid_idx)
+		*llid_idx = st->dba_llid_idx;
+	if (qsets)
+		*qsets = st->dba_qsets;
+	if (thresh)
+		*thresh = st->dba_thresh;
+	st->dba_sync_pending = false;
+	return true;
+}
+
+bool oam_consume_vlan_sync(struct oam_state *st)
+{
+	if (!st || !st->vlan_sync_pending)
+		return false;
+	st->vlan_sync_pending = false;
 	return true;
 }
 
@@ -177,6 +235,9 @@ static size_t finalize_oam_tx(struct oam_state *st, const uint8_t *pdu, size_t p
 		tx[13] = 0x09u;
 	}
 	memcpy(&tx[hdr_len], pdu, pdu_len);
+	/* Pack target 5-bit LLID index into OAMPDU flags[15:11] for kernel multi-LLID routing */
+	if (st->encap_eth && pdu_len >= 4u && st->last_rx_llid_idx > 0u)
+		tx[15] = (uint8_t)((tx[15] & 0x07u) | ((st->last_rx_llid_idx & 0x1Fu) << 3));
 	st->tx_frames++;
 	return total;
 }
@@ -671,6 +732,11 @@ static void handle_get_leaf(struct oam_state *st, uint32_t obj_inst,
 			append_var(out, pos, cap, branch, leaf, val, 15u);
 			return;
 		}
+		case 0x000Au: { /* CTC 3.0 Encryption Mode (1=Triple Churning, 2=AES-128) */
+			val[0] = st->aes128_mode ? 0x02u : 0x01u;
+			append_var(out, pos, cap, branch, leaf, val, 1u);
+			return;
+		}
 		case 0x000Cu: { /* ONU Capabilities-3: {0x01, 0x00, llid_count >= 1} */
 			val[0] = 0x01u;
 			val[1] = 0x00u;
@@ -784,8 +850,15 @@ static void handle_get_leaf(struct oam_state *st, uint32_t obj_inst,
 	}
 
 	if (branch == 0x07u) {
-		/* IEEE 802.3 standard attributes (e.g. aPhyAdminState = 2 enabled) */
-		pon_put_be32(val, 2u);
+		/* IEEE 802.3 Clause 30 standard attributes */
+		if (leaf == 0x0139u) { /* aFECAbility: 2 = supported */
+			pon_put_be32(val, 2u);
+		} else if (leaf == 0x013Au) { /* aFECmode: 2 = enabled, 3 = disabled */
+			pon_put_be32(val, st->us_fec_enabled ? 2u : 3u);
+		} else {
+			/* e.g. aPhyAdminState = 2 (enabled) */
+			pon_put_be32(val, 2u);
+		}
 		append_var(out, pos, cap, branch, leaf, val, 4u);
 		return;
 	}
@@ -943,7 +1016,10 @@ static size_t handle_ctc_set(struct oam_state *st, const uint8_t oui[3],
 			saw_eligible_set = true;
 
 		if (branch == 0xC7u) {
-			if (leaf == 0x0021u) {
+			if (leaf == 0x000Au && val && vlen >= 1u) {
+				/* CTC 3.0 Encryption Mode: 2=AES-128, 1=Triple Churning */
+				st->aes128_mode = (val[0] == 0x02u);
+			} else if (leaf == 0x0021u) {
 				if (!val || vlen < 1u) {
 					append_var(pdu, &out_pos, sizeof(pdu) - 1u,
 						   branch, leaf, NULL, 0x86u);
@@ -962,6 +1038,7 @@ static size_t handle_ctc_set(struct oam_state *st, const uint8_t oui[3],
 						v->pvid = (uint16_t)(pon_get_be32(&val[1]) & 0x0FFFu);
 					else if (v->mode == 0u)
 						v->pvid = 0;
+					st->vlan_sync_pending = true;
 				}
 			} else if (leaf == 0x0041u && val && vlen >= 1u) {
 				struct oam_mcast_cfg *m = find_or_alloc_mcast(st, obj_inst, true);
@@ -1015,8 +1092,21 @@ static size_t handle_ctc_set(struct oam_state *st, const uint8_t oui[3],
 			continue;
 		}
 
-		/* IEEE 802.3 standard CTC SET branches 0x07 / 0x09 -> fake 0x80 SETOK */
+		/* IEEE 802.3 standard CTC SET branches 0x07 / 0x09 */
 		if (branch == 0x07u || branch == 0x09u) {
+			if (branch == 0x07u && leaf == 0x013Au && val && vlen >= 1u) {
+				/* aFECmode: 4B BE32 (2=enable, 3=disable) or 1B (1/2=enable, 0/3=disable) */
+				uint32_t fv = (vlen >= 4u) ? pon_get_be32(val) : (uint32_t)val[0];
+				bool en = (fv == 2u || fv == 1u);
+
+				st->us_fec_enabled = en;
+				st->us_fec_llid_idx = st->last_rx_llid_idx;
+				st->us_fec_pending = true;
+				st->fec_updates++;
+				oam_emit_event(st, "info", "oam_us_fec",
+					       en ? "OLT enabled EPON US FEC (0x07/0x013A)"
+						  : "OLT disabled EPON US FEC (0x07/0x013A)");
+			}
 			append_var(pdu, &out_pos, sizeof(pdu) - 1u, branch, leaf, NULL, 0x80u);
 			continue;
 		}
@@ -1050,17 +1140,39 @@ static size_t handle_ctc_churning(struct oam_state *st, const uint8_t oui[3],
 				  const uint8_t *body, size_t body_len,
 				  uint8_t *tx, size_t tx_cap)
 {
-	uint8_t pdu[64];
+	uint8_t pdu[80];
 	size_t pos = 0, i;
+	bool is_aes128;
+	uint8_t reply_code;
 
-	if (body_len < 2u || body[0] != 0x00u)
+	if (body_len < 2u || (body[0] != 0x00u && body[0] != 0x02u))
 		return 0;
 
-	st->last_churn_key_idx = body[1];
-	pon_random_bytes(st->last_churn_key, 3);
-	for (i = 0; i < 3; i++) {
-		if (st->last_churn_key[i] == 0)
-			st->last_churn_key[i] = (uint8_t)(0xA1u + i);
+	/*
+	 * Support both standard CTC 2.1/3.0 Triple Churning (0x00 -> 0x01, 3B key)
+	 * and CTC 3.0 / 10G-EPON AES-128 key exchange (0x02 -> 0x03 or aes128_mode
+	 * / explicit 16B key_len request -> 16B key).
+	 */
+	is_aes128 = (body[0] == 0x02u) || st->aes128_mode ||
+		    (body_len >= 3u && body[2] == 16u);
+	reply_code = (body[0] == 0x02u) ? 0x03u : 0x01u;
+
+	st->last_churn_key_idx = body[1] & 0x01u;
+	memset(st->last_enc_key, 0, sizeof(st->last_enc_key));
+	if (is_aes128) {
+		pon_random_bytes(st->last_enc_key, 16u);
+		memcpy(st->last_churn_key, st->last_enc_key, 3u);
+		st->enc_key_mode = 1u; /* IEEE/CTC 10G-EPON AES-128 */
+		st->enc_key_len = 16u;
+	} else {
+		pon_random_bytes(st->last_churn_key, 3u);
+		for (i = 0; i < 3u; i++) {
+			if (st->last_churn_key[i] == 0)
+				st->last_churn_key[i] = (uint8_t)(0xA1u + i);
+		}
+		memcpy(st->last_enc_key, st->last_churn_key, 3u);
+		st->enc_key_mode = 3u; /* CTC Triple Churning */
+		st->enc_key_len = 3u;
 	}
 	st->churn_llid_idx = st->last_rx_llid_idx;
 	st->churn_key_pending = true;
@@ -1072,9 +1184,10 @@ static size_t handle_ctc_churning(struct oam_state *st, const uint8_t oui[3],
 	pdu[pos++] = OAM_CODE_ORG_SPEC;
 	memcpy(&pdu[pos], oui, 3); pos += 3;
 	pdu[pos++] = CTC_OP_CHURNING;
-	pdu[pos++] = 0x01u; /* New Churning Key Reply */
-	pdu[pos++] = st->last_churn_key_idx;
-	memcpy(&pdu[pos], st->last_churn_key, 3); pos += 3;
+	pdu[pos++] = reply_code;
+	pdu[pos++] = body[1];
+	memcpy(&pdu[pos], st->last_enc_key, st->enc_key_len);
+	pos += st->enc_key_len;
 	return finalize_oam_tx(st, pdu, pos, OAM_MIN_FRAME_LEN, tx, tx_cap);
 }
 
@@ -1111,6 +1224,8 @@ static size_t handle_ctc_dba(struct oam_state *st, const uint8_t oui[3],
 			st->dba_qsets = body[1];
 		if (body_len >= 5u)
 			st->dba_thresh = pon_get_be16(&body[3]);
+		st->dba_llid_idx = st->last_rx_llid_idx;
+		st->dba_sync_pending = true;
 		st->dba_updates++;
 		pdu[pos++] = 0x03u;
 		pdu[pos++] = 0x01u; /* ACK */

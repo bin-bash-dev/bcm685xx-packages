@@ -137,7 +137,7 @@ static const struct bcm685xx_rnr_soc_data bcm6858_rnr_soc_data = {
 	.hash_aging_words = BCM6858_HASH_AGING_WORDS,
 	.hash_ctx_bytes = BCM6858_HASH_CTX_BYTES,
 	.hash_tbl_size_code = 7U,
-	.hash_cam_ctx_base = 0x0f00U,
+	.hash_cam_ctx_base = 0x0c00U,	/* 6144/2 = 3072; 3072 + 64*3 = 3264 (0x0cbf max, 19584 B) */
 	.cnpl_sram_words = BCM6858_CNPL_SRAM_WORDS,
 	.cnpl_has_col_awr_en = false,
 	.qm_queues = BCM6858_QM_QUEUES,
@@ -1019,6 +1019,11 @@ static bool bcm6856_dev_resolves_to_rcu(struct net_device *cand,
 	return false;
 }
 
+static int bcm6858_wfo_lookup_egress_sta(u32 radio_id, const u8 *dmac,
+					 u8 *fr_slot_out, u8 *ifidx_out);
+static void bcm6858_wfo_sync_smac_mirror(struct bcm6856_rnr_dev *rnr,
+					 u8 smac_idx, const u8 *mac);
+
 #define BCM6856_SUPPORTED_DISSECTOR_KEYS \
 	(BIT_ULL(FLOW_DISSECTOR_KEY_CONTROL) | \
 	 BIT_ULL(FLOW_DISSECTOR_KEY_BASIC) | \
@@ -1070,8 +1075,16 @@ static int bcm6856_flow_build_key(struct bcm6856_rnr_dev *rnr,
 		}
 	}
 
-	if (bcm6856_resolve_egress_port(rnr, dev, &src_port) || src_port >= 7U)
-		return -EOPNOTSUPP;
+	if (bcm6856_resolve_egress_port(rnr, dev, &src_port) || src_port >= 7U) {
+		u32 rid = 0;
+
+		if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 &&
+		    !bcm6858_wfo_netdev_radio_id(dev, &rid) &&
+		    rid < BCM6858_WFO_MAX_RADIOS)
+			src_port = (u8)(8U + rid);
+		else
+			return -EOPNOTSUPP;
+	}
 	e->in_ifindex = dev->ifindex;
 	e->ingress_port = src_port;
 
@@ -1532,8 +1545,17 @@ static int bcm6856_flow_replace(struct bcm6856_rnr_dev *rnr,
 			ret = bcm6856_resolve_egress_port(rnr, act->dev,
 							  &e->egress_port);
 			if (ret) {
-				ret = -EOPNOTSUPP;
-				goto err_free;
+				u32 rid = 0;
+
+				if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 &&
+				    !bcm6858_wfo_netdev_radio_id(act->dev, &rid) &&
+				    rid < BCM6858_WFO_MAX_RADIOS) {
+					e->egress_port = (u8)(8U + rid);
+					ret = 0;
+				} else {
+					ret = -EOPNOTSUPP;
+					goto err_free;
+				}
 			}
 			/*
 			 * Bridge VLAN sub-interface redirect (e.g. pon0.xx / ethX.yy):
@@ -1740,6 +1762,24 @@ static int bcm6856_flow_replace(struct bcm6856_rnr_dev *rnr,
 	}
 
 	if (e->egress_port >= 7U) {
+		if (!(rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 &&
+		      (e->egress_port == 8U || e->egress_port == 9U))) {
+			ret = -EOPNOTSUPP;
+			goto err_free;
+		}
+		if (!e->has_dmac_mangle ||
+		    (e->res_flags & (BCM6856_RES_VLAN_PUSH | BCM6856_RES_PPPOE_PUSH))) {
+			ret = -EOPNOTSUPP;
+			goto err_free;
+		}
+	}
+
+	/* Upstream WFO ingress (ports 8/9) fastpath handles untagged IPv4 -> wired 0..6 */
+	if (e->ingress_port >= 8U &&
+	    (e->is_ipv6 || e->in_vlan_id || e->in_pppoe_sid ||
+	     e->egress_port >= 7U ||
+	     (e->res_flags & (BCM6856_RES_VLAN_PUSH | BCM6856_RES_VLAN_POP |
+			      BCM6856_RES_PPPOE_PUSH)))) {
 		ret = -EOPNOTSUPP;
 		goto err_free;
 	}
@@ -1767,7 +1807,7 @@ static int bcm6856_flow_replace(struct bcm6856_rnr_dev *rnr,
 		memcpy(e->new_dmac, &eth_hdr[0], ETH_ALEN);
 		e->res_flags |= BCM6856_RES_MANGLE_DMAC;
 	}
-	smac_idx = e->egress_port;
+	smac_idx = (e->egress_port < 7U) ? e->egress_port : 0U;
 	if (e->has_smac_mangle) {
 		memcpy(e->new_smac, &eth_hdr[6], ETH_ALEN);
 		e->res_flags |= BCM6856_RES_MANGLE_SMAC;
@@ -1776,9 +1816,23 @@ static int bcm6856_flow_replace(struct bcm6856_rnr_dev *rnr,
 			goto err_free;
 		e->smac_idx = smac_idx;
 		e->has_smac_idx = true;
+		if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858)
+			bcm6858_wfo_sync_smac_mirror(rnr, smac_idx, e->new_smac);
 	}
-	/* Allocate Core 0 ENCAP_TBL slot (0..15) for 802.1Q VLAN / PPPoE push */
-	{
+	/* Pack WFO egress STA (ifidx<<4 | fr_slot) or Core 0 ENCAP_TBL slot into res.data[31] */
+	if (e->egress_port == 8U || e->egress_port == 9U) {
+		u8 fr_slot = 0, ifidx = 0;
+
+		ret = bcm6858_wfo_lookup_egress_sta(e->egress_port - 8U,
+						    e->new_dmac, &fr_slot,
+						    &ifidx);
+		if (ret) {
+			ret = -EOPNOTSUPP;
+			goto err_free;
+		}
+		e->res_flags |= BCM6856_RES_WFO_EGRESS;
+		res.data[31] = (u8)((ifidx << 4) | (fr_slot & 0x0fU));
+	} else {
 		u8 encap_idx = 0;
 
 		if (e->res_flags & (BCM6856_RES_VLAN_PUSH | BCM6856_RES_PPPOE_PUSH)) {
@@ -1853,6 +1907,10 @@ static int bcm6856_flow_replace(struct bcm6856_rnr_dev *rnr,
 	else
 		rnr->active_flows_v4++;
 	rnr->flows_added++;
+	if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 && !e->is_ipv6)
+		bcm6858_xrdp_push_netflow_flow(e->ip_proto, e->saddr4,
+					       e->daddr4, e->sport, e->dport,
+					       64U, BIT(31));
 	return 0;
 
 err_free:
@@ -2823,6 +2881,11 @@ static void rnr_wmb_read_bytes(struct bcm6856_rnr_dev *rnr, u32 core,
 				   dst + i);
 }
 
+#include "bcm6858_quad3_engine.h"
+
+static int bcm6858_wfo_set_enable_locked(struct bcm6856_rnr_dev *rnr,
+					 int radio_sel, bool enable);
+
 static void bcm6856_worker_probe_cores(struct bcm6856_rnr_dev *rnr)
 {
 	u32 c, j;
@@ -2872,8 +2935,9 @@ static void bcm6856_worker_probe_cores(struct bcm6856_rnr_dev *rnr)
 
 static void bcm6856_worker_halt_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 {
+	bool is_6858 = (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858);
 	void __iomem *regs;
-	int tries;
+	int tries, stable = 0, need = is_6858 ? 3 : 1;
 
 	if (core == 0 || core >= rnr->soc->num_cores || !rnr->rnr_regs)
 		return;
@@ -2883,14 +2947,33 @@ static void bcm6856_worker_halt_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 	}
 	regs = rnr_core_regs(rnr, core);
 	if (readl(regs + RNR_GLOBAL_CTRL) & RNR_GLOBAL_CTRL_EN) {
+		/*
+		 * Request cooperative timer-free park (ctx_sleep mode 7) on
+		 * BCM68580 DDR-IPC workers BEFORE halting RNR_GLOBAL_CTRL.
+		 * Require 3 consecutive IDLE_NO_TASK samples (30 us > 2 us
+		 * hardware sleep timer) so no timer wakeup can start a
+		 * blocking UBUS4 dma_rd.imm mid-halt!
+		 */
+		if (is_6858 && rnr->rnr_workers) {
+			rnr_wmb_write(rnr, core, RNR_WMB_QUIESCE, 1U);
+			wmb();
+		}
 		for (tries = 0; tries < 500; tries++) {
-			if (readl(regs + RNR_PROFILING_STS) & RNR_PROF_IDLE_NO_TASK)
-				break;
+			if (readl(regs + RNR_PROFILING_STS) & RNR_PROF_IDLE_NO_TASK) {
+				if (++stable >= need)
+					break;
+			} else {
+				stable = 0;
+			}
 			udelay(10);
 		}
 	}
 	writel(rnr->soc->rnr_ctrl_halt, regs + RNR_GLOBAL_CTRL);
 	(void)readl(regs + RNR_GLOBAL_CTRL);
+	if (is_6858 && rnr->rnr_workers) {
+		rnr_wmb_write(rnr, core, RNR_WMB_QUIESCE, 0U);
+		wmb();
+	}
 	rnr->cores[core].util_permille = 0;
 }
 
@@ -2898,9 +2981,10 @@ static void bcm6856_worker_halt_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 static int bcm6856_worker_pause_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 				       bool *was_en_out)
 {
+	bool is_6858 = (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858);
 	void __iomem *regs;
 	u32 ctrl;
-	int tries;
+	int tries, stable = 0, need = is_6858 ? 3 : 1;
 
 	*was_en_out = false;
 	if (core == 0 || core >= rnr->soc->num_cores || !rnr->rnr_regs)
@@ -2911,16 +2995,30 @@ static int bcm6856_worker_pause_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	ctrl = readl(regs + RNR_GLOBAL_CTRL);
 	if (!(ctrl & RNR_GLOBAL_CTRL_EN))
 		return 0;
+	if (is_6858 && rnr->rnr_workers) {
+		rnr_wmb_write(rnr, core, RNR_WMB_QUIESCE, 1U);
+		wmb();
+	}
 	for (tries = 0; tries < 200; tries++) {
 		if (readl(regs + RNR_PROFILING_STS) & RNR_PROF_IDLE_NO_TASK) {
-			writel(ctrl & ~RNR_GLOBAL_CTRL_EN, regs + RNR_GLOBAL_CTRL);
-			(void)readl(regs + RNR_GLOBAL_CTRL);
-			*was_en_out = true;
-			return 0;
+			if (++stable >= need) {
+				writel(ctrl & ~RNR_GLOBAL_CTRL_EN, regs + RNR_GLOBAL_CTRL);
+				(void)readl(regs + RNR_GLOBAL_CTRL);
+				*was_en_out = true;
+				return 0;
+			}
+		} else {
+			stable = 0;
 		}
 		udelay(10);
 	}
-	/* Never force-halt mid-DMA; report -EBUSY to caller */
+	/* Never force-halt mid-DMA; clear quiesce and report -EBUSY to caller */
+	if (is_6858 && rnr->rnr_workers) {
+		rnr_wmb_write(rnr, core, RNR_WMB_QUIESCE, 0U);
+		wmb();
+		writel(0U, regs + RNR_CPU_WAKEUP);
+		wmb();
+	}
 	return -EBUSY;
 }
 
@@ -2933,6 +3031,10 @@ static void bcm6856_worker_resume_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		return;
 	if (!bcm6856_xrdp_rnr_is_powered(core))
 		return;
+	if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 && rnr->rnr_workers) {
+		rnr_wmb_write(rnr, core, RNR_WMB_QUIESCE, 0U);
+		wmb();
+	}
 	regs = rnr_core_regs(rnr, core);
 	writel(rnr->soc->rnr_ctrl_run, regs + RNR_GLOBAL_CTRL);
 	(void)readl(regs + RNR_GLOBAL_CTRL);
@@ -3016,6 +3118,12 @@ static int bcm6856_worker_load_fw_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 	/* Thread 0 entry byte PC = 0x0080 (word 0x20) in r16 */
 	writel((__force u32)cpu_to_be32(0x00800000U),
 	       cntxt + (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 ? 0x28U : 0x20U));
+	/* On BCM68580, park Threads 1..15 at vec_idle (0x0010) to safely absorb BBH_TX wakeups */
+	if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858) {
+		for (i = 1U; i < 16U; i++)
+			writel_relaxed((__force u32)cpu_to_be32(0x00100000U),
+				       cntxt + i * 0x80U + 0x28U);
+	}
 	wmb();
 
 	rnr->cores[core].fw_loaded = true;
@@ -3059,27 +3167,92 @@ static void bcm6856_worker_reclaim_rx_sbpm_locked(struct bcm6856_rnr_dev *rnr,
 	u32 cnt = 0, i, j, seq = 0, freed = 0;
 	int tries;
 
-	if ((core != 3U && core != 7U) || !rnr->rnr_workers || !rnr->rnr_regs)
+	if ((core != 3U && core != 7U && core != 11U && core != 15U) ||
+	    core >= rnr->soc->num_cores || !rnr->rnr_workers || !rnr->rnr_regs)
 		return;
 	if (!bcm6856_xrdp_rnr_is_powered(core) || !rnr->cores[core].fw_loaded)
 		return;
 
 	if (core == 3U) {
-		/* Walk RXD_IN_RING (64 x 16B @ 0x1200) & RXD_Q1_IN_RING (64 x 16B @ 0x1600) */
-		static const u32 rings[2] = { RNR_WMB_RXD_IN_RING, RNR_WMB_RXD_Q1_IN_RING };
-		u32 r;
+		/* Walk Core 3 ingress rings: Q0/Q1 SRAM on 68560, Q0..Q3 DDR IPC on 68580 */
+		if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 && rnr->ipc_ddr_va) {
+			u32 r;
 
-		for (r = 0; r < ARRAY_SIZE(rings); r++) {
-			for (i = 0; i < 64U && cnt < ARRAY_SIZE(bns); i++) {
-				u32 off = rings[r] + i * 16U;
-				u32 w1 = rnr_wmb_read(rnr, 3U, off + 12U);
-				u32 w0, bn;
+			dma_rmb();
+			for (r = 0; r < 4U; r++) {
+				for (i = 0; i < 64U && cnt < ARRAY_SIZE(bns); i++) {
+					u8 *sl = (u8 *)rnr->ipc_ddr_va + (r << 10) + (i << 4);
+					u32 w1 = get_unaligned_be32(sl + 12U);
+					u32 w0, bn;
+					bool dup = false;
+
+					if (!w1)
+						continue;
+					w0 = get_unaligned_be32(sl + 0U);
+					memset(sl, 0, 16U);
+					bn = (w0 >> 14) & 0x3fffU;
+					if (bn >= 0x3fffU)
+						continue;
+					for (j = 0; j < cnt; j++) {
+						if (bns[j] == bn) {
+							dup = true;
+							break;
+						}
+					}
+					if (!dup)
+						bns[cnt++] = bn;
+				}
+			}
+			dma_wmb();
+		} else {
+			static const u32 rings[2] = {
+				RNR_WMB_RXD_IN_RING, RNR_WMB_RXD_Q1_IN_RING,
+			};
+			u32 r;
+
+			for (r = 0; r < 2U; r++) {
+				for (i = 0; i < 64U && cnt < ARRAY_SIZE(bns); i++) {
+					u32 off = rings[r] + i * 16U;
+					u32 w1 = rnr_wmb_read(rnr, 3U, off + 12U);
+					u32 w0, bn;
+					bool dup = false;
+
+					if (!w1)
+						continue;
+					w0 = rnr_wmb_read(rnr, 3U, off + 0U);
+					bn = (w0 >> 14) & 0x3fffU;
+					if (bn >= 0x3fffU)
+						continue;
+					for (j = 0; j < cnt; j++) {
+						if (bns[j] == bn) {
+							dup = true;
+							break;
+						}
+					}
+					if (!dup)
+						bns[cnt++] = bn;
+				}
+			}
+		}
+	} else {
+		/* Walk Core 7/11/15 JOB_RING (128 x 64B): DDR IPC on 68580, SRAM on 68560 */
+		if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 && rnr->ipc_ddr_va) {
+			u32 joff = (core == 7U) ? BCM6858_IPC_C7_JOB_OFF :
+				   (core == 11U) ? BCM6858_IPC_C11_JOB_OFF :
+						   BCM6858_IPC_C15_JOB_OFF;
+
+			dma_rmb();
+			for (i = 0; i < 128U && cnt < ARRAY_SIZE(bns); i++) {
+				u8 *sl = (u8 *)rnr->ipc_ddr_va + joff + (i << 6);
+				u32 w1 = get_unaligned_be32(sl + 44U);
+				u32 bn0_w, bn;
 				bool dup = false;
 
 				if (!w1)
 					continue;
-				w0 = rnr_wmb_read(rnr, 3U, off + 0U);
-				bn = (w0 >> 14) & 0x3fffU;
+				bn0_w = get_unaligned_be32(sl + 4U);
+				memset(sl, 0, 64U);
+				bn = (bn0_w >> 16) & 0x3fffU;
 				if (bn >= 0x3fffU)
 					continue;
 				for (j = 0; j < cnt; j++) {
@@ -3091,29 +3264,29 @@ static void bcm6856_worker_reclaim_rx_sbpm_locked(struct bcm6856_rnr_dev *rnr,
 				if (!dup)
 					bns[cnt++] = bn;
 			}
-		}
-	} else {
-		/* Walk Core 7 C7_JOB_RING (128 x 64B @ 0x1200): +44=W1_owner, +4[31:16]=bn[0] */
-		for (i = 0; i < 128U && cnt < ARRAY_SIZE(bns); i++) {
-			u32 off = RNR_WMB_C7_JOB_RING + i * 64U;
-			u32 w1 = rnr_wmb_read(rnr, 7U, off + 44U);
-			u32 bn0_w, bn;
-			bool dup = false;
+			dma_wmb();
+		} else {
+			for (i = 0; i < 128U && cnt < ARRAY_SIZE(bns); i++) {
+				u32 off = RNR_WMB_C7_JOB_RING + i * 64U;
+				u32 w1 = rnr_wmb_read(rnr, core, off + 44U);
+				u32 bn0_w, bn;
+				bool dup = false;
 
-			if (!w1)
-				continue;
-			bn0_w = rnr_wmb_read(rnr, 7U, off + 4U);
-			bn = (bn0_w >> 16) & 0x3fffU;
-			if (bn >= 0x3fffU)
-				continue;
-			for (j = 0; j < cnt; j++) {
-				if (bns[j] == bn) {
-					dup = true;
-					break;
+				if (!w1)
+					continue;
+				bn0_w = rnr_wmb_read(rnr, core, off + 4U);
+				bn = (bn0_w >> 16) & 0x3fffU;
+				if (bn >= 0x3fffU)
+					continue;
+				for (j = 0; j < cnt; j++) {
+					if (bns[j] == bn) {
+						dup = true;
+						break;
+					}
 				}
+				if (!dup)
+					bns[cnt++] = bn;
 			}
-			if (!dup)
-				bns[cnt++] = bn;
 		}
 	}
 
@@ -3161,9 +3334,10 @@ static void bcm6856_worker_detach_role_locked(struct bcm6856_rnr_dev *rnr, u32 c
 
 		rnr->dispatch_mask &= ~BIT(1);
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
+		/* Let Core 1 drain any in-flight Core 0 -> Core 1 FP TX slots while Q2RNR=3 */
+		usleep_range(500, 1000);
 		bcm6856_xrdp_set_tx_core(false, NULL, NULL);
-		usleep_range(1500, 2000);
-		/* Halt Core 1 BEFORE reclaiming stranded FPM/SBPM tokens (zero double-free!) */
+		/* Quiesce & halt Core 1 BEFORE reclaiming stranded FPM/SBPM tokens */
 		bcm6856_worker_halt_locked(rnr, 1);
 		if (bcm6856_xrdp_rnr_is_powered(1))
 			bcm6856_xrdp_reclaim_tx_core(c1_mem);
@@ -3171,14 +3345,22 @@ static void bcm6856_worker_detach_role_locked(struct bcm6856_rnr_dev *rnr, u32 c
 		bcm6856_xrdp_set_dpi_core(false, NULL, NULL, NULL, 0);
 		usleep_range(200, 500);
 	} else if (old == BCM6856_ROLE_RX_DMA && core == 3) {
-		/* Core 7 RX RSS depends on Core 3: detach, halt, & reclaim Core 7 FIRST! */
-		if (rnr->cores[7].role == BCM6856_ROLE_RX_RSS) {
-			bcm6856_worker_detach_role_locked(rnr, 7U);
-			rnr->cores[7].role = BCM6856_ROLE_IDLE;
-			rnr->cores[7].fw_loaded = false;
-			bcm6856_worker_set_bpcm_power(rnr, 7U, false);
+		/* Cores 7/11/15 RX RSS depend on Core 3: detach, halt, & reclaim peers FIRST! */
+		static const u32 rss_cores[3] = { 7U, 11U, 15U };
+		u32 ri;
+
+		for (ri = 0; ri < ARRAY_SIZE(rss_cores); ri++) {
+			u32 rc = rss_cores[ri];
+
+			if (rc < rnr->soc->num_cores &&
+			    rnr->cores[rc].role == BCM6856_ROLE_RX_RSS) {
+				bcm6856_worker_detach_role_locked(rnr, rc);
+				rnr->cores[rc].role = BCM6856_ROLE_IDLE;
+				rnr->cores[rc].fw_loaded = false;
+				bcm6856_worker_set_bpcm_power(rnr, rc, false);
+			}
 		}
-		rnr->dispatch_mask &= ~(BIT(3) | BIT(7));
+		rnr->dispatch_mask &= ~(BIT(3) | BIT(7) | BIT(11) | BIT(15));
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
 		usleep_range(1500, 2000);
 		bcm6856_xrdp_set_rx_dma_core(false, NULL, NULL, NULL, 0);
@@ -3197,13 +3379,40 @@ static void bcm6856_worker_detach_role_locked(struct bcm6856_rnr_dev *rnr, u32 c
 		rnr->dispatch_mask &= ~BIT(6);
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
 		usleep_range(200, 500);
-	} else if (old == BCM6856_ROLE_RX_RSS && core == 7) {
-		rnr->dispatch_mask &= ~BIT(7);
+	} else if (old == BCM6856_ROLE_RX_RSS &&
+		   (core == 7 || core == 11 || core == 15)) {
+		u8 q_idx = (core == 7U) ? 1U : (core == 11U) ? 2U : 3U;
+
+		rnr->dispatch_mask &= ~BIT(core);
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
+		if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 &&
+		    rnr->cores[3].role == BCM6856_ROLE_RX_DMA &&
+		    bcm6856_xrdp_rnr_is_powered(3)) {
+			u32 peer_mask = rnr_wmb_read(rnr, 3U, RNR_WMB_CFG2);
+
+			peer_mask = (peer_mask & ~BIT(q_idx)) | BIT(0);
+			rnr_wmb_write(rnr, 3U, RNR_WMB_CFG2, peer_mask);
+			wmb();
+		}
 		usleep_range(1500, 2000);
-		bcm6856_xrdp_set_rx_rss_core(false, NULL, NULL, NULL, 0);
-		bcm6856_worker_halt_locked(rnr, 7U);
-		bcm6856_worker_reclaim_rx_sbpm_locked(rnr, 7U);
+		bcm6856_xrdp_set_rx_rss_quad(q_idx, false, NULL, NULL, NULL, 0);
+		bcm6856_worker_halt_locked(rnr, core);
+		bcm6856_worker_reclaim_rx_sbpm_locked(rnr, core);
+	} else if (old == BCM6858_ROLE_FP_10G && core == 10) {
+		rnr->dispatch_mask &= ~BIT(10);
+		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
+		usleep_range(500, 1000);
+		bcm6858_xrdp_set_fp10g_core(false, NULL, NULL);
+	} else if (old == BCM6858_ROLE_NETFLOW_FILTER && core == 13) {
+		bcm6858_xrdp_set_netflow_core(false, NULL, NULL);
+		usleep_range(200, 500);
+	} else if (old == BCM6858_ROLE_HW_TAP && core == 14) {
+		bcm6858_xrdp_set_hw_tap_core(false, NULL, NULL, 0U);
+		usleep_range(200, 500);
+	} else if ((old == BCM6858_ROLE_WFO_5G && core == 8) ||
+		   (old == BCM6858_ROLE_WFO_2G && core == 9)) {
+		(void)bcm6858_wfo_set_enable_locked(rnr, (core == 8U) ? 0 : 1,
+						    false);
 	}
 }
 
@@ -3283,7 +3492,7 @@ static int bcm6856_worker_set_bpcm_power(struct bcm6856_rnr_dev *rnr,
 static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core, u8 role)
 {
 	void __iomem *mem, *wakeup;
-	bool c7_was_rss = false;
+	bool c7_was_rss = false, c11_was_rss = false, c15_was_rss = false;
 	int ret;
 
 	if (core == 0 || core >= rnr->soc->num_cores)
@@ -3326,23 +3535,46 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		    (!rnr->dpi_ring_va || !rnr->dpi_ring_pa))
 			return -ENOMEM;
 		if (role == BCM6856_ROLE_RX_DMA &&
-		    (!rnr->rxd_buf_va || !rnr->rxd_buf_pa))
+		    (!rnr->rxd_buf_va || !rnr->rxd_buf_pa ||
+		     (is_6858 && (!rnr->ipc_ddr_va || !rnr->ipc_ddr_pa))))
 			return -ENOMEM;
-		if (role == BCM6856_ROLE_RX_RSS && core == 7) {
-			if (!rnr->rxd7_buf_va || !rnr->rxd7_buf_pa)
+		if (is_6858 &&
+		    (role == BCM6856_ROLE_TX_QOS || role == BCM6856_ROLE_DOS_SHIELD ||
+		     role == BCM6856_ROLE_M2U_TUNNEL || role == BCM6858_ROLE_FP_10G) &&
+		    (!rnr->ipc_ddr_va || !rnr->ipc_ddr_pa))
+			return -ENOMEM;
+		if (role == BCM6856_ROLE_RX_RSS &&
+		    (core == 7 || core == 11 || core == 15)) {
+			void *qva = (core == 7) ? rnr->rxd7_buf_va :
+				    (core == 11) ? rnr->rxd11_buf_va :
+						   rnr->rxd15_buf_va;
+			dma_addr_t qpa = (core == 7) ? rnr->rxd7_buf_pa :
+					 (core == 11) ? rnr->rxd11_buf_pa :
+							rnr->rxd15_buf_pa;
+
+			if (!qva || !qpa ||
+			    (is_6858 && (!rnr->ipc_ddr_va || !rnr->ipc_ddr_pa)))
 				return -ENOMEM;
 			if (rnr->cores[3].role != BCM6856_ROLE_RX_DMA ||
 			    !bcm6856_xrdp_rnr_is_powered(3)) {
 				dev_warn(rnr->dev,
-					 "Core 7 rx_dma_rss requires Core 3 rx_dma_engine active\n");
+					 "Core %u rx_dma_rss requires Core 3 rx_dma_engine active\n",
+					 core);
 				return -EINVAL;
 			}
 		}
 	}
 
-	if (core == 3 && role == BCM6856_ROLE_RX_DMA &&
-	    rnr->cores[7].role == BCM6856_ROLE_RX_RSS)
-		c7_was_rss = true;
+	if (core == 3 && role == BCM6856_ROLE_RX_DMA) {
+		if (rnr->cores[7].role == BCM6856_ROLE_RX_RSS)
+			c7_was_rss = true;
+		if (rnr->soc->num_cores > 11U &&
+		    rnr->cores[11].role == BCM6856_ROLE_RX_RSS)
+			c11_was_rss = true;
+		if (rnr->soc->num_cores > 15U &&
+		    rnr->cores[15].role == BCM6856_ROLE_RX_RSS)
+			c15_was_rss = true;
+	}
 
 	/* Detach previous datapath wiring cleanly */
 	bcm6856_worker_detach_role_locked(rnr, core);
@@ -3379,6 +3611,7 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	rnr_wmb_write(rnr, core, RNR_WMB_MAGIC, RNR_WMB_MAGIC_RUN);
 
 	if (role == BCM6856_ROLE_TX_QOS) {
+		bool is_6858 = (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858);
 		u8 hcnt[7] = {};
 		u32 i;
 
@@ -3388,15 +3621,42 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		for (i = 0; i < BCM6856_TX_NUM_QUEUES; i++)
 			writeb_relaxed(rnr->tx_quanta[i], mem + RNR_WMB_TX_Q_QUANTA + i);
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG0, rnr->cnpl_policer_mask);
-		wmb();
-		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
-		wmb();
-		udelay(10);
-		ret = bcm6856_xrdp_set_tx_core(true, mem, wakeup);
-		if (ret) {
-			bcm6856_worker_halt_locked(rnr, core);
-			rnr->cores[core].role = BCM6856_ROLE_IDLE;
-			return ret;
+		if (is_6858) {
+			memset((u8 *)rnr->ipc_ddr_va + BCM6858_IPC_C1_FP_TXQ_OFF,
+			       0, 0x2000U);
+			memset((u8 *)rnr->ipc_ddr_va + BCM6858_IPC_WFO_US0_OFF,
+			       0, 0x0800U);
+			dma_wmb();
+			rnr_wmb_write(rnr, core, 0x0168U, 0U);	/* TX_WFO_US0_HEAD */
+			rnr_wmb_write(rnr, core, 0x016cU, 0U);	/* TX_WFO_US1_HEAD */
+			rnr_wmb_write(rnr, core, 0x0178U, 0U);	/* TX_WFO_US_PKTS */
+			rnr_wmb_write(rnr, core, RNR_WMB_CFG3,
+				      (u32)(rnr->ipc_ddr_pa + BCM6858_IPC_C1_FP_TXQ_OFF));
+			wmb();
+			/* Attach & switch BBH_TX Q2RNR=3 while Core 1 is still halted */
+			ret = bcm6856_xrdp_set_tx_core(true, mem, wakeup);
+			if (ret) {
+				rnr->cores[core].role = BCM6856_ROLE_IDLE;
+				return ret;
+			}
+			writel(rnr->soc->rnr_ctrl_run,
+			       rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+			wmb();
+			udelay(10);
+			writel(0U, wakeup);
+			wmb();
+		} else {
+			wmb();
+			writel(rnr->soc->rnr_ctrl_run,
+			       rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+			wmb();
+			udelay(10);
+			ret = bcm6856_xrdp_set_tx_core(true, mem, wakeup);
+			if (ret) {
+				bcm6856_worker_halt_locked(rnr, core);
+				rnr->cores[core].role = BCM6856_ROLE_IDLE;
+				return ret;
+			}
 		}
 		rnr->cores[core].role = role;
 		rnr->dispatch_mask |= BIT(1);
@@ -3421,18 +3681,41 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	}
 
 	if (role == BCM6856_ROLE_RX_DMA) {
+		bool is_6858 = (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858);
+
 		memset(rnr->rxd_buf_va, 0, BCM6856_RXD_BUF_BYTES);
 		dma_sync_single_for_device(rnr->dev, rnr->rxd_buf_pa,
 					   BCM6856_RXD_BUF_BYTES, DMA_FROM_DEVICE);
-		/* Zero C7_JOB_RING producer (0x00a8) & Q1 ingress consumer (0x00ac) BEFORE starting Core 3 */
-		rnr_wmb_write(rnr, core, 0x00a8U, 0U);
-		rnr_wmb_write(rnr, core, 0x00acU, 0U);
+		/* Zero peer tail/consumer pointers BEFORE starting Core 3 */
+		rnr_wmb_write(rnr, core, RNR_WMB_RXD_C7_TAIL, 0U);
+		rnr_wmb_write(rnr, core, RNR_WMB_RXD_Q1_CONS, 0U);
+		if (is_6858) {
+			memset((u8 *)rnr->ipc_ddr_va + BCM6858_IPC_C3_Q0_OFF, 0, 0x1000U);
+			memset((u8 *)rnr->ipc_ddr_va + BCM6858_IPC_WFO_DS_OFF, 0, 0x0400U);
+			dma_wmb();
+			rnr_wmb_write(rnr, core, RNR_WMB_RXD_C11_TAIL, 0U);
+			rnr_wmb_write(rnr, core, RNR_WMB_RXD_Q2_CONS, 0U);
+			rnr_wmb_write(rnr, core, RNR_WMB_RXD_C15_TAIL, 0U);
+			rnr_wmb_write(rnr, core, RNR_WMB_RXD_Q3_CONS, 0U);
+			rnr_wmb_write(rnr, core, 0x0258U, 0U);	/* RXD_WFO_DS_CONS */
+			rnr_wmb_write(rnr, core, 0x025cU, 0U);	/* RXD_WFO_R0_PROD */
+			rnr_wmb_write(rnr, core, 0x0260U, 0U);	/* RXD_WFO_R1_PROD */
+			rnr_wmb_write(rnr, core, 0x0264U, 0U);	/* RXD_WFO_DS_PKTS */
+			rnr_wmb_write(rnr, core, RNR_WMB_CFG2, BIT(0));
+			rnr_wmb_write(rnr, core, RNR_WMB_CFG3, (u32)rnr->ipc_ddr_pa);
+		} else {
+			rnr_wmb_write(rnr, core, RNR_WMB_CFG2, 0U);
+		}
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG0, (u32)rnr->rxd_buf_pa);
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG1, 1U); /* UBUS_SLV_ITR BIT(0) -> GIC_SPI 128 */
 		wmb();
 		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
+		if (is_6858) {
+			writel(0U, wakeup);
+			wmb();
+		}
 		ret = bcm6856_xrdp_set_rx_dma_core(true, mem, rnr->dev,
 						   rnr->rxd_buf_va, rnr->rxd_buf_pa);
 		if (ret) {
@@ -3443,66 +3726,97 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 		rnr->cores[core].role = role;
 		rnr->dispatch_mask |= BIT(3);
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
-		/* If Core 7 was running rx_dma_rss before Core 3 reload, re-sync Core 7 now */
+		/* Re-sync any previously active RSS peers cleanly */
 		if (c7_was_rss)
 			bcm6856_worker_set_role_locked(rnr, 7U, BCM6856_ROLE_RX_RSS);
+		if (c11_was_rss)
+			bcm6856_worker_set_role_locked(rnr, 11U, BCM6856_ROLE_RX_RSS);
+		if (c15_was_rss)
+			bcm6856_worker_set_role_locked(rnr, 15U, BCM6856_ROLE_RX_RSS);
 		return 0;
 	}
 
 	if (role == BCM6856_ROLE_RX_RSS) {
+		bool is_6858 = (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858);
 		bool c3_paused = false;
+		u8 q_idx = (core == 7U) ? 1U : (core == 11U) ? 2U : 3U;
+		void *qva = (core == 7U) ? rnr->rxd7_buf_va :
+			    (core == 11U) ? rnr->rxd11_buf_va :
+					    rnr->rxd15_buf_va;
+		dma_addr_t qpa = (core == 7U) ? rnr->rxd7_buf_pa :
+				 (core == 11U) ? rnr->rxd11_buf_pa :
+						 rnr->rxd15_buf_pa;
+		u32 tail_off = (core == 7U) ? RNR_WMB_RXD_C7_TAIL :
+			       (core == 11U) ? RNR_WMB_RXD_C11_TAIL :
+					       RNR_WMB_RXD_C15_TAIL;
+		u32 cons_off = (core == 7U) ? RNR_WMB_RXD_Q1_CONS :
+			       (core == 11U) ? RNR_WMB_RXD_Q2_CONS :
+					       RNR_WMB_RXD_Q3_CONS;
+		u32 ring_off = (core == 7U) ? RNR_WMB_RXD_Q1_IN_RING :
+			       (core == 11U) ? RNR_WMB_RXD_Q2_IN_RING :
+					       RNR_WMB_RXD_Q3_IN_RING;
+		u32 job_off = (core == 7U) ? BCM6858_IPC_C7_JOB_OFF :
+			      (core == 11U) ? BCM6858_IPC_C11_JOB_OFF :
+					      BCM6858_IPC_C15_JOB_OFF;
+		u32 off, peer_mask;
 
-		if (core != 7U) {
-			/*
-			 * BCM68580 Cores 11 & 15 Option A RX RSS standby:
-			 * MB_CFG0 = 0 causes role_rx_rss to stamp MB_MAGIC and
-			 * immediately ctx_sleep with zero DDR DMA until Phase 3
-			 * attaches GIC_SPI 130/131 NAPI rings.
-			 */
-			rnr_wmb_write(rnr, core, RNR_WMB_CFG0, 0U);
-			rnr_wmb_write(rnr, core, RNR_WMB_CFG1,
-				      (core == 11U) ? BIT(2) : BIT(3));
-			wmb();
-			writel(rnr->soc->rnr_ctrl_run,
-			       rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
-			wmb();
-			udelay(10);
-			writel(0U, wakeup);
-			wmb();
-			rnr->cores[core].role = role;
-			return 0;
-		}
-
-		memset(rnr->rxd7_buf_va, 0, BCM6856_RXD_BUF_BYTES);
-		dma_sync_single_for_device(rnr->dev, rnr->rxd7_buf_pa,
+		memset(qva, 0, BCM6856_RXD_BUF_BYTES);
+		dma_sync_single_for_device(rnr->dev, qpa,
 					   BCM6856_RXD_BUF_BYTES, DMA_FROM_DEVICE);
-		/* Reset Core 3's C7_JOB_RING producer (0x00a8) & Q1 ingress consumer (0x00ac) while BIT(7) masked */
+		if (is_6858) {
+			memset((u8 *)rnr->ipc_ddr_va + ((u32)q_idx << 10), 0, 0x0400U);
+			memset((u8 *)rnr->ipc_ddr_va + job_off, 0, 0x2000U);
+			dma_wmb();
+		}
+		/* Reset Core 3's peer tail/cons/ring & enable peer bit while BIT(core) is masked */
 		if (!bcm6856_worker_pause_locked(rnr, 3U, &c3_paused)) {
-			rnr_wmb_write(rnr, 3U, 0x00a8U, 0U);
-			rnr_wmb_write(rnr, 3U, 0x00acU, 0U);
+			rnr_wmb_write(rnr, 3U, tail_off, 0U);
+			rnr_wmb_write(rnr, 3U, cons_off, 0U);
+			if (!is_6858) {
+				for (off = 0; off < 64U * 16U; off += 4U)
+					rnr_wmb_write(rnr, 3U, ring_off + off, 0U);
+			} else {
+				peer_mask = rnr_wmb_read(rnr, 3U, RNR_WMB_CFG2) |
+					    BIT(0) | BIT(q_idx);
+				rnr_wmb_write(rnr, 3U, RNR_WMB_CFG2, peer_mask);
+			}
 			wmb();
 			bcm6856_worker_resume_locked(rnr, 3U, c3_paused);
 		} else {
-			/* BIT(7) is masked so Core 3 is not writing 0x00a8/0x00ac */
-			rnr_wmb_write(rnr, 3U, 0x00a8U, 0U);
-			rnr_wmb_write(rnr, 3U, 0x00acU, 0U);
+			rnr_wmb_write(rnr, 3U, tail_off, 0U);
+			rnr_wmb_write(rnr, 3U, cons_off, 0U);
+			if (!is_6858) {
+				for (off = 0; off < 64U * 16U; off += 4U)
+					rnr_wmb_write(rnr, 3U, ring_off + off, 0U);
+			} else {
+				peer_mask = rnr_wmb_read(rnr, 3U, RNR_WMB_CFG2) |
+					    BIT(0) | BIT(q_idx);
+				rnr_wmb_write(rnr, 3U, RNR_WMB_CFG2, peer_mask);
+			}
 			wmb();
 		}
-		rnr_wmb_write(rnr, core, RNR_WMB_CFG0, (u32)rnr->rxd7_buf_pa);
-		rnr_wmb_write(rnr, core, RNR_WMB_CFG1, 2U); /* UBUS_SLV_ITR BIT(1) -> GIC_SPI 129 */
+		rnr_wmb_write(rnr, core, RNR_WMB_CFG0, (u32)qpa);
+		rnr_wmb_write(rnr, core, RNR_WMB_CFG1, (u32)BIT(q_idx));
+		if (is_6858)
+			rnr_wmb_write(rnr, core, RNR_WMB_CFG3,
+				      (u32)(rnr->ipc_ddr_pa + job_off));
 		wmb();
 		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
-		ret = bcm6856_xrdp_set_rx_rss_core(true, mem, rnr->dev,
-						   rnr->rxd7_buf_va, rnr->rxd7_buf_pa);
+		if (is_6858) {
+			writel(0U, wakeup);
+			wmb();
+		}
+		ret = bcm6856_xrdp_set_rx_rss_quad(q_idx, true, mem, rnr->dev,
+						   qva, qpa);
 		if (ret) {
 			bcm6856_worker_halt_locked(rnr, core);
 			rnr->cores[core].role = BCM6856_ROLE_IDLE;
 			return ret;
 		}
 		rnr->cores[core].role = role;
-		rnr->dispatch_mask |= BIT(7);
+		rnr->dispatch_mask |= BIT(core);
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
 		return 0;
 	}
@@ -3531,12 +3845,25 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	}
 
 	if (role == BCM6856_ROLE_DOS_SHIELD) {
+		bool is_6858 = (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858);
+
 		rnr_wmb_write(rnr, core, RNR_WMB_CFG0,
 			      rnr->dos_syn_thresh ? rnr->dos_syn_thresh : 128U);
+		if (is_6858) {
+			memset((u8 *)rnr->ipc_ddr_va + BCM6858_IPC_C5_DOS_OFF,
+			       0, 0x0800U);
+			dma_wmb();
+			rnr_wmb_write(rnr, core, RNR_WMB_CFG3,
+				      (u32)(rnr->ipc_ddr_pa + BCM6858_IPC_C5_DOS_OFF));
+		}
 		wmb();
 		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
+		if (is_6858) {
+			writel(0U, wakeup);
+			wmb();
+		}
 		rnr->cores[core].role = role;
 		rnr->dispatch_mask |= BIT(5);
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
@@ -3544,17 +3871,65 @@ static int bcm6856_worker_set_role_locked(struct bcm6856_rnr_dev *rnr, u32 core,
 	}
 
 	if (role == BCM6856_ROLE_M2U_TUNNEL) {
+		bool is_6858 = (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858);
+
+		if (is_6858) {
+			memset((u8 *)rnr->ipc_ddr_va + BCM6858_IPC_C6_M2U_OFF,
+			       0, 0x0800U);
+			dma_wmb();
+			rnr_wmb_write(rnr, core, RNR_WMB_CFG3,
+				      (u32)(rnr->ipc_ddr_pa + BCM6858_IPC_C6_M2U_OFF));
+		}
 		wmb();
 		writel(rnr->soc->rnr_ctrl_run, rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
 		wmb();
 		udelay(10);
+		if (is_6858) {
+			writel(0U, wakeup);
+			wmb();
+		}
 		rnr->cores[core].role = role;
 		rnr->dispatch_mask |= BIT(6);
 		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
 		return 0;
 	}
 
-	if (role >= BCM6858_ROLE_WFO_5G && role <= BCM6858_ROLE_HW_TAP) {
+	if (role == BCM6858_ROLE_FP_10G) {
+		rnr_wmb_write(rnr, core, RNR_WMB_FP10G_CONS_IDX, 0U);
+		memset((u8 *)rnr->ipc_ddr_va + BCM6858_IPC_C10_FP10G_OFF,
+		       0, 0x0400U);
+		dma_wmb();
+		rnr_wmb_write(rnr, core, RNR_WMB_CFG3,
+			      (u32)(rnr->ipc_ddr_pa + BCM6858_IPC_C10_FP10G_OFF));
+		wmb();
+		writel(rnr->soc->rnr_ctrl_run,
+		       rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		wmb();
+		udelay(10);
+		writel(0U, wakeup);
+		wmb();
+		ret = bcm6858_xrdp_set_fp10g_core(true, mem, wakeup);
+		if (ret) {
+			bcm6856_worker_halt_locked(rnr, core);
+			rnr->cores[core].role = BCM6856_ROLE_IDLE;
+			return ret;
+		}
+		rnr->cores[core].role = role;
+		rnr->dispatch_mask |= BIT(10);
+		bcm6856_xrdp_set_dispatch_mask(rnr->dispatch_mask);
+		return 0;
+	}
+
+	if (role == BCM6858_ROLE_QM_AQM)
+		return bcm6858_q3_start_qm_aqm_locked(rnr);
+	if (role == BCM6858_ROLE_NETFLOW_FILTER)
+		return bcm6858_q3_start_netflow_locked(rnr);
+	if (role == BCM6858_ROLE_HW_TAP)
+		return bcm6858_q3_start_hw_tap_locked(rnr);
+
+	if (role == BCM6858_ROLE_WFO_5G || role == BCM6858_ROLE_WFO_2G) {
+		/* Keep WFO active flag 0 on cold start (opt-in via `wfo enable`) */
+		rnr_wmb_write(rnr, core, 0x0080U, 0U);
 		rnr->cores[core].role = role;
 		wmb();
 		writel(rnr->soc->rnr_ctrl_run,
@@ -3578,6 +3953,7 @@ static int bcm6856_worker_selftest_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 {
 	u8 saved_role;
 	bool was_powered, was_running = false;
+	bool c7_was_rss = false, c11_was_rss = false, c15_was_rss = false;
 	u32 magic = 0, csum = 0, faults = 0, seq = 0;
 	u64 t0, elapsed_us = 0;
 	int tries, ret;
@@ -3589,6 +3965,16 @@ static int bcm6856_worker_selftest_locked(struct bcm6856_rnr_dev *rnr, u32 core)
 		return -ENODEV;
 
 	saved_role = rnr->cores[core].role;
+	if (core == 3U && saved_role == BCM6856_ROLE_RX_DMA) {
+		if (rnr->cores[7].role == BCM6856_ROLE_RX_RSS)
+			c7_was_rss = true;
+		if (rnr->soc->num_cores > 11U &&
+		    rnr->cores[11].role == BCM6856_ROLE_RX_RSS)
+			c11_was_rss = true;
+		if (rnr->soc->num_cores > 15U &&
+		    rnr->cores[15].role == BCM6856_ROLE_RX_RSS)
+			c15_was_rss = true;
+	}
 	was_powered = bcm6856_xrdp_rnr_is_powered(core);
 	if (was_powered) {
 		was_running = !!(readl(rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL) &
@@ -3639,6 +4025,15 @@ out_restore:
 	if (was_powered && was_running && saved_role != BCM6856_ROLE_IDLE) {
 		rnr->cores[core].role = BCM6856_ROLE_IDLE;
 		bcm6856_worker_set_role_locked(rnr, core, saved_role);
+		if (core == 3U && saved_role == BCM6856_ROLE_RX_DMA &&
+		    rnr->cores[3].role == BCM6856_ROLE_RX_DMA) {
+			if (c7_was_rss)
+				bcm6856_worker_set_role_locked(rnr, 7U, BCM6856_ROLE_RX_RSS);
+			if (c11_was_rss)
+				bcm6856_worker_set_role_locked(rnr, 11U, BCM6856_ROLE_RX_RSS);
+			if (c15_was_rss)
+				bcm6856_worker_set_role_locked(rnr, 15U, BCM6856_ROLE_RX_RSS);
+		}
 	} else {
 		bcm6856_worker_halt_locked(rnr, core);
 		rnr->cores[core].role = saved_role;
@@ -3842,6 +4237,135 @@ static int bcm6858_worker_pcie_ubus_test_locked(struct bcm6856_rnr_dev *rnr)
 #else
 	return -EOPNOTSUPP;
 #endif
+}
+
+/*
+ * Phase 2A Zero-RF Inbound Soft-Doorbell Proof (BCM68580 only):
+ *   Temporarily aims BCM43684 D2H CONTROL_COMPLETE (ring 2) soft-doorbell
+ *   at Runner Core 8/9 CFG_CPU_WAKEUP (0x82480004 / 0x82481004, Thread 0 = 0),
+ *   sends a read-only WLC_GET_VERSION firmware ioctl (ZERO RF TX!), proves
+ *   BCM43684 DMA-writes across PCIe BAR1 -> UBUS4 -> Runner CFG_CPU_WAKEUP
+ *   and wakes Core 8/9 Thread 0 with ZERO ARM CPU wakeup write, then restores
+ *   Ring 2 back to brcmfmac MSI and verifies zero stray Runner wakeups.
+ */
+static int bcm6858_worker_wfo_db_test_locked(struct bcm6856_rnr_dev *rnr)
+{
+	struct bcm6858_wfo_db_test_result res = {};
+	u32 radio;
+
+	if (rnr->soc->soc_id != BCM685XX_RNR_SOC_6858)
+		return -EOPNOTSUPP;
+	if (!rnr->rnr_workers || !rnr->rnr_regs)
+		return -ENODEV;
+
+	res.valid = true;
+	res.pass = true;
+	res.timestamp_ms = ktime_get_boottime_ns() / NSEC_PER_MSEC;
+
+	for (radio = 0; radio < BCM6858_WFO_MAX_RADIOS; radio++) {
+		struct bcm6858_wfo_db_radio_test *rt = &res.radio[radio];
+		struct bcm6858_wfo_radio_ops info = {};
+		u32 core = 8U + radio;
+		u32 wakeup_pa = (u32)(rnr->soc->rnr_regs_base +
+				      (phys_addr_t)(core >> 2) * rnr->soc->rnr_regs_quad_stride +
+				      (phys_addr_t)(core & 3U) * BCM6856_RNR_REGS_STRIDE +
+				      RNR_CPU_WAKEUP);
+		u8 saved_role, test_role;
+		bool was_powered, was_running = false;
+		u64 restore_addr, t0;
+		u32 restore_val;
+		int cfg_ret;
+
+		rt->radio_id = radio;
+		rt->core = core;
+		rt->wakeup_pa = wakeup_pa;
+
+		if (!rnr->cores[core].present ||
+		    bcm6858_wfo_get_radio_info(radio, &info)) {
+			res.pass = false;
+			continue;
+		}
+		rt->found = true;
+
+		saved_role = rnr->cores[core].role;
+		test_role = radio ? BCM6858_ROLE_WFO_2G : BCM6858_ROLE_WFO_5G;
+		was_powered = bcm6856_xrdp_rnr_is_powered(core);
+		if (was_powered) {
+			was_running = !!(readl(rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL) &
+					 RNR_GLOBAL_CTRL_EN);
+			bcm6856_worker_detach_role_locked(rnr, core);
+		}
+
+		if (bcm6856_worker_load_fw_locked(rnr, core)) {
+			res.pass = false;
+			continue;
+		}
+
+		/* Arm Runner Core 8/9 Thread 0 WITHOUT issuing any ARM CPU wakeup! */
+		rnr_wmb_write(rnr, core, RNR_WMB_ROLE, test_role);
+		rnr_wmb_write(rnr, core, RNR_WMB_MAGIC, 0U);
+		rnr_wmb_write(rnr, core, RNR_WMB_OPS, 0U);
+		wmb();
+		writel(rnr->soc->rnr_ctrl_run,
+		       rnr_core_regs(rnr, core) + RNR_GLOBAL_CTRL);
+		wmb();
+		udelay(20);
+
+		rt->ops_before = rnr_wmb_read(rnr, core, RNR_WMB_OPS);
+
+		t0 = ktime_get_ns();
+		cfg_ret = bcm6858_wfo_config_d2h_doorbell(radio, 2U,
+							  (u64)wakeup_pa,
+							  0U /* Thread 0 */,
+							  1U, 0U);
+		msleep(10);
+		rt->ret1 = cfg_ret ? cfg_ret :
+			   bcm6858_wfo_ping_fw_ctl(radio, &rt->fw_ver1);
+		msleep(10);
+
+		rt->ops_after = rnr_wmb_read(rnr, core, RNR_WMB_OPS);
+		rt->magic = rnr_wmb_read(rnr, core, RNR_WMB_MAGIC);
+		rt->elapsed_us = (u32)max_t(u64, 1ULL,
+					    (ktime_get_ns() - t0) / 1000ULL);
+
+		/* Immediately restore Ring 2 soft-doorbell to brcmfmac MSI / host buf */
+		restore_addr = info.bca_msi ? info.msi_addr : 0ULL;
+		restore_val = info.bca_msi ? info.msi_data : 0U;
+		(void)bcm6858_wfo_config_d2h_doorbell(radio, 2U,
+						      restore_addr, restore_val,
+						      1U, 0U);
+		msleep(10);
+		rt->ret2 = bcm6858_wfo_ping_fw_ctl(radio, &rt->fw_ver2);
+		msleep(10);
+		rt->ops_restored = rnr_wmb_read(rnr, core, RNR_WMB_OPS);
+
+		rt->ctl_ok = (rt->ret1 == 0 && rt->ret2 == 0 && rt->fw_ver1 != 0U);
+		rt->wake_ok = (rt->ops_before == 0U && rt->ops_after > 0U &&
+			       rt->magic == RNR_WMB_MAGIC_RUN);
+		rt->restore_ok = (rt->ops_restored == rt->ops_after);
+		rt->pass = (rt->ctl_ok && rt->wake_ok && rt->restore_ok);
+		if (!rt->pass)
+			res.pass = false;
+
+		if (was_powered && was_running && saved_role != BCM6856_ROLE_IDLE) {
+			rnr->cores[core].role = BCM6856_ROLE_IDLE;
+			bcm6856_worker_set_role_locked(rnr, core, saved_role);
+		} else {
+			bcm6856_worker_halt_locked(rnr, core);
+			rnr->cores[core].role = saved_role;
+			rnr->cores[core].fw_loaded = false;
+		}
+	}
+
+	rnr->wfo_db_test = res;
+	dev_info(rnr->dev,
+		 "WFO Zero-RF inbound soft-doorbell test %s: radio0(c8 ops=%u->%u->%u ver=%u) radio1(c9 ops=%u->%u->%u ver=%u)\n",
+		 res.pass ? "PASS" : "FAIL",
+		 res.radio[0].ops_before, res.radio[0].ops_after,
+		 res.radio[0].ops_restored, res.radio[0].fw_ver1,
+		 res.radio[1].ops_before, res.radio[1].ops_after,
+		 res.radio[1].ops_restored, res.radio[1].fw_ver1);
+	return res.pass ? 0 : -EIO;
 }
 
 /*
@@ -4363,6 +4887,7 @@ static void bcm6856_prof_tick_fn(struct work_struct *work)
 					 rnr->cores[2].hw_idle_cnt, rnr->cores[3].hw_idle_cnt);
 			}
 		}
+		bcm6858_q3_prof_tick_locked(rnr);
 		rnr->prof_armed = false;
 		mutex_unlock(&rnr->lock);
 		schedule_delayed_work(&rnr->prof_work, msecs_to_jiffies(1000));
@@ -4425,39 +4950,36 @@ static ssize_t cores_detail_show(struct kobject *kobj,
 				     powered ? 1U : 0U,
 				     powered ? !!(ctrl & RNR_GLOBAL_CTRL_EN) : 0U,
 				     role_str, role_id);
-		if (i > 0U && powered) {
-			u32 k;
+		if (powered && (ctrl & RNR_GLOBAL_CTRL_EN)) {
+			if (i > 0U) {
+				u32 k;
 
-			len += sysfs_emit_at(buf, len,
-					     " magic=0x%08x pkts=%u ops=%u faults=%u",
-					     magic, pkts, ops, faults);
-			for (k = 0; k < 10U; k++) {
-				if (st[k])
-					len += sysfs_emit_at(buf, len, " s%u=%u", k, st[k]);
+				len += sysfs_emit_at(buf, len,
+						     " magic=0x%08x pkts=%u ops=%u faults=%u",
+						     magic, pkts, ops, faults);
+				for (k = 0; k < 10U; k++) {
+					if (st[k])
+						len += sysfs_emit_at(buf, len, " s%u=%u", k, st[k]);
+				}
 			}
-		}
-		if (powered) {
+			(void)prof;
+			(void)tmask;
 			len += sysfs_emit_at(buf, len,
-					     " hw_util_pm=%u idle_cnt=%u prof_cyc=%u"
-					     " ld_stall=%u acc_stall=%u ldio_stall=%u st_stall=%u jmp_miss=%u"
-					     " pc=0x%04x ret=0x%04x thr=%u tmask=0x%04x idle_nt=%u stalls=%u"
-					     " usec_val=%u sch=%u",
+					     " hw_util_pm=%u idle_cnt=%u pc=0x%04x",
 					     rnr->cores[i].hw_util_pm,
 					     rnr->cores[i].hw_idle_cnt,
-					     rnr->cores[i].hw_prof_cyc,
-					     rnr->cores[i].hw_ld_stall,
-					     rnr->cores[i].hw_acc_stall,
-					     rnr->cores[i].hw_ldio_stall,
-					     rnr->cores[i].hw_st_stall,
-					     rnr->cores[i].hw_jmp_miss,
-					     (u32)(pc & RNR_PC_CURR_MASK),
-					     (u32)((pc & RNR_PC_RET_MASK) >> RNR_PC_RET_SHIFT),
-					     (u32)((prof & RNR_PROF_CURR_THR_MASK) >> RNR_PROF_CURR_THR_SHIFT),
-					     tmask,
-					     !!(prof & RNR_PROF_IDLE_NO_TASK),
-					     stalls,
-					     (u32)((ctrl & rnr->soc->rnr_usec_mask) >> RNR_GLOBAL_CTRL_USEC_SHIFT),
-					     sch & 0x7U);
+					     (u32)(pc & RNR_PC_CURR_MASK));
+			if (stalls)
+				len += sysfs_emit_at(buf, len,
+						     " stalls=%u ld_stall=%u acc_stall=%u ldio_stall=%u st_stall=%u",
+						     stalls,
+						     rnr->cores[i].hw_ld_stall,
+						     rnr->cores[i].hw_acc_stall,
+						     rnr->cores[i].hw_ldio_stall,
+						     rnr->cores[i].hw_st_stall);
+			if (rnr->cores[i].hw_jmp_miss)
+				len += sysfs_emit_at(buf, len, " jmp_miss=%u",
+						     rnr->cores[i].hw_jmp_miss);
 		}
 		if (rnr->cores[i].last_test_pass || rnr->cores[i].last_test_us ||
 		    rnr->cores[i].last_test_hb_delta) {
@@ -4508,6 +5030,8 @@ static ssize_t cores_detail_show(struct kobject *kobj,
 	return len;
 }
 
+#include "bcm6858_wfo_engine.h"
+
 static ssize_t core_ctrl_store(struct kobject *kobj, struct kobj_attribute *attr,
 			       const char *buf, size_t count)
 {
@@ -4547,6 +5071,25 @@ static ssize_t core_ctrl_store(struct kobject *kobj, struct kobj_attribute *attr
 		mutex_lock(&rnr->lock);
 		ret = bcm6858_worker_pcie_ubus_test_locked(rnr);
 		mutex_unlock(&rnr->lock);
+		return ret ? ret : count;
+	}
+
+	if (!strcmp(p, "wfo_db_test")) {
+		mutex_lock(&rnr->lock);
+		ret = bcm6858_worker_wfo_db_test_locked(rnr);
+		mutex_unlock(&rnr->lock);
+		return ret ? ret : count;
+	}
+
+	if (!strcmp(p, "wfo_bridge_test")) {
+		mutex_lock(&rnr->lock);
+		ret = bcm6858_wfo_bridge_test_locked(rnr);
+		mutex_unlock(&rnr->lock);
+		return ret ? ret : count;
+	}
+
+	if (!strncmp(p, "wfo ", 4)) {
+		ret = bcm6858_wfo_handle_ctrl_cmd(rnr, p);
 		return ret ? ret : count;
 	}
 
@@ -4741,6 +5284,91 @@ static ssize_t pcie_test_result_show(struct kobject *kobj,
 				     rt->cpu_caps, rt->rnr_caps,
 				     rt->rnr_ddr, rt->elapsed_us);
 	}
+	return len;
+}
+
+static ssize_t wfo_status_show(struct kobject *kobj,
+			       struct kobj_attribute *attr, char *buf)
+{
+	static const char * const rnames[BCM6858_WFO_COMMON_RINGS] = {
+		"ctl_sub", "rxpost", "ctl_cpl", "tx_cpl", "rx_cpl"
+	};
+	struct bcm6856_rnr_dev *rnr = g_bcm6856_rnr;
+	struct bcm6858_wfo_db_test_result dt;
+	ssize_t len = 0;
+	u32 radio, r;
+
+	if (!rnr)
+		return -ENODEV;
+
+	for (radio = 0; radio < BCM6858_WFO_MAX_RADIOS; radio++) {
+		struct bcm6858_wfo_radio_ops info = {};
+
+		if (bcm6858_wfo_get_radio_info(radio, &info)) {
+			len += sysfs_emit_at(buf, len,
+					     "radio%u registered=0 core=%u\n",
+					     radio, 8U + radio);
+			continue;
+		}
+		len += sysfs_emit_at(buf, len,
+				     "radio%u registered=1 core=%u dev=%s id=%04x:%04x "
+				     "bar0=0x%08llx bar2=0x%08llx mb2=0x%x db1_2=0x%x "
+				     "msi=0x%llx/0x%x hwa=%u idma=%u bca_msi=%u "
+				     "idxbuf=0x%llx idx_sz=%u\n",
+				     radio, 8U + radio, info.pci_name,
+				     info.vendor, info.device,
+				     (u64)info.bar0_phys, (u64)info.bar2_phys,
+				     info.h2d_mb2_off, info.h2d_db1_2_off,
+				     info.msi_addr, info.msi_data,
+				     info.hwa_rx ? 1U : 0U,
+				     info.idma_active ? 1U : 0U,
+				     info.bca_msi ? 1U : 0U,
+				     (u64)info.idxbuf_pa, info.dma_idx_sz);
+		for (r = 0; r < BCM6858_WFO_COMMON_RINGS; r++) {
+			const struct bcm6858_wfo_ring_desc *rd = &info.common_rings[r];
+			u16 rp = 0, wp = 0;
+
+			(void)bcm6858_wfo_read_ring_ptrs(radio, r, &rp, &wp);
+			len += sysfs_emit_at(buf, len,
+					     "  r%u(%s) buf=0x%llx widx=0x%llx ridx=0x%llx "
+					     "depth=%u isz=%u r=%u w=%u\n",
+					     r, rnames[r],
+					     (u64)rd->buf_pa, (u64)rd->w_idx_pa,
+					     (u64)rd->r_idx_pa,
+					     rd->nitems, rd->item_size, rp, wp);
+		}
+	}
+
+	mutex_lock(&rnr->lock);
+	dt = rnr->wfo_db_test;
+	mutex_unlock(&rnr->lock);
+
+	if (dt.valid) {
+		len += sysfs_emit_at(buf, len,
+				     "db_test valid=1 pass=%u ts_ms=%llu\n",
+				     dt.pass ? 1U : 0U, dt.timestamp_ms);
+		for (radio = 0; radio < BCM6858_WFO_MAX_RADIOS; radio++) {
+			const struct bcm6858_wfo_db_radio_test *rt = &dt.radio[radio];
+
+			len += sysfs_emit_at(buf, len,
+					     "  db_radio%u core=%u found=%u pass=%u "
+					     "ctl_ok=%u wake_ok=%u restore_ok=%u "
+					     "wakeup_pa=0x%08x ops=%u->%u->%u "
+					     "magic=0x%08x ver=%u/%u ret=%d/%d us=%u\n",
+					     rt->radio_id, rt->core,
+					     rt->found ? 1U : 0U, rt->pass ? 1U : 0U,
+					     rt->ctl_ok ? 1U : 0U, rt->wake_ok ? 1U : 0U,
+					     rt->restore_ok ? 1U : 0U,
+					     rt->wakeup_pa,
+					     rt->ops_before, rt->ops_after,
+					     rt->ops_restored, rt->magic,
+					     rt->fw_ver1, rt->fw_ver2,
+					     rt->ret1, rt->ret2, rt->elapsed_us);
+		}
+	} else {
+		len += sysfs_emit_at(buf, len, "db_test valid=0\n");
+	}
+	len = bcm6858_wfo_emit_engine_status(rnr, buf, len);
 	return len;
 }
 
@@ -6216,6 +6844,10 @@ static struct kobj_attribute attr_core_ctrl = __ATTR_WO(core_ctrl);
 static struct kobj_attribute attr_bench_result = __ATTR_RO(bench_result);
 static struct kobj_attribute attr_pktgen_result = __ATTR_RO(pktgen_result);
 static struct kobj_attribute attr_pcie_test_result = __ATTR_RO(pcie_test_result);
+static struct kobj_attribute attr_wfo_status = __ATTR_RO(wfo_status);
+static struct kobj_attribute attr_qm_aqm_status = __ATTR_RW(qm_aqm_status);
+static struct kobj_attribute attr_netflow_status = __ATTR_RW(netflow_status);
+static struct kobj_attribute attr_hw_tap_status = __ATTR_RW(hw_tap_status);
 static struct kobj_attribute attr_dpi_audit = __ATTR_RW(dpi_audit);
 static struct kobj_attribute attr_fdb_table = __ATTR_RW(fdb_table);
 static struct kobj_attribute attr_dos_status = __ATTR_RO(dos_status);
@@ -6242,6 +6874,10 @@ static struct attribute *bcm6856_rnr_attrs[] = {
 	&attr_bench_result.attr,
 	&attr_pktgen_result.attr,
 	&attr_pcie_test_result.attr,
+	&attr_wfo_status.attr,
+	&attr_qm_aqm_status.attr,
+	&attr_netflow_status.attr,
+	&attr_hw_tap_status.attr,
 	&attr_dpi_audit.attr,
 	&attr_fdb_table.attr,
 	&attr_dos_status.attr,
@@ -7421,9 +8057,53 @@ static int bcm6856_rnr_probe(struct platform_device *pdev)
 			rnr->rxd7_buf_pa = 0;
 		}
 	}
-	if (!rnr->dpi_ring_va || !rnr->rxd_buf_va || !rnr->rxd7_buf_va)
-		dev_warn(&pdev->dev, "multi-core DDR ring alloc partial (dpi=%d rxd=%d rxd7=%d)\n",
-			 !!rnr->dpi_ring_va, !!rnr->rxd_buf_va, !!rnr->rxd7_buf_va);
+	if (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858) {
+		rnr->rxd11_buf_va = alloc_pages_exact(BCM6856_RXD_BUF_BYTES,
+						      GFP_KERNEL | GFP_DMA32);
+		if (rnr->rxd11_buf_va) {
+			memset(rnr->rxd11_buf_va, 0, BCM6856_RXD_BUF_BYTES);
+			rnr->rxd11_buf_pa = dma_map_single(rnr->dev,
+							   rnr->rxd11_buf_va,
+							   BCM6856_RXD_BUF_BYTES,
+							   DMA_FROM_DEVICE);
+			if (dma_mapping_error(rnr->dev, rnr->rxd11_buf_pa)) {
+				free_pages_exact(rnr->rxd11_buf_va,
+						 BCM6856_RXD_BUF_BYTES);
+				rnr->rxd11_buf_va = NULL;
+				rnr->rxd11_buf_pa = 0;
+			}
+		}
+		rnr->rxd15_buf_va = alloc_pages_exact(BCM6856_RXD_BUF_BYTES,
+						      GFP_KERNEL | GFP_DMA32);
+		if (rnr->rxd15_buf_va) {
+			memset(rnr->rxd15_buf_va, 0, BCM6856_RXD_BUF_BYTES);
+			rnr->rxd15_buf_pa = dma_map_single(rnr->dev,
+							   rnr->rxd15_buf_va,
+							   BCM6856_RXD_BUF_BYTES,
+							   DMA_FROM_DEVICE);
+			if (dma_mapping_error(rnr->dev, rnr->rxd15_buf_pa)) {
+				free_pages_exact(rnr->rxd15_buf_va,
+						 BCM6856_RXD_BUF_BYTES);
+				rnr->rxd15_buf_va = NULL;
+				rnr->rxd15_buf_pa = 0;
+			}
+		}
+		rnr->ipc_ddr_va = dma_alloc_coherent(rnr->dev, BCM6858_IPC_DDR_BYTES,
+						     &rnr->ipc_ddr_pa, GFP_KERNEL);
+		if (rnr->ipc_ddr_va) {
+			memset(rnr->ipc_ddr_va, 0, BCM6858_IPC_DDR_BYTES);
+			dma_wmb();
+			bcm6858_xrdp_set_ipc_ddr_pa(rnr->ipc_ddr_pa, rnr->ipc_ddr_va);
+		}
+	}
+	if (!rnr->dpi_ring_va || !rnr->rxd_buf_va || !rnr->rxd7_buf_va ||
+	    (rnr->soc->soc_id == BCM685XX_RNR_SOC_6858 &&
+	     (!rnr->rxd11_buf_va || !rnr->rxd15_buf_va || !rnr->ipc_ddr_va)))
+		dev_warn(&pdev->dev,
+			 "multi-core DDR ring alloc partial (dpi=%d rxd=%d rxd7=%d rxd11=%d rxd15=%d ipc=%d)\n",
+			 !!rnr->dpi_ring_va, !!rnr->rxd_buf_va,
+			 !!rnr->rxd7_buf_va, !!rnr->rxd11_buf_va,
+			 !!rnr->rxd15_buf_va, !!rnr->ipc_ddr_va);
 
 	platform_set_drvdata(pdev, rnr);
 	mutex_lock(&g_rnr_global_lock);
@@ -7433,6 +8113,7 @@ static int bcm6856_rnr_probe(struct platform_device *pdev)
 	ret = bcm6856_xrdp_register_offload(&bcm6856_natc_offload_ops);
 	if (ret)
 		dev_warn(&pdev->dev, "bcm6856_xrdp offload register failed: %d\n", ret);
+	(void)bcm6858_wfo_engine_init(rnr);
 
 	rnr->sysfs_kobj = kobject_create_and_add("bcm6856_rnr", kernel_kobj);
 	if (rnr->sysfs_kobj) {
@@ -7459,6 +8140,7 @@ static int bcm6856_rnr_probe(struct platform_device *pdev)
 		debugfs_create_file("flows", 0444, rnr->debugfs_dir, rnr, &flows_fops);
 		debugfs_create_file("selftest", 0444, rnr->debugfs_dir, rnr, &selftest_fops);
 	}
+	bcm6858_q3_init(rnr);
 
 	{
 		u32 pmask = 0;
@@ -7511,8 +8193,9 @@ static void bcm6856_rnr_remove(struct platform_device *pdev)
 	(void)bcm6856_xrdp_set_fastpath(false);
 	bcm6856_xrdp_unregister_offload(&bcm6856_natc_offload_ops);
 
-	/* 3. Stop profiler work before halting/power-gating cores */
+	/* 3. Stop profiler & WFO engines before halting/power-gating cores */
 	cancel_delayed_work_sync(&rnr->prof_work);
+	bcm6858_wfo_engine_exit(rnr);
 
 	/* 4. Detach & halt Worker Cores (N-1..1) under rnr->lock, then free & NULL DDR rings */
 	mutex_lock(&rnr->lock);
@@ -7544,6 +8227,28 @@ static void bcm6856_rnr_remove(struct platform_device *pdev)
 		rnr->rxd7_buf_va = NULL;
 		rnr->rxd7_buf_pa = 0;
 	}
+	if (rnr->rxd11_buf_va) {
+		dma_unmap_single(rnr->dev, rnr->rxd11_buf_pa,
+				 BCM6856_RXD_BUF_BYTES, DMA_FROM_DEVICE);
+		free_pages_exact(rnr->rxd11_buf_va, BCM6856_RXD_BUF_BYTES);
+		rnr->rxd11_buf_va = NULL;
+		rnr->rxd11_buf_pa = 0;
+	}
+	if (rnr->rxd15_buf_va) {
+		dma_unmap_single(rnr->dev, rnr->rxd15_buf_pa,
+				 BCM6856_RXD_BUF_BYTES, DMA_FROM_DEVICE);
+		free_pages_exact(rnr->rxd15_buf_va, BCM6856_RXD_BUF_BYTES);
+		rnr->rxd15_buf_va = NULL;
+		rnr->rxd15_buf_pa = 0;
+	}
+	if (rnr->ipc_ddr_va) {
+		bcm6858_xrdp_set_ipc_ddr_pa(0, NULL);
+		dma_free_coherent(rnr->dev, BCM6858_IPC_DDR_BYTES,
+				  rnr->ipc_ddr_va, rnr->ipc_ddr_pa);
+		rnr->ipc_ddr_va = NULL;
+		rnr->ipc_ddr_pa = 0;
+	}
+	bcm6858_q3_exit(rnr);
 
 	/* 5. Flush NATC tables and explicitly disable NATC hardware DMA before freeing DDR */
 	if (rnr->natc) {

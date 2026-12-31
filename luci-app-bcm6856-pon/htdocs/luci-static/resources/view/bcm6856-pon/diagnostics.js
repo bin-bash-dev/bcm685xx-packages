@@ -394,8 +394,9 @@ return view.extend({
 	renderHwSelftestBody: function(diag) {
 		var r = this._hwSelftestResult || (diag && diag.hw_selftest) || (diag && diag.status && diag.status.hw_selftest) || null;
 		var initRes = r ? String(r.result || '').toUpperCase() : '';
+		var txWl = pon.txWavelengthLabel(diag && diag.status, diag && (diag.factory_identity || (diag.status && diag.status.factory_identity)));
 		if (!r || (!r.executed && (initRes === 'IDLE' || initRes === 'NOT_RUN' || initRes === '')))
-			return pon.note(_('Click "Run Dark-Fiber Silicon Loopback & SerDes/MAC Selftest" to verify Eagle ONU10G Dual-PLL lock (0xd128), safe PON MAC register readback, internal MAC loopback, and BBH_TX_WAN FPM zero-leak flush with the 1270 nm laser strictly OFF.'));
+			return pon.note(_('Click "Run Dark-Fiber Silicon Loopback & SerDes/MAC Selftest" to verify Eagle ONU10G PLL lock (0xd128), safe PON MAC register readback, internal MAC loopback, and BBH_TX_WAN FPM zero-leak flush with the %s laser strictly OFF.').format(txWl));
 
 		var resUp = String(r.result || (r.passed ? 'PASS' : 'FAIL')).toUpperCase();
 		var tone = resUp === 'PASS' ? 'good' : (resUp === 'SKIP' ? 'warn' : 'danger');
@@ -561,8 +562,10 @@ return view.extend({
 			})
 		}, [ _('Run Dark-Fiber Silicon Loopback & SerDes/MAC Selftest') ]);
 
+		var txWl = pon.txWavelengthLabel(diag && diag.status, diag && (diag.factory_identity || (diag.status && diag.status.factory_identity)));
+
 		return pon.card(_('Hardware & OMCI Self-Test Runner'), runBtn, [
-			pon.note(_('Eye-Safety Guarantee: All self-tests are strictly non-intrusive and NEVER enable or fire the 1270 nm optical laser. Checks validate kernel sysfs, I2C DDMI, NVMEM calibration CRC32, WAN SerDes/PMI, OMCI MIB readiness, and hardware TX interlocks.')),
+			pon.note(_('Eye-Safety Guarantee: All self-tests are strictly non-intrusive and NEVER enable or fire the %s optical laser. Checks validate kernel sysfs, I2C DDMI, NVMEM calibration CRC32, WAN SerDes/PMI, OMCI MIB readiness, and hardware TX interlocks.').format(txWl)),
 			E('div', { class: 'tyf-actions', style: 'margin-bottom:8px;align-items:center' }, [
 				modeSelect,
 				hwLoopbackBtn

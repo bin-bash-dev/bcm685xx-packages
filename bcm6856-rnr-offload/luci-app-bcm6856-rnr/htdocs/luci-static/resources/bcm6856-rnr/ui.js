@@ -42,6 +42,10 @@ var callTcamToggleRule = rpc.declare({ object: 'luci.bcm6856-rnr', method: 'tcam
 var callTcamFlush = rpc.declare({ object: 'luci.bcm6856-rnr', method: 'tcam_flush', params: [] });
 var callTcamClearHits = rpc.declare({ object: 'luci.bcm6856-rnr', method: 'tcam_clear_hits', params: [] });
 var callTcamSelftest = rpc.declare({ object: 'luci.bcm6856-rnr', method: 'tcam_selftest', params: [] });
+var callWfoCtrl = rpc.declare({ object: 'luci.bcm6856-rnr', method: 'wfo_ctrl', params: ['action', 'radio'] });
+var callQmAqmCtrl = rpc.declare({ object: 'luci.bcm6856-rnr', method: 'qm_aqm_ctrl', params: ['cmd'] });
+var callNetflowCtrl = rpc.declare({ object: 'luci.bcm6856-rnr', method: 'netflow_ctrl', params: ['cmd'] });
+var callHwTapCtrl = rpc.declare({ object: 'luci.bcm6856-rnr', method: 'hw_tap_ctrl', params: ['cmd'] });
 
 /* Monochrome 24x24 linear SVG icons (1.5px stroke, zero emojis) */
 var ICONS = {
@@ -63,6 +67,7 @@ var ICONS = {
 	terminal:        ['M4 17l6-6-6-6', 'M12 19h8'],
 	thermometer:     ['M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z'],
 	trash:           ['M3 6h18', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'],
+	wifi:            ['M5 12.55a11 11 0 0 1 14.08 0', 'M1.42 9a16 16 0 0 1 21.16 0', 'M8.53 16.11a6 6 0 0 1 6.95 0', 'M12 20h.01'],
 	zap:             ['M13 2L3 14h9l-1 8 10-12h-9l1-8z']
 };
 
@@ -734,6 +739,23 @@ function downloadJson(obj, filename) {
 	setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
 }
 
+function downloadBase64(b64, filename, mime) {
+	var bin = atob(String(b64 || ''));
+	var len = bin.length;
+	var bytes = new Uint8Array(len);
+	for (var i = 0; i < len; i++)
+		bytes[i] = bin.charCodeAt(i);
+	var blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
+	var url = URL.createObjectURL(blob);
+	var a = document.createElement('a');
+	a.href = url;
+	a.download = filename || 'capture.pcap';
+	document.body.appendChild(a);
+	a.click();
+	document.body.removeChild(a);
+	setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+}
+
 return baseclass.extend({
 	loadCss: loadCss,
 	cacheGet: cacheGet,
@@ -775,6 +797,7 @@ return baseclass.extend({
 	fold: fold,
 	confirmModal: confirmModal,
 	downloadJson: downloadJson,
+	downloadBase64: downloadBase64,
 	callStatus: callStatus,
 	callSysStatus: callSysStatus,
 	callSetEnabled: callSetEnabled,
@@ -802,5 +825,9 @@ return baseclass.extend({
 	callTcamToggleRule: callTcamToggleRule,
 	callTcamFlush: callTcamFlush,
 	callTcamClearHits: callTcamClearHits,
-	callTcamSelftest: callTcamSelftest
+	callTcamSelftest: callTcamSelftest,
+	callWfoCtrl: callWfoCtrl,
+	callQmAqmCtrl: callQmAqmCtrl,
+	callNetflowCtrl: callNetflowCtrl,
+	callHwTapCtrl: callHwTapCtrl
 });

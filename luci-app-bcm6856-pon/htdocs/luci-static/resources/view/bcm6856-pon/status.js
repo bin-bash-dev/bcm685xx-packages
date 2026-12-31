@@ -493,7 +493,7 @@ return view.extend({
 			: E('button', {
 				type: 'button',
 				class: 'cbi-button cbi-button-action',
-				click: function() { pon.openLaserConfirmModal(refreshFn); }
+				click: function() { pon.openLaserConfirmModal(refreshFn, st, opt); }
 			}, [ _('Enable Laser TX…') ]);
 
 		var selftestBtn = E('button', {
@@ -521,7 +521,7 @@ return view.extend({
 
 		return [
 			pon.rows([
-				[ _('TX Enable GPIO'), gpioStr ],
+				[ _('TX Enable GPIO') + (lsr.txPowerGpioPin !== null ? (' (GPIO ' + lsr.txPowerGpioPin + ')') : ''), gpioStr ],
 				[ _('Optical Soft TX Disable'), softDisStr ],
 				[ _('WAN_TOP laser_oe'), oeStr ],
 				[ _('Rogue ONU Alarm'), pon.badge(pon.flag(st.rogue_alarm) ? _('Active') : _('Alarm Clear'), pon.flag(st.rogue_alarm) ? 'danger' : 'good') ],
@@ -539,7 +539,7 @@ return view.extend({
 			]),
 			E('div', { class: 'tyf-actions' }, [ laserActionBtn, selftestBtn ]),
 			selftestInline,
-			pon.note(_('Class 1/1M 1270 nm eye-safety & anti-rogue-ONU protection keeps TX locked OFF until explicitly confirmed and downstream OLT signal is present.'))
+			pon.note(_('Class 1/1M %s eye-safety & anti-rogue-ONU protection keeps TX locked OFF until explicitly confirmed and downstream OLT signal is present.').format(pon.txWavelengthLabel(st, opt)))
 		];
 	},
 
@@ -586,7 +586,7 @@ return view.extend({
 			pon.tile(_('Active Protocol'), protoTileVal, protoTileHint),
 			pon.tile(_('Optical Temperature'), pon.fmtTemp(opt.temperature_c), _('From A2h 0x60/0x61')),
 			pon.tile(_('Rx / Tx Power'), rxTxStr, 'A2h 0x66~0x69'),
-			pon.tile(_('Optical TX'), lsr.emitting ? _('Allowed') : _('Shut Off'), is6858 ? 'GPIO 52 · A2h 0x6E · laser_oe' : 'GPIO 12 · A2h 0x6E · laser_oe'),
+			pon.tile(_('Optical TX'), lsr.emitting ? _('Allowed') : _('Shut Off'), pon.txGpioLabel(st, opt) + ' · A2h 0x6E · laser_oe'),
 			pon.tile(_('Optical Calibration'), calStatus, calHint),
 			pon.tile(_('Runner Hardware Offload'), rnrVal, rnrHint)
 		]);
@@ -701,7 +701,7 @@ return view.extend({
 
 		var safetyBody = E('div', {});
 		var foldSafety = E('details', { class: 'tyf-fold', 'data-tyf-fold': 'safety' }, [
-			E('summary', {}, [ _('10G Laser Eye-Safety Interlock & SFF-8472 Alarms') ]),
+			E('summary', {}, [ _('Laser Eye-Safety Interlock & SFF-8472 Alarms') ]),
 			safetyBody
 		]);
 

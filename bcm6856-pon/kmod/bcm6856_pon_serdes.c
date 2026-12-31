@@ -16,11 +16,15 @@
  *   - NEVER access PON MAC MMIO (gpon_rx/ngpon/epon_top) unless
  *     (mac_clocked && serdes_pll_lock), and release EPON_TOP_RESET bits
  *     (LIFRST_N / XPCSRXRST_N) BEFORE touching EPON LIF / XPCSRX!
- *   - On TEWA-1108V GN28L97B (lbe_active_low == false, active-high LBE):
- *     MISC_3.laser_invert = 0; whenever TX is disabled/inhibited, write
- *     FORCE_LBE_CONTROL = 0x1 (FORCE=1, VAL=0 -> pin 22 LOW = OFF) and
- *     MISC_3.laser_oe = 0. NEVER write continuous TX ON (0x3 active-high
- *     or 0x1 active-low)!
+ *   - LBE polarity (verified against OEM vmlinux trx_usr & bcm_pondrv):
+ *     * Whenever TX is disabled/inhibited, write FORCE_LBE_CONTROL = 0x3
+ *       (active-low: HIGH = OFF) or 0x1 (active-high: LOW = OFF) and
+ *       MISC_3.laser_oe = 0. NEVER write continuous TX ON!
+ *     * EPON (1G/10G): LIF_PON_CONTROL.cfLsrEnActHi handles LBE polarity, so
+ *       MISC_3.laser_invert MUST stay 0 (no double-inversion!).
+ *     * GPON/XG-PON/XGS-PON: MAC DV stays active-HIGH (dv_pol = 0 matching
+ *       tx_sd_polarity = 1 for HW rogue comparator) and MISC_3.laser_invert
+ *       performs the single output inversion when lbe_active_low == true.
  */
 
 #include <linux/bcm6856_xrdp_offload.h>
@@ -232,14 +236,16 @@ int bcm6856_pon_pmi_write(struct bcm6856_pon_dev *pon, u32 addr,
 }
 
 /* -------------------------------------------------------------------------
- * Laser OE & FORCE_LBE_CONTROL (+0x9c) Eye-Safety Gate (Bug #3 fix)
+ * Laser OE & FORCE_LBE_CONTROL (+0x9c) Eye-Safety Gate
  *
- * TEWA-1108V Semtech GN28L97B uses lbe_active_low == false (active-high LBE):
- *   - MISC_3.laser_invert = 0
- *   - Disabled/inhibited: FORCE_LBE_CONTROL = 0x1 (FORCE=1, VAL=0 -> LOW=OFF)
- *     and MISC_3.laser_oe = 0.
+ * Verified against OEM bcm_pondrv wantop_control() + bcmepon/ngponstack:
+ *   - Disabled/inhibited: FORCE_LBE_CONTROL = 0x3 (active-low -> HIGH=OFF) or
+ *     0x1 (active-high -> LOW=OFF), and MISC_3.laser_oe = 0.
  *   - Armed TDMA burst ONLY: FORCE_LBE_CONTROL = 0x0 (MAC owns LBE) and
  *     MISC_3.laser_oe = 1.
+ *   - MISC_3.laser_invert = 1 ONLY in GPON/XG-PON/XGS-PON when lbe_active_low
+ *     is true; strictly 0 in EPON/10G-EPON (LIF already handles polarity) and
+ *     OFF/park (preventing double-inversion!).
  *   - NEVER writes continuous TX ON (0x3 active-high or 0x1 active-low)!
  * ------------------------------------------------------------------------- */
 
@@ -247,6 +253,16 @@ static inline u32 serdes_force_lbe_off_val(const struct bcm6856_pon_dev *pon)
 {
 	return pon->lbe_active_low ?
 	       (WAN_FORCE_LBE_EN | WAN_FORCE_LBE_VAL) : WAN_FORCE_LBE_EN;
+}
+
+static inline bool serdes_misc3_is_gpon_ngpon(u32 misc3)
+{
+	u32 lmode = (misc3 & WAN_MISC_3_LASER_MODE_MASK) >>
+		    WAN_MISC_3_LASER_MODE_SHIFT;
+
+	return !!(misc3 & WAN_MISC_3_WAN_IF_SEL) &&
+	       (lmode == WAN_MISC_3_LASER_MODE_GPON ||
+		lmode == WAN_MISC_3_LASER_MODE_NGPON);
 }
 
 static void serdes_set_laser_oe_locked(struct bcm6856_pon_dev *pon, bool enable)
@@ -264,7 +280,7 @@ static void serdes_set_laser_oe_locked(struct bcm6856_pon_dev *pon, bool enable)
 		!pon->stopping;
 
 	v = readl(pon->wan_top + WAN_TOP_MISC_3);
-	if (pon->lbe_active_low)
+	if (pon->lbe_active_low && serdes_misc3_is_gpon_ngpon(v))
 		v |= WAN_MISC_3_LASER_INVERT;
 	else
 		v &= ~WAN_MISC_3_LASER_INVERT;
@@ -894,8 +910,8 @@ static int serdes_bringup_epon1g_locked(struct bcm6856_pon_dev *pon)
 	writel(0U, pon->wan_top + WAN_TOP_MISC_0);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_1);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_2);
-	writel(mem_reb | (pon->lbe_active_low ? WAN_MISC_3_LASER_INVERT : 0U),
-	       pon->wan_top + WAN_TOP_MISC_3);
+	/* EPON LBE polarity is handled inside LIF_PON_CONTROL; keep LASER_INVERT=0! */
+	writel(mem_reb, pon->wan_top + WAN_TOP_MISC_3);
 	writel(0U, pon->wan_top + WAN_TOP_SERDES_PLL_CTL);
 	writel(0U, pon->wan_top + WAN_TOP_SERDES_PRAM_CTL);
 
@@ -912,7 +928,6 @@ static int serdes_bringup_epon1g_locked(struct bcm6856_pon_dev *pon)
 	writel(v & ~WAN_MISC_0_EPON_RX_WIDTH_2G, pon->wan_top + WAN_TOP_MISC_0);
 
 	v = mem_reb |
-	    (pon->lbe_active_low ? WAN_MISC_3_LASER_INVERT : 0U) |
 	    (WAN_MISC_3_LASER_MODE_EPON1G << WAN_MISC_3_LASER_MODE_SHIFT);
 	writel(v, pon->wan_top + WAN_TOP_MISC_3);
 
@@ -1004,8 +1019,8 @@ static int serdes_bringup_epon10g_asym_locked(struct bcm6856_pon_dev *pon)
 	writel(0U, pon->wan_top + WAN_TOP_MISC_0);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_1);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_2);
-	writel(mem_reb | (pon->lbe_active_low ? WAN_MISC_3_LASER_INVERT : 0U),
-	       pon->wan_top + WAN_TOP_MISC_3);
+	/* 10G-EPON Asym LBE polarity is handled inside LIF_PON_CONTROL; keep LASER_INVERT=0! */
+	writel(mem_reb, pon->wan_top + WAN_TOP_MISC_3);
 	writel(0U, pon->wan_top + WAN_TOP_SERDES_PLL_CTL);
 	writel(0U, pon->wan_top + WAN_TOP_SERDES_PRAM_CTL);
 
@@ -1020,10 +1035,11 @@ static int serdes_bringup_epon10g_asym_locked(struct bcm6856_pon_dev *pon)
 	v = readl(pon->wan_top + WAN_TOP_MISC_0);
 	writel(v & ~WAN_MISC_0_EPON_RX_WIDTH_2G, pon->wan_top + WAN_TOP_MISC_0);
 
-	v = mem_reb |
-	    (pon->lbe_active_low ? WAN_MISC_3_LASER_INVERT : 0U) |
-	    WAN_MISC_3_WAN_IF_SEL_HS |
-	    (WAN_MISC_3_LASER_MODE_EPON10G << WAN_MISC_3_LASER_MODE_SHIFT);
+	v = mem_reb;
+	if (!pon->soc || pon->soc->soc_id != BCM685XX_PON_SOC_6858)
+		v |= WAN_MISC_3_WAN_IF_SEL_HS |
+		     (WAN_MISC_3_LASER_MODE_EPON10G <<
+		      WAN_MISC_3_LASER_MODE_SHIFT);
 	writel(v, pon->wan_top + WAN_TOP_MISC_3);
 
 	v = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
@@ -1057,6 +1073,108 @@ static int serdes_bringup_epon10g_asym_locked(struct bcm6856_pon_dev *pon)
 	return 0;
 }
 
+/* -------------------------------------------------------------------------
+ * Mode E: 10G-EPON Sym (10.3125 Gbps DS / 10.3125 Gbps US, Single-PLL0 @
+ * 10.3125 GHz) — Verified against Sony G3000T stock bcm_pondrv.ko (0x14)
+ * ------------------------------------------------------------------------- */
+
+static const struct eagle_pmi_op eagle_epon10g_sym_pre_lock_ops[] = {
+	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_9, 0x0000U, 0x0004U }, /* PLL0 ON */
+	{ 0x0900U, EAGLE_REG_AMS_PLL_CTRL_9, 0x0004U, 0x0004U }, /* PLL1 OFF */
+	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_1, 0x0000U, 0x00c0U }, /* VCO=0 */
+	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_4, 0x5000U, 0x7300U }, /* FracN cfg */
+	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_7, 0x0000U, 0xffffU }, /* frac lo=0 */
+	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_8, 0xcce1U, 0xfff3U }, /* N=206+1 -> 10.3125G */
+	{ 0x0800U, EAGLE_REG_PLL_CAL_CTL_7,  0x0002U, 0x000fU }, /* cal mode=2 */
+	{ 0x0800U, EAGLE_REG_PLL_SELECT,     0x0000U, 0x0003U }, /* Single PLL0 */
+	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_2, 0x000aU, 0x001eU }, /* single tune */
+	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_2, 0x0001U, 0x0001U }, /* cal en */
+	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_0, 0x0800U, 0x0800U }, /* VCO/CP en */
+	{ 0x0800U, EAGLE_REG_TX_PI_LMM,      0x0000U, 0x0007U }, /* TX PI=0 */
+	{ 0x0800U, EAGLE_REG_OSR_MODE_CTRL,  0xc000U, 0xffffU }, /* TX=0, RX=0 */
+	{ 0x08ffU, EAGLE_REG_TX_PI_CTRL_0,   0x2003U, 0xffffU }, /* EPON PI */
+	{ 0x08ffU, EAGLE_REG_CDR_CTRL_0,     0x0005U, 0x7ff7U }, /* CDR ctl0 */
+	{ 0x08ffU, EAGLE_REG_CDR_CTRL_2,     0x0030U, 0x1ff3U }, /* 10G=0x30 */
+	{ 0x08ffU, EAGLE_REG_DSC_SM_CTRL_7,  0x0000U, 0xffffU }, /* DSC ctl7 */
+	{ 0x08ffU, EAGLE_REG_CDR_CTRL_1,     0x0690U, 0xffffU }, /* CDR ctl1 */
+	{ 0x08ffU, EAGLE_REG_DSC_SM_CTRL_8,  0x0010U, 0xcfffU }, /* DSC ctl8 */
+	{ 0x0800U, EAGLE_REG_RX_AFE_PEAKING, 0x0007U, 0x000fU }, /* peaking */
+	{ 0x0800U, EAGLE_REG_RX_AFE_CTLE,    0x0003U, 0x0007U }, /* CTLE */
+	{ 0x0800U, EAGLE_REG_RX_AFE_VGA,     0x8100U, 0xbfffU }, /* VGA */
+	{ 0x08ffU, EAGLE_REG_TX_FIR_CTRL,    0x007eU, 0x007eU }, /* 10G TX FIR */
+	{ 0x08ffU, EAGLE_REG_TX_DRIVER,      0x0007U, 0x0007U }, /* TX drv=7 */
+	{ 0x0800U, EAGLE_REG_CORE_PLL_DP_RST, 0x2000U, 0x6000U }, /* rel PLL0 */
+};
+
+static int serdes_bringup_epon10g_sym_locked(struct bcm6856_pon_dev *pon)
+{
+	u32 v, mem_reb;
+	int ret;
+
+	serdes_set_laser_oe_locked(pon, false);
+	serdes_ensure_rescal_locked(pon);
+
+	v = readl(pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
+	writel(v & ~WAN_NGPON_RX_CTL_0_RXEN,
+	       pon->wan_top + wan_top_ngpon_rx_ctl_0(pon));
+	v = readl(pon->wan_top + wan_top_ngpon_tx_ctl(pon));
+	writel(v & ~WAN_NGPON_TX_CTL_TXEN,
+	       pon->wan_top + wan_top_ngpon_tx_ctl(pon));
+
+	mem_reb = readl(pon->wan_top + WAN_TOP_MISC_3) & WAN_MISC_3_MEM_REB;
+	writel(0U, pon->wan_top + WAN_TOP_MISC_0);
+	writel(0U, pon->wan_top + WAN_TOP_MISC_1);
+	writel(0U, pon->wan_top + WAN_TOP_MISC_2);
+	/* XPCSTX handles LBE polarity (CFGLSRENACTHI125); keep LASER_INVERT=0! */
+	writel(mem_reb, pon->wan_top + WAN_TOP_MISC_3);
+	writel(0U, pon->wan_top + WAN_TOP_SERDES_PLL_CTL);
+	writel(0U, pon->wan_top + WAN_TOP_SERDES_PRAM_CTL);
+
+	writel(WAN_SERDES_PLL_CTL_50MHZ, pon->wan_top + WAN_TOP_SERDES_PLL_CTL);
+	serdes_release_misc2_resets_locked(pon, 0U);
+
+	v = readl(pon->wan_top + WAN_TOP_MISC_2);
+	v &= ~(WAN_MISC_2_RX_OSR_MASK | WAN_MISC_2_TX_OSR_MASK);
+	v |= WAN_MISC_2_AE_2P5_CLK;
+	writel(v, pon->wan_top + WAN_TOP_MISC_2);
+
+	v = readl(pon->wan_top + WAN_TOP_MISC_0);
+	writel(v & ~WAN_MISC_0_EPON_RX_WIDTH_2G, pon->wan_top + WAN_TOP_MISC_0);
+
+	v = mem_reb |
+	    WAN_MISC_3_WAN_IF_SEL_HS |
+	    (WAN_MISC_3_LASER_MODE_EPON10G << WAN_MISC_3_LASER_MODE_SHIFT);
+	writel(v, pon->wan_top + WAN_TOP_MISC_3);
+
+	v = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
+	v &= ~GENMASK(10, 5);
+	v |= WAN_TEN_G_GBOX_RX_CGEN_RSTN | WAN_TEN_G_GBOX_TX_CGEN_RSTN |
+	     WAN_TEN_G_GBOX_RX_GBOX_RSTN | WAN_TEN_G_GBOX_TX_GBOX_RSTN |
+	     WAN_TEN_G_GBOX_CLK_EN;
+	writel(v, pon->wan_top + wan_top_ten_g_gbox(pon));
+
+	writel(0x00000002U, pon->wan_top + wan_top_osr_ctrl(pon));
+
+	ret = eagle_pmi_apply_seq_locked(pon, eagle_epon10g_sym_pre_lock_ops,
+					 ARRAY_SIZE(eagle_epon10g_sym_pre_lock_ops));
+	if (ret)
+		return ret;
+
+	ret = eagle_wait_pll_lock_locked(pon, false);
+	if (ret)
+		return ret;
+
+	ret = eagle_finish_lane_bringup_locked(pon, 0x00c0U);
+	if (ret)
+		return ret;
+
+	writel(0x09U, pon->wan_top + WAN_TOP_TOD_CONFIG_0);
+	writel(0x01U, pon->wan_top + WAN_TOP_TOD_CONFIG_0);
+
+	serdes_set_laser_oe_locked(pon, false);
+	return 0;
+}
+
 static void serdes_park_off_locked(struct bcm6856_pon_dev *pon)
 {
 	u32 v;
@@ -1083,8 +1201,6 @@ static void serdes_park_off_locked(struct bcm6856_pon_dev *pon)
 	v &= ~(WAN_MISC_3_LASER_OE | WAN_MISC_3_WAN_IF_SEL |
 	       WAN_MISC_3_WAN_IF_SEL_HS | WAN_MISC_3_LASER_MODE_MASK |
 	       WAN_MISC_3_LASER_INVERT);
-	if (pon->lbe_active_low)
-		v |= WAN_MISC_3_LASER_INVERT;
 	writel(v, pon->wan_top + WAN_TOP_MISC_3);
 
 	/*
@@ -1264,7 +1380,9 @@ static int serdes_program_hw_mode_locked(struct bcm6856_pon_dev *pon,
 		ret = serdes_bringup_epon1g_locked(pon);
 		break;
 	case BCM6856_PON_MODE_EPON_D10G:
-		ret = serdes_bringup_epon10g_asym_locked(pon);
+		ret = pon_epon_10g_is_sym(pon) ?
+		      serdes_bringup_epon10g_sym_locked(pon) :
+		      serdes_bringup_epon10g_asym_locked(pon);
 		break;
 	case BCM6856_PON_MODE_OFF:
 	default:

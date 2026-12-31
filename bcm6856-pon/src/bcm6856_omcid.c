@@ -253,6 +253,8 @@ static void load_factory_identity(struct pon_daemon_config *cfg)
 {
 	FILE *fp;
 	char line[128];
+	bool has_equip = false;
+	bool has_oam_model = false;
 
 	fp = fopen(SYSFS_FACTORY_ID_PATH, "r");
 	if (fp) {
@@ -271,6 +273,23 @@ static void load_factory_identity(struct pon_daemon_config *cfg)
 			} else if (strcmp(line, "epon_mac") == 0) {
 				if (parse_mac_str(val, cfg->onu_mac))
 					cfg->has_onu_mac = true;
+			} else if (strcmp(line, "vendor_id") == 0) {
+				copy_str_safe(cfg->vendor_id, sizeof(cfg->vendor_id), val);
+			} else if (strcmp(line, "equipment_id") == 0) {
+				copy_str_safe(cfg->equipment_id, sizeof(cfg->equipment_id), val);
+				has_equip = true;
+				if (!has_oam_model)
+					copy_str_safe(cfg->oam_model, sizeof(cfg->oam_model), val);
+			} else if (strcmp(line, "oam_model") == 0) {
+				copy_str_safe(cfg->oam_model, sizeof(cfg->oam_model), val);
+				has_oam_model = true;
+			} else if (strcmp(line, "board_id") == 0) {
+				if (!has_equip && strncmp(val, "9685", 4) != 0 &&
+				    strncmp(val, "9683", 4) != 0) {
+					copy_str_safe(cfg->equipment_id, sizeof(cfg->equipment_id), val);
+					if (!has_oam_model)
+						copy_str_safe(cfg->oam_model, sizeof(cfg->oam_model), val);
+				}
 			}
 		}
 		fclose(fp);
@@ -579,12 +598,14 @@ static void write_status_json(const struct daemon_ctx *d, bool running)
 		"    \"msk_ready\": %s,\n"
 		"    \"ploam_ik_installed\": %s,\n"
 		"    \"kek_installed\": %s,\n"
+		"    \"broadcast_keys_installed\": %s,\n"
 		"    \"broadcast_keys\": %u\n"
 		"  },\n",
 		st->me332.authenticated ? "true" : "false",
 		st->me332.msk_ready ? "true" : "false",
 		st->me332.ploam_ik_installed ? "true" : "false",
 		st->me332.kek_installed ? "true" : "false",
+		st->me332.bcast_keys_installed ? "true" : "false",
 		(unsigned int)omci_me332_bcast_key_count(st));
 
 	fprintf(fp, "  \"mcast_vlans\": [");
@@ -635,6 +656,9 @@ static void write_status_json(const struct daemon_ctx *d, bool running)
 		"    \"vlan_ports\": %u,\n"
 		"    \"churning_active\": %s,\n"
 		"    \"churning_keys\": %u,\n"
+		"    \"aes128_mode\": %s,\n"
+		"    \"us_fec_enabled\": %s,\n"
+		"    \"fec_updates\": %u,\n"
 		"    \"dba_sets\": %u,\n"
 		"    \"dba_updates\": %u,\n"
 		"    \"huawei_e7_state\": ",
@@ -643,6 +667,9 @@ static void write_status_json(const struct daemon_ctx *d, bool running)
 		(unsigned int)oam_active_vlan_count(oam),
 		oam->churning_count > 0u ? "true" : "false",
 		(unsigned int)oam->churning_count,
+		oam->aes128_mode ? "true" : "false",
+		oam->us_fec_enabled ? "true" : "false",
+		(unsigned int)oam->fec_updates,
 		(unsigned int)oam->dba_updates,
 		(unsigned int)oam->dba_updates);
 	json_write_escaped(fp, oam->e7_authed ? "authenticated" : "idle");
@@ -835,7 +862,7 @@ static bool me287_contains_class(struct omci_state *st, uint16_t target_cls)
 static bool selftest_me332_suite(bool *t_cmac, bool *t_hmac, bool *t_msk_order,
 				 bool *t_sn_psk, bool *t_zero_psk, bool *t_zte17,
 				 bool *t_comb_set, bool *t_bcast, bool *t_avc_ord,
-				 bool *t_disabled)
+				 bool *t_disabled, bool *t_reg_mic)
 {
 	static struct omci_state s;
 	struct pon_daemon_config cfg;
@@ -959,7 +986,9 @@ static bool selftest_me332_suite(bool *t_cmac, bool *t_hmac, bool *t_msk_order,
 			bk[2] = 0x00u; bk[3] = 0x01u; memset(&bk[4], 0xA5, 16);
 			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_ENH_SEC_CTL, 0, bk, sizeof(bk));
 			omci_process_frame(&s, req, req_len, resp, sizeof(resp), &rlen);
-			bool b1 = (omci_me332_bcast_key_count(&s) == 1);
+			bool b1 = (omci_me332_bcast_key_count(&s) == 1) && s.me332.bcast_keys_dirty &&
+				  omci_flush_pending_hw_keys(&s) && !s.me332.bcast_keys_dirty &&
+				  s.me332.bcast_keys_installed;
 			bk[2] = 0x00u; bk[3] = 0x02u; memset(&bk[4], 0x5A, 16);
 			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_ENH_SEC_CTL, 0, bk, sizeof(bk));
 			omci_process_frame(&s, req, req_len, resp, sizeof(resp), &rlen);
@@ -1091,15 +1120,60 @@ static bool selftest_me332_suite(bool *t_cmac, bool *t_hmac, bool *t_msk_order,
 	}
 	omci_destroy(&s);
 
+	/* 5. XG-PON / XGS-PON G.987.3 Registration_ID -> OMCI_IK MIC verify/sign & key-switch */
+	omci_config_defaults(&cfg);
+	copy_str_safe(cfg.serial_number, sizeof(cfg.serial_number), "TYGC12345678");
+	omci_init(&s, &cfg);
+	s.skip_sysfs_sync = true;
+	{
+		uint8_t reg_id[36] = "XGPON-REGID-TEST-01";
+		uint8_t pon_tag[8] = { 0x48, 0x57, 0x54, 0x43, 0x01, 0x02, 0x03, 0x04 };
+		uint8_t f44[44], m_in[41], mac[16], exp_tx_mic[16];
+		bool ok_rx_good = false, ok_tx_mic = false, ok_rx_bad = false;
+
+		omci_set_reg_omci_ik(&s, reg_id, pon_tag, true);
+		/* Build 44B XG-PON Baseline Get ONU-G (ME 256) with valid dir=0x01 MIC */
+		memset(f44, 0, sizeof(f44));
+		pon_put_be16(&f44[0], 0x1234u);
+		f44[2] = (uint8_t)(OMCI_MT_GET | 0x40u);
+		f44[3] = OMCI_DEV_BASELINE;
+		pon_put_be16(&f44[4], ME_ONU_G);
+		pon_put_be16(&f44[8], 0x8000u); /* Attr 1 Vendor ID */
+		m_in[0] = 0x01u;
+		memcpy(&m_in[1], f44, 40u);
+		pon_aes128_cmac(s.reg_omci_ik, m_in, 41u, mac);
+		memcpy(&f44[40], mac, 4u);
+
+		if (omci_process_frame(&s, f44, 44u, resp, sizeof(resp), &rlen) &&
+		    rlen == 44u && resp[8] == OMCI_RES_SUCCESS) {
+			ok_rx_good = true;
+			m_in[0] = 0x02u; /* upstream direction */
+			memcpy(&m_in[1], resp, 40u);
+			pon_aes128_cmac(s.reg_omci_ik, m_in, 41u, exp_tx_mic);
+			ok_tx_mic = (memcmp(&resp[40], exp_tx_mic, 4u) == 0);
+		}
+
+		/* Corrupt MIC -> must reject & increment mic_errors */
+		f44[40] ^= 0xFFu;
+		pon_put_be16(&f44[0], 0x1235u);
+		ok_rx_bad = !omci_process_frame(&s, f44, 44u, resp, sizeof(resp), &rlen) &&
+			    s.mic_errors == 1u;
+
+		*t_reg_mic = ok_rx_good && ok_tx_mic && ok_rx_bad;
+	}
+	omci_destroy(&s);
+
 	return *t_cmac && *t_hmac && *t_msk_order && *t_sn_psk && *t_zero_psk &&
-	       *t_zte17 && *t_comb_set && *t_bcast && *t_avc_ord && *t_disabled;
+	       *t_zte17 && *t_comb_set && *t_bcast && *t_avc_ord && *t_disabled &&
+	       *t_reg_mic;
 }
 
 static bool selftest_oam_suite(bool *t_disc, bool *t_fe, bool *t_hw_loid,
 			       bool *t_nak, bool *t_3set, bool *t_quiet,
 			       bool *t_c7_01, bool *t_c7_05, bool *t_c7_0c,
 			       bool *t_c7_21, bool *t_churn, bool *t_dba,
-			       bool *t_e7, bool *t_hybrid, bool *t_setok_stall)
+			       bool *t_e7, bool *t_hybrid, bool *t_setok_stall,
+			       bool *t_fec_aes_llid)
 {
 	static struct oam_state oam;
 	struct pon_daemon_config cfg;
@@ -1447,9 +1521,50 @@ static bool selftest_oam_suite(bool *t_disc, bool *t_fe, bool *t_hw_loid,
 		*t_setok_stall = s_ok && s_bad && no_early && trig1 && no_early2 && trig2 && bounded;
 	}
 
+	/* 9. 10G-EPON US FEC (0x07/0x0139..0x013A), CTC 3.0 AES-128 (0x09 16B) & Multi-LLID TX tag */
+	{
+		/* Flags byte 15 bits [7:3] = llid_idx 3 (3 << 3 = 0x18) */
+		static const uint8_t get_fec[] = {
+			0x03, 0x18, 0x50, 0xFE, 0x11, 0x11, 0x11, 0x01,
+			0x07, 0x01, 0x39, 0x07, 0x01, 0x3A, 0x00
+		};
+		static const uint8_t set_fec_on[] = {
+			0x03, 0x18, 0x50, 0xFE, 0x11, 0x11, 0x11, 0x03,
+			0x07, 0x01, 0x3A, 0x04, 0x00, 0x00, 0x00, 0x02, 0x00
+		};
+		static const uint8_t req_aes128[] = {
+			0x03, 0x18, 0x50, 0xFE, 0x11, 0x11, 0x11, 0x09,
+			0x02, 0x01
+		};
+		uint8_t f_llid = 0, k_llid = 0, k_idx = 0, k_mode = 0, k_len = 0, k_buf[16];
+		bool f_en = false;
+
+		oam_init(&oam, &cfg, NULL);
+		oam.disc_state = OAM_DISC_SEND_ANY;
+
+		rx_len = build_oam_eth(rx, olt_mac, get_fec, sizeof(get_fec));
+		bool g_fec = oam_process_frame(&oam, rx, rx_len, 210000ULL, tx, sizeof(tx), &tx_len) &&
+			     ((tx[15] >> 3) & 0x1Fu) == 3u &&
+			     pon_get_be32(&tx[26]) == 2u && pon_get_be32(&tx[34]) == 3u;
+
+		rx_len = build_oam_eth(rx, olt_mac, set_fec_on, sizeof(set_fec_on));
+		bool s_fec = oam_process_frame(&oam, rx, rx_len, 210100ULL, tx, sizeof(tx), &tx_len) &&
+			     oam_consume_fec_update(&oam, &f_llid, &f_en) &&
+			     f_llid == 3u && f_en;
+
+		rx_len = build_oam_eth(rx, olt_mac, req_aes128, sizeof(req_aes128));
+		bool s_aes = oam_process_frame(&oam, rx, rx_len, 210200ULL, tx, sizeof(tx), &tx_len) &&
+			     tx[21] == 0x09u && tx[22] == 0x03u && tx[23] == 0x01u &&
+			     ((tx[15] >> 3) & 0x1Fu) == 3u &&
+			     oam_consume_enc_key(&oam, &k_llid, &k_idx, &k_mode, k_buf, &k_len) &&
+			     k_llid == 3u && k_idx == 1u && k_mode == 1u && k_len == 16u;
+
+		*t_fec_aes_llid = g_fec && s_fec && s_aes;
+	}
+
 	return *t_disc && *t_fe && *t_hw_loid && *t_nak && *t_3set && *t_quiet &&
 	       *t_c7_01 && *t_c7_05 && *t_c7_0c && *t_c7_21 && *t_churn &&
-	       *t_dba && *t_e7 && *t_hybrid && *t_setok_stall;
+	       *t_dba && *t_e7 && *t_hybrid && *t_setok_stall && *t_fec_aes_llid;
 }
 
 static int run_selftest(struct daemon_ctx *d)
@@ -1477,13 +1592,13 @@ static int run_selftest(struct daemon_ctx *d)
 	/* ME 332 results */
 	bool m_cmac = false, m_hmac = false, m_msk_ord = false, m_sn_psk = false;
 	bool m_zpsk = false, m_zte17 = false, m_comb = false, m_bcast = false;
-	bool m_avc = false, m_dis = false;
+	bool m_avc = false, m_dis = false, m_reg_mic = false;
 
 	/* EPON OAM results */
 	bool o_disc = false, o_fe = false, o_hw_loid = false, o_nak = false;
 	bool o_3set = false, o_quiet = false, o_c7_01 = false, o_c7_05 = false;
 	bool o_c7_0c = false, o_c7_21 = false, o_churn = false, o_dba = false;
-	bool o_e7 = false, o_hyb = false, o_setok_stall = false;
+	bool o_e7 = false, o_hyb = false, o_setok_stall = false, o_fec_aes_llid = false;
 
 	/* Kernel loopback results */
 	bool lb_exec = false, lb_pass = false;
@@ -2025,13 +2140,14 @@ static int run_selftest(struct daemon_ctx *d)
 	/* 4. ME 332 Enhanced Security Suite */
 	bool me332_pass = selftest_me332_suite(&m_cmac, &m_hmac, &m_msk_ord, &m_sn_psk,
 					       &m_zpsk, &m_zte17, &m_comb, &m_bcast,
-					       &m_avc, &m_dis);
+					       &m_avc, &m_dis, &m_reg_mic);
 
 	/* 5. EPON CTC + Huawei 0xE7 OAM Suite */
 	bool oam_pass = selftest_oam_suite(&o_disc, &o_fe, &o_hw_loid, &o_nak,
 					   &o_3set, &o_quiet, &o_c7_01, &o_c7_05,
 					   &o_c7_0c, &o_c7_21, &o_churn, &o_dba,
-					   &o_e7, &o_hyb, &o_setok_stall);
+					   &o_e7, &o_hyb, &o_setok_stall,
+					   &o_fec_aes_llid);
 
 	/* 6. Kernel /dev/bcm6856_omci loopback (48B + Extended 0x0B) if present */
 	if (access(d->omci_dev_path, F_OK) == 0 && access(SYSFS_OMCI_LOOPBACK, F_OK) == 0) {
@@ -2182,7 +2298,8 @@ static int run_selftest(struct daemon_ctx *d)
 	       "    \"combined_set_e000_0300\": %s,\n"
 	       "    \"broadcast_key_table\": %s,\n"
 	       "    \"avc_order\": %s,\n"
-	       "    \"disabled_unknown_me\": %s\n"
+	       "    \"disabled_unknown_me\": %s,\n"
+	       "    \"reg_id_omci_mic\": %s\n"
 	       "  },\n"
 	       "  \"epon_oam\": {\n"
 	       "    \"passed\": %s,\n"
@@ -2200,7 +2317,8 @@ static int run_selftest(struct daemon_ctx *d)
 	       "    \"dba_0x0a\": %s,\n"
 	       "    \"huawei_e7_auth\": %s,\n"
 	       "    \"huawei_hybrid_set\": %s,\n"
-	       "    \"ctc_setok_and_loid_stall\": %s\n"
+	       "    \"ctc_setok_and_loid_stall\": %s,\n"
+	       "    \"fec_aes128_multi_llid\": %s\n"
 	       "  },\n"
 	       "  \"kernel_loopback\": {\n"
 	       "    \"executed\": %s,\n"
@@ -2269,6 +2387,7 @@ static int run_selftest(struct daemon_ctx *d)
 	       m_bcast ? "true" : "false",
 	       m_avc ? "true" : "false",
 	       m_dis ? "true" : "false",
+	       m_reg_mic ? "true" : "false",
 	       oam_pass ? "true" : "false",
 	       o_disc ? "true" : "false",
 	       o_fe ? "true" : "false",
@@ -2285,6 +2404,7 @@ static int run_selftest(struct daemon_ctx *d)
 	       o_e7 ? "true" : "false",
 	       o_hyb ? "true" : "false",
 	       o_setok_stall ? "true" : "false",
+	       o_fec_aes_llid ? "true" : "false",
 	       lb_exec ? "true" : "false",
 	       lb_pass ? "true" : "false",
 	       lb_exec ? "false" : "true",
@@ -2526,20 +2646,72 @@ static int run_daemon(struct daemon_ctx *d)
 						if (oam_process_frame(&d->oam, rx, (size_t)n, now,
 								      tx, sizeof(tx), &tx_len) &&
 						    tx_len > 0) {
-							/* Program EPON Triple Churning key into HW MAC BEFORE sending 0x01 reply */
-							uint8_t c_llid = 0, c_kidx = 0, c_key[3];
-							if (oam_consume_churn_key(&d->oam, &c_llid, &c_kidx, c_key)) {
-								char kcmd[64];
-								snprintf(kcmd, sizeof(kcmd),
-									 "epon_key %u %u 3 %02x%02x%02x\n",
-									 (unsigned int)c_llid,
-									 (unsigned int)c_kidx,
-									 (unsigned int)c_key[0],
-									 (unsigned int)c_key[1],
-									 (unsigned int)c_key[2]);
+							/* Program EPON Triple Churning / AES-128 key into HW MAC BEFORE sending reply */
+							uint8_t c_llid = 0, c_kidx = 0, c_mode = 0, c_klen = 0, c_key[16];
+							if (oam_consume_enc_key(&d->oam, &c_llid, &c_kidx,
+										&c_mode, c_key, &c_klen)) {
+								char kcmd[96];
+								int kpos = snprintf(kcmd, sizeof(kcmd),
+										    "epon_key %u %u %u ",
+										    (unsigned int)c_llid,
+										    (unsigned int)c_kidx,
+										    (unsigned int)c_mode);
+								uint8_t ki;
+								for (ki = 0; ki < c_klen && kpos + 2 < (int)sizeof(kcmd); ki++)
+									kpos += snprintf(&kcmd[kpos],
+											 sizeof(kcmd) - (size_t)kpos,
+											 "%02x",
+											 (unsigned int)c_key[ki]);
+								if (kpos + 1 < (int)sizeof(kcmd)) {
+									kcmd[kpos++] = '\n';
+									kcmd[kpos] = '\0';
+								}
 								(void)write_sysfs_str(SYSFS_DATAPATH_CTL, kcmd);
 								memset(kcmd, 0, sizeof(kcmd));
 								memset(c_key, 0, sizeof(c_key));
+							}
+							/* Apply OAM US FEC (0x07/0x013A) BEFORE sending SETOK if enabled/disabled */
+							{
+								uint8_t f_llid = 0;
+								bool f_en = false;
+								if (oam_consume_fec_update(&d->oam, &f_llid, &f_en)) {
+									char fcmd[48];
+									snprintf(fcmd, sizeof(fcmd),
+										 "epon_fec %u %u\n",
+										 (unsigned int)f_llid,
+										 f_en ? 1u : 0u);
+									(void)write_sysfs_str(SYSFS_DATAPATH_CTL, fcmd);
+								}
+							}
+							/* Apply OAM DBA (0x0A) thresholds to EPN hardware */
+							{
+								uint8_t d_llid = 0, d_qsets = 0;
+								uint16_t d_thresh = 0;
+								if (oam_consume_dba_update(&d->oam, &d_llid,
+											   &d_qsets, &d_thresh)) {
+									char dcmd[64];
+									snprintf(dcmd, sizeof(dcmd),
+										 "epon_dba %u %u %u\n",
+										 (unsigned int)d_llid,
+										 (unsigned int)d_qsets,
+										 (unsigned int)d_thresh);
+									(void)write_sysfs_str(SYSFS_DATAPATH_CTL, dcmd);
+								}
+							}
+							/* Sync OAM Port VLANs (0xC7/0x0021) into kernel datapath table */
+							if (oam_consume_vlan_sync(&d->oam)) {
+								size_t vi;
+								for (vi = 0; vi < OAM_MAX_VLAN_PORTS; vi++) {
+									if (!d->oam.vlans[vi].used)
+										continue;
+									char vcmd[64];
+									snprintf(vcmd, sizeof(vcmd),
+										 "vlan %u %u 4095 %u\n",
+										 (unsigned int)(d->oam.vlans[vi].obj_inst & 0xFFFFu),
+										 (unsigned int)d->oam.vlans[vi].pvid,
+										 (unsigned int)d->oam.vlans[vi].mode);
+									(void)write_sysfs_str(SYSFS_DATAPATH_CTL, vcmd);
+								}
 							}
 							ssize_t nw = write(oam_fd, tx, tx_len);
 							if (nw < 0 && errno != EAGAIN &&
@@ -2593,7 +2765,10 @@ static int run_daemon(struct daemon_ctx *d)
 
 		/* EPON soft deregister from CTC 0xC9/0x0001 ResetONU or bounded LOID-stall recovery */
 		if (oam_consume_dereg_request(&d->oam)) {
-			(void)write_sysfs_str(SYSFS_EPON_DEREGISTER, "0\n");
+			char dreg[16];
+			snprintf(dreg, sizeof(dreg), "%u\n",
+				 (unsigned int)d->oam.last_rx_llid_idx);
+			(void)write_sysfs_str(SYSFS_EPON_DEREGISTER, dreg);
 			log_event_cb(d, "info", "oam_epon_deregister",
 				     "Issued EPON soft deregister via /sys/kernel/bcm6856_pon/epon_deregister");
 		}

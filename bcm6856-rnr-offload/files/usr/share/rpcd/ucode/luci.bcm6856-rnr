@@ -198,6 +198,30 @@ return {
 			call: function() {
 				return rnr.tcam_selftest();
 			}
+		},
+		wfo_ctrl: {
+			args: { action: 'enable', radio: -1 },
+			call: function(req) {
+				return rnr.wfo_ctrl(req.args.action, req.args.radio);
+			}
+		},
+		qm_aqm_ctrl: {
+			args: { cmd: 'mode codel' },
+			call: function(req) {
+				return rnr.qm_aqm_ctrl(req.args.cmd);
+			}
+		},
+		netflow_ctrl: {
+			args: { cmd: 'clear' },
+			call: function(req) {
+				return rnr.netflow_ctrl(req.args.cmd);
+			}
+		},
+		hw_tap_ctrl: {
+			args: { cmd: 'enable 0' },
+			call: function(req) {
+				return rnr.hw_tap_ctrl(req.args.cmd);
+			}
 		}
 	}
 };

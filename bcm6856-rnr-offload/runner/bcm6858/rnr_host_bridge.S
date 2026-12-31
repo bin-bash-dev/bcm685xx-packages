@@ -39,6 +39,7 @@
 .equ HOST_TX_RING_BASE,   0x0c00  /* 64 entries x 16 B (0x0c00..0x0fff) */
 .equ HOST_TX_RING_MASK,   0x03f0
 .equ WAN_TX_SEQ_CTR_OFF,  0x1a00  /* BBH_TX_WAN HW completion seq [0..39] */
+.equ PON_TX_CFG_OFF,      0x1a40  /* 16B PON TX config ([3]=pon_mode: 3=EPON1G, 4=EPON10G) */
 .equ WAN_HOST_TX_CNT_OFF, 0x1a80  /* per-T-CONT host TX seq [0..39] */
 .equ WAN_FP_TX_CNT_OFF,   0x1ab0  /* per-T-CONT fastpath TX seq [0..39] */
 
@@ -389,6 +390,19 @@ tx_ring_send:
 	st.b	r23, [r21]
 	ld.d	r12, [r18 + 8]			/* W2 (r12), W3 (r13) */
 	movi	r14, 0				/* W0 = 0 */
+	ext	r20, r10, 6, 0, 0
+	cmpi	r20, BB_ID_TX_PON_ETH_PD
+	bne.0	tx_ring_send_pd
+	ld.b	r22, [PON_TX_CFG_OFF + 3]
+	nop
+	cmpi	r22, 3
+	blo.0	tx_ring_send_pd
+	ori	r20, r10, 1			/* 0x2f | (tcont_q << 6) = BB_ID_TX_PON_ETH_STAT */
+	mov	r24, r15
+	ext	r15, r15, 14, 0, 0
+	bb_msg	r0,  r20, r14, b14=0, b13=1, cmd=0x01
+	mov	r15, r24
+tx_ring_send_pd:
 	bb_msg	r12, r10, r14, b14=1, b13=0, cmd=0x01
 	st.w	r0,  [r18 + 0]			/* release slot to Linux */
 	addi	r18, r18, 16

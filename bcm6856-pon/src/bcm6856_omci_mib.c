@@ -21,6 +21,7 @@
 
 #define SYSFS_OPTICAL_PATH	"/sys/kernel/bcm6856_pon/optical"
 #define SYSFS_STATUS_PATH	"/sys/kernel/bcm6856_pon/status"
+#define SYSFS_SESSION_IK_PATH	"/sys/kernel/bcm6856_pon/session_omci_ik"
 #define SYSFS_DATAPATH_CTL	"/sys/kernel/bcm6856_pon/datapath_ctl"
 #define SYSFS_SERVICE_READY	"/sys/kernel/bcm6856_pon/service_ready"
 
@@ -1187,21 +1188,48 @@ void omci_refresh_eth_carriers(struct omci_state *st)
 
 /* ==================== Async Frame Queue (AVCs, Alarms, TestResult) ==================== */
 
+static void read_kernel_pon_tag(const struct omci_state *st, uint8_t pon_tag[8]);
+
+static void omci_compute_mic_with_key(const uint8_t key[16], uint8_t dir_byte,
+				      const uint8_t *pdu, size_t pdu_len,
+				      uint8_t out[4])
+{
+	uint8_t msg[1 + OMCI_EXT_HDR_LEN + OMCI_EXT_MAX_CONTENT];
+	uint8_t mac[16];
+
+	if (pdu_len > OMCI_EXT_HDR_LEN + OMCI_EXT_MAX_CONTENT) {
+		memset(out, 0, 4);
+		return;
+	}
+	msg[0] = dir_byte;
+	memcpy(&msg[1], pdu, pdu_len);
+	pon_aes128_cmac(key, msg, 1u + pdu_len, mac);
+	memcpy(out, mac, 4);
+	memset(mac, 0, sizeof(mac));
+}
+
 static void omci_compute_mic_or_crc(const struct omci_state *st,
 				    const uint8_t *pdu, size_t pdu_len,
-				    bool use_crc_fallback, uint8_t out[4])
+				    bool use_crc_fallback,
+				    const uint8_t *key_override,
+				    uint8_t out[4])
 {
-	if (st && st->me332.omci_ik_valid &&
-	    pdu_len <= OMCI_EXT_HDR_LEN + OMCI_EXT_MAX_CONTENT) {
-		/* ITU-T G.987.3 §15.5.4 / G.988 §B.2.1: upstream direction = 0x02 */
-		uint8_t msg[1 + OMCI_EXT_HDR_LEN + OMCI_EXT_MAX_CONTENT];
-		uint8_t mac[16];
+	const uint8_t *ik = NULL;
 
-		msg[0] = 0x02u;
-		memcpy(&msg[1], pdu, pdu_len);
-		pon_aes128_cmac(st->me332.omci_ik, msg, 1u + pdu_len, mac);
-		memcpy(out, mac, 4);
-		memset(mac, 0, sizeof(mac));
+	if (key_override) {
+		ik = key_override;
+	} else if (st) {
+		if (st->active_omci_ik_valid)
+			ik = st->active_omci_ik;
+		else if (st->me332.omci_ik_valid && !st->me332_omci_ik_pending)
+			ik = st->me332.omci_ik;
+		else if (st->reg_omci_ik_valid)
+			ik = st->reg_omci_ik;
+	}
+
+	if (ik && pdu_len <= OMCI_EXT_HDR_LEN + OMCI_EXT_MAX_CONTENT) {
+		/* ITU-T G.987.3 §15.5.4 / G.988 §B.2.1: upstream direction = 0x02 */
+		omci_compute_mic_with_key(ik, 0x02u, pdu, pdu_len, out);
 		return;
 	}
 	if (use_crc_fallback) {
@@ -1212,9 +1240,180 @@ static void omci_compute_mic_or_crc(const struct omci_state *st,
 	}
 }
 
-static void queue_async_frame(struct omci_state *st, uint8_t dev_id, uint16_t tci,
-			      uint8_t mt, uint16_t cls, uint16_t inst,
-			      const uint8_t *content, size_t content_len)
+void omci_set_reg_omci_ik(struct omci_state *st, const uint8_t reg_id[36],
+			  const uint8_t pon_tag[8], bool is_ngpon)
+{
+	static const uint8_t dflt_key[16] = {
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55
+	};
+	static const uint8_t label_sk[8] = {
+		0x53, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x4b
+	};
+	static const uint8_t label_oik[16] = {
+		0x4f, 0x4d, 0x43, 0x49, 0x49, 0x6e, 0x74, 0x65,
+		0x67, 0x72, 0x69, 0x74, 0x79, 0x4b, 0x65, 0x79
+	};
+	uint8_t sn[8], msk[16], sk_in[24], sk[16], zero_reg[36] = { 0 };
+	const uint8_t *rid = reg_id ? reg_id : zero_reg;
+
+	if (!st)
+		return;
+
+	st->is_ngpon_mode = is_ngpon;
+	omci_encode_serial(st->cfg.vendor_id, st->cfg.serial_number, sn);
+	pon_aes128_cmac(dflt_key, rid, 36u, msk);
+	memcpy(&sk_in[0], sn, 8);
+	if (pon_tag)
+		memcpy(&sk_in[8], pon_tag, 8);
+	else
+		memset(&sk_in[8], 0, 8);
+	memcpy(&sk_in[16], label_sk, 8);
+	pon_aes128_cmac(msk, sk_in, sizeof(sk_in), sk);
+	pon_aes128_cmac(sk, label_oik, sizeof(label_oik), st->reg_omci_ik);
+	st->reg_omci_ik_valid = true;
+
+	if (!st->me332.authenticated) {
+		memcpy(st->active_omci_ik, st->reg_omci_ik, 16);
+		st->active_omci_ik_valid = true;
+	}
+
+	memset(msk, 0, sizeof(msk));
+	memset(sk_in, 0, sizeof(sk_in));
+	memset(sk, 0, sizeof(sk));
+}
+
+void omci_sync_kernel_session_key(struct omci_state *st)
+{
+	FILE *fp;
+	char buf[128], mode_str[24], hex_str[40];
+	unsigned int epoch = 0;
+
+	if (!st || st->skip_sysfs_sync)
+		return;
+
+	fp = fopen(SYSFS_SESSION_IK_PATH, "r");
+	if (!fp)
+		return;
+	if (!fgets(buf, sizeof(buf), fp)) {
+		fclose(fp);
+		return;
+	}
+	fclose(fp);
+
+	if (sscanf(buf, "%u %23s %39s", &epoch, mode_str, hex_str) != 3)
+		return;
+
+	st->is_ngpon_mode = (strcmp(mode_str, "xgpon") == 0 ||
+			     strcmp(mode_str, "xgspon") == 0);
+
+	if (strcmp(hex_str, "none") == 0) {
+		if (!st->is_ngpon_mode) {
+			st->reg_omci_ik_valid = false;
+			if (!st->me332.authenticated)
+				st->active_omci_ik_valid = false;
+		}
+		return;
+	}
+
+	if (strlen(hex_str) == 32u &&
+	    (epoch != st->kernel_key_epoch || !st->reg_omci_ik_valid)) {
+		uint8_t ik[16];
+		if (pon_decode_hex(hex_str, ik, 16u)) {
+			memcpy(st->reg_omci_ik, ik, 16);
+			st->reg_omci_ik_valid = true;
+			st->kernel_key_epoch = epoch;
+			if (!st->me332.authenticated) {
+				memcpy(st->active_omci_ik, ik, 16);
+				st->active_omci_ik_valid = true;
+			}
+			memset(ik, 0, sizeof(ik));
+		}
+	}
+	memset(buf, 0, sizeof(buf));
+	memset(hex_str, 0, sizeof(hex_str));
+}
+
+static bool omci_verify_rx_mic(struct omci_state *st, const uint8_t *req,
+			       size_t pdu_len, const uint8_t rx_mic[4],
+			       bool allow_crc_fallback)
+{
+	static const uint8_t dflt_key[16] = {
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55
+	};
+	uint8_t cands[5][16];
+	size_t n_cands = 0, i;
+	uint8_t calc[4];
+	bool all_zero = (rx_mic[0] == 0 && rx_mic[1] == 0 &&
+			 rx_mic[2] == 0 && rx_mic[3] == 0);
+
+	/* Allow zero placeholder MIC in non-NGPON mock tests */
+	if (all_zero && !st->is_ngpon_mode)
+		return true;
+
+	/* Candidate priority: ME 332 -> locked active -> kernel RegID -> zero-RegID -> 0x55*16 */
+	if (st->me332.omci_ik_valid)
+		memcpy(cands[n_cands++], st->me332.omci_ik, 16);
+	if (st->active_omci_ik_valid)
+		memcpy(cands[n_cands++], st->active_omci_ik, 16);
+	if (st->reg_omci_ik_valid)
+		memcpy(cands[n_cands++], st->reg_omci_ik, 16);
+
+	if (st->is_ngpon_mode) {
+		static const uint8_t label_sk[8] = {
+			0x53, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x4b
+		};
+		static const uint8_t label_oik[16] = {
+			0x4f, 0x4d, 0x43, 0x49, 0x49, 0x6e, 0x74, 0x65,
+			0x67, 0x72, 0x69, 0x74, 0x79, 0x4b, 0x65, 0x79
+		};
+		uint8_t zero_reg[36] = { 0 }, pon_tag[8], sn[8], msk[16], sk_in[24], sk[16];
+
+		read_kernel_pon_tag(st, pon_tag);
+		omci_encode_serial(st->cfg.vendor_id, st->cfg.serial_number, sn);
+		pon_aes128_cmac(dflt_key, zero_reg, sizeof(zero_reg), msk);
+		memcpy(&sk_in[0], sn, 8);
+		memcpy(&sk_in[8], pon_tag, 8);
+		memcpy(&sk_in[16], label_sk, 8);
+		pon_aes128_cmac(msk, sk_in, sizeof(sk_in), sk);
+		pon_aes128_cmac(sk, label_oik, sizeof(label_oik), cands[n_cands++]);
+		memcpy(cands[n_cands++], dflt_key, 16);
+		memset(msk, 0, sizeof(msk));
+		memset(sk_in, 0, sizeof(sk_in));
+		memset(sk, 0, sizeof(sk));
+	}
+
+	for (i = 0; i < n_cands; i++) {
+		/* ITU-T G.987.3 §15.5.4 / G.988 §B.2.1: downstream direction = 0x01 */
+		omci_compute_mic_with_key(cands[i], 0x01u, req, pdu_len, calc);
+		if (pon_ct_memeq(calc, rx_mic, 4u)) {
+			memcpy(st->active_omci_ik, cands[i], 16);
+			st->active_omci_ik_valid = true;
+			memset(cands, 0, sizeof(cands));
+			return true;
+		}
+	}
+	memset(cands, 0, sizeof(cands));
+
+	/* Allow GPON Extended 0x0B AAL5 CRC-32 frames when fallback permitted */
+	if (allow_crc_fallback) {
+		uint32_t expected_crc = pon_aal5_crc32(req, pdu_len);
+		if (expected_crc == pon_get_be32(rx_mic))
+			return true;
+	}
+
+	if (!st->is_ngpon_mode)
+		return true;
+
+	st->mic_errors++;
+	return false;
+}
+
+static void queue_async_frame_key(struct omci_state *st, uint8_t dev_id, uint16_t tci,
+				  uint8_t mt, uint16_t cls, uint16_t inst,
+				  const uint8_t *content, size_t content_len,
+				  const uint8_t *key_override)
 {
 	struct omci_async_frame *slot;
 	uint8_t *f;
@@ -1239,7 +1438,7 @@ static void queue_async_frame(struct omci_state *st, uint8_t dev_id, uint16_t tc
 			memcpy(&f[10], content, clen);
 		/* 4-byte MIC (XG-PON1/XGS-PON) or AAL5 CRC-32 (GPON Extended 0x0B) */
 		omci_compute_mic_or_crc(st, f, OMCI_EXT_HDR_LEN + clen, true,
-					&f[10 + clen]);
+					key_override, &f[10 + clen]);
 		slot->len = (uint16_t)(OMCI_EXT_HDR_LEN + clen + OMCI_EXT_MIC_LEN);
 	} else if (st->base_44b) {
 		size_t clen = content_len > 32u ? 32u : content_len;
@@ -1251,7 +1450,7 @@ static void queue_async_frame(struct omci_state *st, uint8_t dev_id, uint16_t tc
 		if (content && clen > 0)
 			memcpy(&f[8], content, clen);
 		/* 44B XG-PON1 Baseline 0x0A: 40B PDU + 4B AES-CMAC-128 MIC */
-		omci_compute_mic_or_crc(st, f, 40u, false, &f[40]);
+		omci_compute_mic_or_crc(st, f, 40u, false, key_override, &f[40]);
 		slot->len = OMCI_BASE_PDU_LEN;
 	} else {
 		size_t clen = content_len > 32u ? 32u : content_len;
@@ -1273,9 +1472,17 @@ static void queue_async_frame(struct omci_state *st, uint8_t dev_id, uint16_t tc
 	st->async_count++;
 }
 
-static void queue_avc(struct omci_state *st, uint8_t dev_id, uint16_t prio_tci,
-		      uint16_t cls, uint16_t inst, uint16_t attr_mask,
-		      const uint8_t *val, size_t val_len)
+static void queue_async_frame(struct omci_state *st, uint8_t dev_id, uint16_t tci,
+			      uint8_t mt, uint16_t cls, uint16_t inst,
+			      const uint8_t *content, size_t content_len)
+{
+	queue_async_frame_key(st, dev_id, tci, mt, cls, inst, content, content_len, NULL);
+}
+
+static void queue_avc_key(struct omci_state *st, uint8_t dev_id, uint16_t prio_tci,
+			  uint16_t cls, uint16_t inst, uint16_t attr_mask,
+			  const uint8_t *val, size_t val_len,
+			  const uint8_t *key_override)
 {
 	uint8_t buf[64];
 	size_t n = val_len > 60u ? 60u : val_len;
@@ -1283,8 +1490,15 @@ static void queue_avc(struct omci_state *st, uint8_t dev_id, uint16_t prio_tci,
 	pon_put_be16(&buf[0], attr_mask);
 	if (val && n > 0)
 		memcpy(&buf[2], val, n);
-	queue_async_frame(st, dev_id, (uint16_t)(prio_tci & 0x8000u),
-			  OMCI_MT_AVC, cls, inst, buf, 2u + n);
+	queue_async_frame_key(st, dev_id, (uint16_t)(prio_tci & 0x8000u),
+			      OMCI_MT_AVC, cls, inst, buf, 2u + n, key_override);
+}
+
+static void queue_avc(struct omci_state *st, uint8_t dev_id, uint16_t prio_tci,
+		      uint16_t cls, uint16_t inst, uint16_t attr_mask,
+		      const uint8_t *val, size_t val_len)
+{
+	queue_avc_key(st, dev_id, prio_tci, cls, inst, attr_mask, val, val_len, NULL);
 }
 
 bool omci_pop_async_tx(struct omci_state *st, uint8_t *out, size_t out_cap,
@@ -1320,6 +1534,14 @@ static void me332_reset_state(struct omci_state *st)
 	m->selected_algo = 1; /* AES-CMAC-128 default */
 	m->auth_status = 1;   /* Waiting for OLT challenge */
 	memset(m->msk_name, 0xFF, 16);
+	st->me332_omci_ik_pending = false;
+	if (st->reg_omci_ik_valid) {
+		memcpy(st->active_omci_ik, st->reg_omci_ik, 16);
+		st->active_omci_ik_valid = true;
+	} else {
+		memset(st->active_omci_ik, 0, sizeof(st->active_omci_ik));
+		st->active_omci_ik_valid = false;
+	}
 
 	if ((me = find_me(st, ME_ENH_SEC_CTL, 0)) && sc) {
 		set_attr_u8(me, sc, 4, m->selected_algo);
@@ -1515,12 +1737,20 @@ static void derive_g987_ploam_ik(const struct omci_state *st,
 
 bool omci_flush_pending_hw_keys(struct omci_state *st)
 {
-	char cmd[64];
+	char cmd[80];
 	int pos, i;
 	bool flushed = false;
 
 	if (!st)
 		return false;
+
+	/* Commit ME 332 derived OMCI_IK strictly AFTER sending Step 2 Set Response */
+	if (st->me332_omci_ik_pending && st->me332.omci_ik_valid) {
+		memcpy(st->active_omci_ik, st->me332.omci_ik, 16);
+		st->active_omci_ik_valid = true;
+		st->me332_omci_ik_pending = false;
+		flushed = true;
+	}
 
 	if (st->me332.ploam_ik_pending) {
 		pos = snprintf(cmd, sizeof(cmd), "ploam_ik ");
@@ -1562,6 +1792,50 @@ bool omci_flush_pending_hw_keys(struct omci_state *st)
 		flushed = true;
 		emit_event(st, "info", "omci_me332_kek",
 			   "Plumbed ME 332 derived KEK to hardware MAC");
+	}
+
+	/* Plumb ME 332 Attr 11 Broadcast/Multicast AES keys (key_idx 1/2 -> ds slot 3/4) */
+	if (st->me332.bcast_keys_dirty) {
+		uint8_t kidx;
+
+		for (kidx = 1u; kidx <= 2u; kidx++) {
+			const struct omci_me332_bcast_key *found = NULL;
+			size_t j;
+
+			for (j = 0; j < OMCI_ME332_MAX_BCAST_KEYS; j++) {
+				if (st->me332.bcast_keys[j].used &&
+				    st->me332.bcast_keys[j].key_idx == kidx) {
+					found = &st->me332.bcast_keys[j];
+					break;
+				}
+			}
+
+			if (found) {
+				pos = snprintf(cmd, sizeof(cmd), "aes_key ds %u ",
+					       (unsigned int)(2u + kidx));
+				for (i = 0; i < 16 && pos + 2 < (int)sizeof(cmd); i++)
+					pos += snprintf(&cmd[pos],
+							sizeof(cmd) - (size_t)pos,
+							"%02x",
+							(unsigned int)found->key[i]);
+				if (pos + 1 < (int)sizeof(cmd)) {
+					cmd[pos++] = '\n';
+					cmd[pos] = '\0';
+				}
+			} else {
+				snprintf(cmd, sizeof(cmd), "aes_key ds %u clear\n",
+					 (unsigned int)(2u + kidx));
+			}
+
+			if (!st->skip_sysfs_sync)
+				(void)write_sysfs_file(SYSFS_DATAPATH_CTL, cmd);
+			memset(cmd, 0, sizeof(cmd));
+		}
+		st->me332.bcast_keys_dirty = false;
+		st->me332.bcast_keys_installed = true;
+		flushed = true;
+		emit_event(st, "info", "omci_me332_bcast_keys",
+			   "Plumbed ME 332 Attr 11 multicast/broadcast AES keys to HW");
 	}
 
 	return flushed;
@@ -1684,6 +1958,18 @@ static void me332_run_step2(struct omci_state *st, uint8_t dev_id, uint16_t req_
 		st->last_auth_failure[0] = '\0';
 		derive_g987_ploam_ik(st, m->msk, sn, m->ploam_ik, m->omci_ik, m->kek);
 		m->omci_ik_valid = true;
+		/*
+		 * ITU-T G.987.3 §15.5.4 key-switch boundary:
+		 * - The Step 2 Set Response still uses the pre-ME332 active_omci_ik
+		 *   (so if active_omci_ik is valid, defer committing until flush!).
+		 * - The Attr 10 (MSK_NAME) & Attr 9=3 AVCs are signed with the NEW
+		 *   ME 332 OMCI_IK so the OLT atomically detects and commits it!
+		 */
+		st->me332_omci_ik_pending = st->active_omci_ik_valid;
+		if (!st->active_omci_ik_valid) {
+			memcpy(st->active_omci_ik, m->omci_ik, 16);
+			st->active_omci_ik_valid = true;
+		}
 		m->ploam_ik_pending = true;
 		m->ploam_ik_installed = false;
 		m->kek_pending = true;
@@ -1692,8 +1978,10 @@ static void me332_run_step2(struct omci_state *st, uint8_t dev_id, uint16_t req_
 		set_attr_u8(me, sc, 9, m->auth_status);
 
 		/* CRITICAL: Queue Attr 10 (16B MSK_NAME) AVC BEFORE Attr 9 (3) AVC! */
-		queue_avc(st, dev_id, req_tci, ME_ENH_SEC_CTL, 0, 0x0040u, m->msk_name, 16);
-		queue_avc(st, dev_id, req_tci, ME_ENH_SEC_CTL, 0, 0x0080u, &m->auth_status, 1);
+		queue_avc_key(st, dev_id, req_tci, ME_ENH_SEC_CTL, 0, 0x0040u,
+			      m->msk_name, 16, m->omci_ik);
+		queue_avc_key(st, dev_id, req_tci, ME_ENH_SEC_CTL, 0, 0x0080u,
+			      &m->auth_status, 1, m->omci_ik);
 		emit_event(st, "info", "omci_me332_auth",
 			   m->selected_algo == 2 ? "authenticated (HMAC-SHA-256)"
 						 : "authenticated (AES-CMAC-128)");
@@ -2230,11 +2518,14 @@ static bool write_table_attr(struct omci_state *st, struct omci_me_instance *me,
 					uint8_t kidx = val[off + 1u];
 					if (action == 2u) {
 						memset(m->bcast_keys, 0, sizeof(m->bcast_keys));
+						m->bcast_keys_dirty = true;
 					} else if (action == 1u) {
 						for (i = 0; i < OMCI_ME332_MAX_BCAST_KEYS; i++) {
 							if (m->bcast_keys[i].used &&
-							    m->bcast_keys[i].key_idx == kidx)
+							    m->bcast_keys[i].key_idx == kidx) {
 								m->bcast_keys[i].used = false;
+								m->bcast_keys_dirty = true;
+							}
 						}
 					} else if (action == 0u) {
 						int slot = -1;
@@ -2253,6 +2544,7 @@ static bool write_table_attr(struct omci_state *st, struct omci_me_instance *me,
 							m->bcast_keys[slot].key_idx = kidx;
 							memcpy(m->bcast_keys[slot].key,
 							       &val[off + 2u], 16);
+							m->bcast_keys_dirty = true;
 						}
 					}
 				}
@@ -2453,7 +2745,7 @@ void omci_solve_datapath(struct omci_state *st)
 		const struct omci_me_instance *ctp = &st->mes[i];
 		const uint8_t *p_gid, *p_tc, *p_dir, *p_enc;
 		uint16_t gem_id, tc_ptr, alloc_id = 0xFFFFu;
-		uint8_t dir;
+		uint8_t dir, enc_ring;
 		bool enc, is_mc = false;
 		uint16_t bp_inst = 0xFFFFu;
 		uint16_t path_vids[16];
@@ -2472,7 +2764,8 @@ void omci_solve_datapath(struct omci_state *st)
 		gem_id = pon_get_be16(p_gid);
 		tc_ptr = pon_get_be16(p_tc);
 		dir = *p_dir;
-		enc = (p_enc && *p_enc != 0);
+		enc_ring = p_enc ? *p_enc : 0u;
+		enc = (enc_ring != 0u);
 		if (gem_id == 0u || gem_id == 0xFFFFu)
 			continue;
 
@@ -2625,6 +2918,7 @@ void omci_solve_datapath(struct omci_state *st)
 				p->gem_ctp_inst = ctp->inst_id;
 				p->gem_port_id = gem_id;
 				p->direction = dir;
+				p->enc_ring = enc_ring;
 				p->multicast = is_mc;
 				p->encrypted = enc;
 				p->bridge_port_inst = bp_inst;
@@ -2683,6 +2977,7 @@ void omci_solve_datapath(struct omci_state *st)
 			dp.paths[0].gem_ctp_inst = ctp->inst_id;
 			dp.paths[0].gem_port_id = gem_id;
 			dp.paths[0].direction = *p_dir;
+			dp.paths[0].enc_ring = p_enc ? *p_enc : 0u;
 			dp.paths[0].multicast = (*p_dir == 2u);
 			dp.paths[0].encrypted = (p_enc && *p_enc != 0);
 			dp.paths[0].bridge_port_inst = 0xFFFFu;
@@ -2719,11 +3014,14 @@ void omci_solve_datapath(struct omci_state *st)
 				const struct omci_dp_path *p = &dp.paths[idx];
 				unsigned int dir = (p->direction >= 1u && p->direction <= 3u) ?
 						   (unsigned int)p->direction : 3u;
+				/* G.988 ME 268 Attr 8: 1=unicast DS+US (enc=2), 2/3=DS/mcast (enc=1) */
+				unsigned int enc_arg = (!p->multicast && p->enc_ring == 1u) ? 2u :
+						       (p->encrypted ? 1u : 0u);
 				snprintf(cmd, sizeof(cmd), "gem %u %u %u %u %u\n",
 					 (unsigned int)p->gem_port_id,
 					 (unsigned int)(p->multicast ? 0u : p->alloc_id),
 					 dir,
-					 p->encrypted ? 1u : 0u,
+					 enc_arg,
 					 p->multicast ? 1u : 0u);
 				(void)write_sysfs_file(SYSFS_DATAPATH_CTL, cmd);
 				if (p->vlan_id < 4095u) {
@@ -3338,7 +3636,7 @@ static size_t encode_response_frame(const struct omci_state *st,
 			memcpy(&resp[10], content, content_len);
 		/* 4-byte AES-CMAC MIC (XG-PON1/XGS-PON) or ITU-T AAL5 CRC-32 (GPON Extended 0x0B) */
 		omci_compute_mic_or_crc(st, resp, OMCI_EXT_HDR_LEN + content_len, true,
-					&resp[10 + content_len]);
+					NULL, &resp[10 + content_len]);
 		return total;
 	} else if (base_44b) {
 		size_t n = content_len > 32u ? 32u : content_len;
@@ -3353,7 +3651,7 @@ static size_t encode_response_frame(const struct omci_state *st,
 		if (content && n > 0)
 			memcpy(&resp[8], content, n);
 		/* 44B XG-PON1 Baseline 0x0A: 40B PDU + 4B AES-CMAC-128 MIC */
-		omci_compute_mic_or_crc(st, resp, 40u, false, &resp[40]);
+		omci_compute_mic_or_crc(st, resp, 40u, false, NULL, &resp[40]);
 		return OMCI_BASE_PDU_LEN;
 	} else {
 		uint32_t crc;
@@ -4037,12 +4335,13 @@ bool omci_process_frame(struct omci_state *st, const uint8_t *req, size_t req_le
 		return false;
 
 	*resp_len = 0;
+	omci_sync_kernel_session_key(st);
 	dev_id = req[3];
 
 	if (dev_id == OMCI_DEV_BASELINE) {
 		if (req_len < OMCI_BASE_PDU_LEN)
 			return false;
-		/* Validate AAL5 CRC-32 on 48B frames with 0x0028 trailer; allow 44B XG-PON1 */
+		/* Validate AAL5 CRC-32 on 48B GPON frames; verify AES-CMAC MIC on 44B XG-PON */
 		if (req_len == OMCI_BASE_FRAME_LEN &&
 		    pon_get_be16(&req[42]) == OMCI_BASE_SDU_TRAILER) {
 			uint32_t expected = pon_aal5_crc32(req, OMCI_BASE_PDU_LEN);
@@ -4053,6 +4352,8 @@ bool omci_process_frame(struct omci_state *st, const uint8_t *req, size_t req_le
 			}
 		} else if (req_len == OMCI_BASE_PDU_LEN) {
 			is_base_44b = true;
+			if (!omci_verify_rx_mic(st, req, 40u, &req[40], false))
+				return false;
 		}
 		st->base_44b = is_base_44b;
 		req_c = &req[8];
@@ -4066,6 +4367,12 @@ bool omci_process_frame(struct omci_state *st, const uint8_t *req, size_t req_le
 		clen = pon_get_be16(&req[8]);
 		if ((size_t)OMCI_EXT_HDR_LEN + clen > req_len)
 			return false;
+		if ((size_t)OMCI_EXT_HDR_LEN + clen + OMCI_EXT_MIC_LEN <= req_len) {
+			if (!omci_verify_rx_mic(st, req, OMCI_EXT_HDR_LEN + clen,
+						&req[OMCI_EXT_HDR_LEN + clen],
+						true))
+				return false;
+		}
 		st->base_44b = false;
 		req_c = &req[10];
 		req_clen = clen;

@@ -117,16 +117,27 @@ struct oam_state {
 	/* Multi-instance Port VLAN (32 slots) & Multicast */
 	struct oam_port_vlan vlans[OAM_MAX_VLAN_PORTS];
 	struct oam_mcast_cfg mcast[OAM_MAX_VLAN_PORTS];
+	bool vlan_sync_pending;
 
-	/* Churning (0x09) & DBA (0x0A) */
+	/* Encryption (0x09 Triple Churning / CTC 3.0 AES-128), FEC (0x07/0x013A) & DBA (0x0A) */
 	uint8_t last_rx_llid_idx;
+	bool aes128_mode;
 	bool churn_key_pending;
 	uint8_t churn_llid_idx;
 	uint8_t last_churn_key_idx;
 	uint8_t last_churn_key[3];
+	uint8_t enc_key_mode;
+	uint8_t enc_key_len;
+	uint8_t last_enc_key[16];
 	uint32_t churning_count;
+	bool us_fec_enabled;
+	bool us_fec_pending;
+	uint8_t us_fec_llid_idx;
+	uint32_t fec_updates;
 	uint8_t dba_qsets;
 	uint16_t dba_thresh;
+	uint8_t dba_llid_idx;
+	bool dba_sync_pending;
 	uint32_t dba_updates;
 
 	/* Huawei 0xE7 Dynamic Auth */
@@ -172,9 +183,17 @@ bool oam_tick(struct oam_state *st, uint64_t now_ms,
 /* Consume pending EPON deregister request (from ResetONU or LOID-stall recovery) */
 bool oam_consume_dereg_request(struct oam_state *st);
 
-/* Consume pending CTC 0x09 Triple Churning key for kernel datapath_ctl plumbing */
+/* Consume pending CTC 0x09 Triple Churning / AES-128 key for kernel datapath_ctl plumbing */
 bool oam_consume_churn_key(struct oam_state *st, uint8_t *llid_idx,
 			   uint8_t *key_idx, uint8_t key[3]);
+bool oam_consume_enc_key(struct oam_state *st, uint8_t *llid_idx,
+			 uint8_t *key_idx, uint8_t *mode,
+			 uint8_t key[16], uint8_t *key_len);
+bool oam_consume_fec_update(struct oam_state *st, uint8_t *llid_idx,
+			    bool *enable);
+bool oam_consume_dba_update(struct oam_state *st, uint8_t *llid_idx,
+			    uint8_t *qsets, uint16_t *thresh);
+bool oam_consume_vlan_sync(struct oam_state *st);
 
 const char *oam_disc_state_name(enum oam_disc_state s);
 const char *oam_auth_state_name(enum oam_auth_state s);

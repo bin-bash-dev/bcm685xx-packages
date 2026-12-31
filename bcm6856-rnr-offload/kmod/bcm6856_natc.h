@@ -61,6 +61,7 @@
 #define RNR_WMB_CFG3			0x004cU
 #define RNR_WMB_CFG4			0x0050U
 #define RNR_WMB_PROBE_TAG		0x0054U
+#define RNR_WMB_QUIESCE			0x007cU	/* BE32: 1 = park timer workers in mode-7 sleep */
 #define RNR_WMB_TX_HOST_CNT		0x0080U
 #define RNR_WMB_TX_Q_PKTS(q)		(0x00c0U + ((q) * 4U))	/* 8 x BE32 Q0..Q7 pkts */
 #define RNR_WMB_TX_Q_QUANTA		0x00f8U			/* 8 x u8 Q0..Q7 SP/WRR quanta */
@@ -79,7 +80,17 @@
 #define RNR_WMB_SBPM_RECLAIM_LIST	0x0400U		/* up to 128 x BE32 BN list (Role 10) */
 #define RNR_WMB_RXD_IN_RING		0x1200U		/* Core 3 Q0 ingress ring (64 x 16B) */
 #define RNR_WMB_RXD_Q1_IN_RING		0x1600U		/* Core 3 Q1 ingress ring (64 x 16B) */
-#define RNR_WMB_C7_JOB_RING		0x1200U		/* Core 7 job ring (128 x 64B) */
+#define RNR_WMB_RXD_Q2_IN_RING		0x1a00U		/* Core 3 Q2 ingress ring (64 x 16B, BCM68580) */
+#define RNR_WMB_RXD_Q3_IN_RING		0x1e00U		/* Core 3 Q3 ingress ring (64 x 16B, BCM68580) */
+#define RNR_WMB_RXD_C7_TAIL		0x00a8U		/* Core 3 -> Core 7 job producer (0..127) */
+#define RNR_WMB_RXD_Q1_CONS		0x00acU		/* Core 3 Q1 ingress consumer (0..63) */
+#define RNR_WMB_RXD_C11_TAIL		0x00d0U		/* Core 3 -> Core 11 job producer (0..127) */
+#define RNR_WMB_RXD_Q2_CONS		0x00d4U		/* Core 3 Q2 ingress consumer (0..63) */
+#define RNR_WMB_RXD_C15_TAIL		0x00d8U		/* Core 3 -> Core 15 job producer (0..127) */
+#define RNR_WMB_RXD_Q3_CONS		0x00dcU		/* Core 3 Q3 ingress consumer (0..63) */
+#define RNR_WMB_C7_JOB_RING		0x1200U		/* Cores 7/11/15 job ring (128 x 64B) */
+#define RNR_WMB_FP10G_CONS_IDX		0x0080U		/* Core 10 10G tap consumer (0..63) */
+#define RNR_WMB_FP10G_IN_RING		0x1200U		/* Core 10 10G tap ingress ring (64 x 16B) */
 #define RNR_WMB_KEY_SLOTS		0x0100U		/* 2 x 48B bench NATC keys */
 #define RNR_WMB_KEY_STRIDE		48U
 #define RNR_WMB_MAGIC_RUN		0x42434d36U	/* "BCM6" */
@@ -91,6 +102,24 @@
 #define BCM6856_DPI_RING_BYTES		(BCM6856_DPI_RING_SLOTS * 256U)	/* 8 KiB */
 #define BCM6856_RXD_BUF_SLOTS		128U
 #define BCM6856_RXD_BUF_BYTES		(BCM6856_RXD_BUF_SLOTS * 2048U)	/* 256 KiB */
+/* BCM68580 B0 48 KiB Coherent DDR IPC Arena (zero peer-Runner UBUS4 SRAM stalls) */
+#define BCM6858_IPC_DDR_BYTES		0xc000U	/* 48 KiB */
+#define BCM6858_IPC_C3_Q0_OFF		0x0000U	/* 64 x 16B: Core 0 -> Core 3 Q0 */
+#define BCM6858_IPC_C3_Q1_OFF		0x0400U	/* 64 x 16B: Core 0 -> Core 3 Q1 */
+#define BCM6858_IPC_C3_Q2_OFF		0x0800U	/* 64 x 16B: Core 0 -> Core 3 Q2 */
+#define BCM6858_IPC_C3_Q3_OFF		0x0c00U	/* 64 x 16B: Core 0 -> Core 3 Q3 */
+#define BCM6858_IPC_C7_JOB_OFF		0x1000U	/* 128 x 64B: Core 3 -> Core 7 */
+#define BCM6858_IPC_C11_JOB_OFF		0x3000U	/* 128 x 64B: Core 3 -> Core 11 */
+#define BCM6858_IPC_C15_JOB_OFF		0x5000U	/* 128 x 64B: Core 3 -> Core 15 */
+#define BCM6858_IPC_C1_FP_TXQ_OFF	0x7000U	/* 7 x 64 x 16B + head/seq at +0x1fc0/+0x1fc8 */
+#define BCM6858_IPC_C5_DOS_OFF		0x9000U	/* 32 x 64B: Core 0 -> Core 5 */
+#define BCM6858_IPC_C6_M2U_OFF		0x9800U	/* 32 x 64B: Core 0 -> Core 6 */
+#define BCM6858_IPC_C10_FP10G_OFF	0xa000U	/* 64 x 16B: Core 0 -> Core 10 */
+#define BCM6858_IPC_C4_FDB_OFF		0xa400U	/* 64 x 16B: Core 0 -> Core 4 fallback */
+#define BCM6858_IPC_WFO_DS_OFF		0xa800U	/* 64 x 16B: Core 0 -> Core 3 WFO DS */
+#define BCM6858_IPC_WFO_US0_OFF		0xac00U	/* 64 x 16B: Core 8 -> Core 1 WFO US0 */
+#define BCM6858_IPC_WFO_US1_OFF		0xb000U	/* 64 x 16B: Core 9 -> Core 1 WFO US1 */
+#define BCM6858_IPC_WFO_CFG_OFF		0xb400U	/* 256B: shared WFO cfg + 8x8B SMAC mirror */
 
 #define BCM6856_RNR_REGS_BASE		0x82d00000UL
 #define BCM6856_RNR_REGS_STRIDE		0x00001000UL
@@ -290,6 +319,7 @@
 #define BCM6856_RES_TTL_DEC		BIT(4)
 #define BCM6856_RES_MANGLE_DMAC		BIT(5)
 #define BCM6856_RES_MANGLE_SMAC		BIT(6)
+#define BCM6856_RES_WFO_EGRESS		BIT(7)
 
 #define BCM6856_NAT_SNAT_IP		BIT(0)
 #define BCM6856_NAT_DNAT_IP		BIT(1)
@@ -355,8 +385,8 @@
 #define QM_FPM_BASE_ADDR		0x0030U
 #define QM_DQM_FULL			0x0040U
 #define QM_DQM_NOT_EMPTY		0x0070U
-#define QM_TOTAL_VALID_CNT(q)		(0x2000U + (q) * 4U)
-#define QM_DQM_VALID_CNT(q)		(0x3000U + (q) * 4U)
+#define QM_TOTAL_VALID_CNT(q)		(0x2000U + (q) * 8U)	/* 2 words/Q: w0=pkt_cnt[16:0], w1=byte_cnt[29:0] */
+#define QM_DQM_VALID_CNT(q)		(0x3000U + (q) * 8U)
 #define QM_DROP_CNT(q)			(0x4000U + (q) * 4U)
 #define QM_GOOD_LVL1_PKTS		0x16010U
 #define QM_GOOD_LVL1_BYTES		0x16014U
@@ -716,6 +746,51 @@ struct bcm6858_pcie_test_result {
 	u64 timestamp_ms;
 };
 
+struct bcm6858_wfo_db_radio_test {
+	bool found;
+	bool pass;
+	bool ctl_ok;
+	bool wake_ok;
+	bool restore_ok;
+	u32 radio_id;
+	u32 core;
+	u32 wakeup_pa;
+	u32 ops_before;
+	u32 ops_after;
+	u32 ops_restored;
+	u32 magic;
+	u32 fw_ver1;
+	u32 fw_ver2;
+	int ret1;
+	int ret2;
+	u32 elapsed_us;
+};
+
+struct bcm6858_wfo_db_test_result {
+	bool valid;
+	bool pass;
+	struct bcm6858_wfo_db_radio_test radio[2];
+	u64 timestamp_ms;
+};
+
+struct bcm6858_wfo_bridge_test_result {
+	bool valid;
+	bool pass;
+	u32 dryrun_sts;
+	u32 fpm_idx;
+	u32 pd_w0;
+	u32 pd_w1;
+	u32 pd_w2;
+	u32 pd_w3;
+	u8 dmac_ok;
+	u8 smac_ok;
+	u8 nat_ok;
+	u8 csum_ok;
+	u8 pd_ok;
+	u32 elapsed_us;
+	u64 timestamp_ms;
+};
+
 struct bcm6856_pktgen_result {
 	bool valid;
 	bool pass;
@@ -878,12 +953,20 @@ struct bcm6856_rnr_dev {
 	dma_addr_t rxd_buf_pa;
 	void *rxd7_buf_va;		/* 256 KiB cacheable DDR pool for Core 7 RX RSS Q1 */
 	dma_addr_t rxd7_buf_pa;
+	void *rxd11_buf_va;		/* 256 KiB cacheable DDR pool for Core 11 RX RSS Q2 (68580) */
+	dma_addr_t rxd11_buf_pa;
+	void *rxd15_buf_va;		/* 256 KiB cacheable DDR pool for Core 15 RX RSS Q3 (68580) */
+	dma_addr_t rxd15_buf_pa;
+	void *ipc_ddr_va;		/* 48 KiB coherent DDR IPC arena for inter-Runner rings (68580) */
+	dma_addr_t ipc_ddr_pa;
 	u32 fdb_spoof_lock;
 	u32 dos_syn_thresh;
 	struct bcm6856_core_state cores[BCM685XX_RNR_MAX_CORES];
 	struct bcm6856_bench_result bench;
 	struct bcm6856_pktgen_result pktgen;
 	struct bcm6858_pcie_test_result pcie_test;
+	struct bcm6858_wfo_db_test_result wfo_db_test;
+	struct bcm6858_wfo_bridge_test_result wfo_bridge_test;
 	bool enabled;
 	bool tables_ready;
 	u32 features;
@@ -900,7 +983,7 @@ struct bcm6856_rnr_dev {
 	struct list_head block_cb_list;
 	u32 ft_bindings;
 	u32 ft_bound_mask;
-	u32 ft_port_refs[8];
+	u32 ft_port_refs[10];
 };
 
 /* Exported API for binding with bcm6856_xrdp netdev driver */

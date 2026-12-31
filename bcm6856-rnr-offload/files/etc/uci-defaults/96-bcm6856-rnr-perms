@@ -31,29 +31,16 @@ if [ -f /etc/config/bcm6856_rnr ]; then
 				uci -q set bcm6856_rnr.cores.core6='idle'
 				uci -q set bcm6856_rnr.cores.core7='idle'
 			elif [ "$prof" = "performance" ]; then
-				if [ "$is_6858" = "1" ]; then
-					uci -q set bcm6856_rnr.cores.core1='idle'
-					uci -q set bcm6856_rnr.cores.core3='idle'
-					uci -q set bcm6856_rnr.cores.core5='idle'
-					uci -q set bcm6856_rnr.cores.core6='idle'
-					uci -q set bcm6856_rnr.cores.core7='idle'
-				else
-					uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
-					uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
-					uci -q set bcm6856_rnr.cores.core5='dos_shield'
-					uci -q set bcm6856_rnr.cores.core6='m2u_tunnel'
-					uci -q set bcm6856_rnr.cores.core7='rx_dma_rss'
-				fi
+				uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
 				uci -q set bcm6856_rnr.cores.core2='l7_dpi'
+				uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
 				uci -q set bcm6856_rnr.cores.core4='hash_l2_fdb'
+				uci -q set bcm6856_rnr.cores.core5='dos_shield'
+				uci -q set bcm6856_rnr.cores.core6='m2u_tunnel'
+				uci -q set bcm6856_rnr.cores.core7='rx_dma_rss'
 			else
-				if [ "$is_6858" = "1" ]; then
-					uci -q set bcm6856_rnr.cores.core1='idle'
-					uci -q set bcm6856_rnr.cores.core3='idle'
-				else
-					uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
-					uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
-				fi
+				uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
+				uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
 				uci -q set bcm6856_rnr.cores.core2='l7_dpi'
 				uci -q set bcm6856_rnr.cores.core4='hash_l2_fdb'
 				uci -q set bcm6856_rnr.cores.core5='idle'
@@ -64,16 +51,34 @@ if [ -f /etc/config/bcm6856_rnr ]; then
 			;;
 	esac
 	if [ "$is_6858" = "1" ]; then
-		if [ "$c1" != "idle" ] && [ -n "$c1" ]; then
-			uci -q set bcm6856_rnr.cores.core1='idle'
-			changed=1
-		fi
-		if [ "$c3" != "idle" ] && [ -n "$c3" ]; then
-			uci -q set bcm6856_rnr.cores.core3='idle'
-			changed=1
-		fi
-		if [ "$c7" != "idle" ] && [ -n "$c7" ]; then
-			uci -q set bcm6856_rnr.cores.core7='idle'
+		c8="$(uci -q get bcm6856_rnr.cores.core8)"
+		if [ -z "$c8" ]; then
+			uci -q set bcm6856_rnr.cores=cores
+			if [ "$prof" = "eco" ]; then
+				for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+					uci -q set "bcm6856_rnr.cores.core${i}=idle"
+				done
+			else
+				uci -q set bcm6856_rnr.cores.core1='tx_qos_engine'
+				uci -q set bcm6856_rnr.cores.core2='l7_dpi'
+				uci -q set bcm6856_rnr.cores.core3='rx_dma_engine'
+				uci -q set bcm6856_rnr.cores.core4='hash_l2_fdb'
+				uci -q set bcm6856_rnr.cores.core5='dos_shield'
+				uci -q set bcm6856_rnr.cores.core6='m2u_tunnel'
+				uci -q set bcm6856_rnr.cores.core7='rx_dma_rss'
+				uci -q set bcm6856_rnr.cores.core8='wfo_5g_engine'
+				uci -q set bcm6856_rnr.cores.core9='wfo_2g_engine'
+				uci -q set bcm6856_rnr.cores.core10='fp_10g_dual'
+				uci -q set bcm6856_rnr.cores.core11='rx_dma_rss'
+				uci -q set bcm6856_rnr.cores.core12='qm_aqm_shaper'
+				uci -q set bcm6856_rnr.cores.core13='hw_netflow_filter'
+				uci -q set bcm6856_rnr.cores.core14='hw_tap_burst'
+				uci -q set bcm6856_rnr.cores.core15='rx_dma_rss'
+			fi
+			if [ -z "$(uci -q get bcm6856_rnr.wfo.enabled)" ]; then
+				uci -q set bcm6856_rnr.wfo=wfo
+				uci -q set bcm6856_rnr.wfo.enabled='0'
+			fi
 			changed=1
 		fi
 	fi

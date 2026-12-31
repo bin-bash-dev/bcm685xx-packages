@@ -540,6 +540,12 @@ export function optical() {
 		rx_power_mdbm: rx_mdbm,
 		rx_power_dbm: rx_dbm,
 		los: kv.los != null ? to_bool(kv.los) : (kv.rx_los != null ? to_bool(kv.rx_los) : null),
+		los_gpio: kv.los_gpio != null ? to_bool(kv.los_gpio) : null,
+		i2c_rx_los: kv.i2c_rx_los != null ? to_bool(kv.i2c_rx_los) : null,
+		los_gpio_is_sd: kv.los_gpio_is_sd != null ? to_bool(kv.los_gpio_is_sd) : null,
+		i2c_rx_los_is_sd: kv.i2c_rx_los_is_sd != null ? to_bool(kv.i2c_rx_los_is_sd) : null,
+		lbe_active_low: kv.lbe_active_low != null ? to_bool(kv.lbe_active_low) : null,
+		status_reg: type(kv.status_reg) == 'int' ? sprintf('0x%02x', kv.status_reg) : (kv.status_reg || null),
 		tx_fault: kv.tx_fault != null ? to_bool(kv.tx_fault) : false,
 		tx_disable: tx_dis,
 		soft_tx_disable: kv.soft_tx_disable != null ? to_bool(kv.soft_tx_disable) : tx_dis,
@@ -643,6 +649,9 @@ export function factory_identity(cfg_in) {
 	let equip = '' + (kv.equipment_id || kv.board_id || '');
 	let chip = '' + (kv.bob_chiptype || kv.bob_chip_type || '');
 	let fcsn = '' + (kv.bob_fcsn || '');
+	let tx_gpio_pin = kv.tx_power_gpio_pin != null ? parse_num(kv.tx_power_gpio_pin) : null;
+	if (tx_gpio_pin != null && tx_gpio_pin < 0)
+		tx_gpio_pin = null;
 	let caps = detect_optical_caps(chip, kv);
 	let fmt_crc = function(x) { return x == null ? '' : (type(x) == 'int' ? sprintf('0x%08x', x) : ('' + x)); };
 	let pri_crc = fmt_crc(kv.bosa_cal_crc ?? kv.cal_primary_crc32 ?? kv.primary_crc32);
@@ -739,6 +748,7 @@ export function factory_identity(cfg_in) {
 		bob_chiptype: chip,
 		bob_chip_type: chip,
 		bob_fcsn: fcsn,
+		tx_power_gpio_pin: tx_gpio_pin,
 		bosa_cal_valid: cal_valid,
 		optical_class: caps.optical_class,
 		optical_wavelength: caps.optical_wavelength,
@@ -1177,13 +1187,21 @@ export function status() {
 					(los ? 'los_dark_fiber' :
 						(!laser_allow ? 'user_disabled' : 'tdma_not_ready'))))));
 
+	let tx_gpio_val = st_kv.tx_power_gpio != null ? parse_num(st_kv.tx_power_gpio) :
+		(st_kv.gpio12 != null ? parse_num(st_kv.gpio12) :
+			(st_kv.tx_en_gpio != null ? parse_num(st_kv.tx_en_gpio) : (laser_enabled ? 1 : 0)));
+	let tx_gpio_pin = st_kv.tx_power_gpio_pin != null ? parse_num(st_kv.tx_power_gpio_pin) :
+		(fac.tx_power_gpio_pin != null ? fac.tx_power_gpio_pin : null);
+	if (tx_gpio_pin != null && tx_gpio_pin < 0)
+		tx_gpio_pin = null;
+
 	let laser = {
 		state: laser_enabled ? 'EMITTING' : (laser_allow ? 'ARMED' : 'LOCKED'),
 		tx_enabled: laser_enabled,
 		armed: laser_allow && !laser_enabled,
-		gpio12: st_kv.gpio12 != null ? parse_num(st_kv.gpio12) :
-			(st_kv.tx_en_gpio != null ? parse_num(st_kv.tx_en_gpio) :
-				(st_kv.tx_power_gpio != null ? parse_num(st_kv.tx_power_gpio) : (laser_enabled ? 1 : 0))),
+		tx_power_gpio: tx_gpio_val,
+		tx_power_gpio_pin: tx_gpio_pin,
+		gpio12: tx_gpio_val,
 		soft_tx_disable: opt.soft_tx_disable,
 		laser_oe: serdes_out.laser_oe != null ? parse_num(serdes_out.laser_oe) :
 			(st_kv.laser_oe != null ? parse_num(st_kv.laser_oe) : (laser_enabled ? 1 : 0)),
@@ -2295,8 +2313,11 @@ export function run_selftest(opts) {
 		laser_tx_enabled: st.laser_tx_enabled,
 		tx_block_reason: st.tx_block_reason
 	};
+	let wl_str = '' + (st.optical_wavelength || '');
+	let tx_wl = (index(wl_str, '1310') >= 0 && index(wl_str, '1270') >= 0) ? '1270/1310 nm' :
+		((st.optical_class == '2p5g_1490_1310' || index(wl_str, '1310') >= 0) ? '1310 nm' : '1270 nm');
 	push(checks, {
-		name: '1270 nm Eye-Safety Laser Interlock',
+		name: tx_wl + ' Eye-Safety Laser Interlock',
 		category: 'safety',
 		passed: eye_res.passed,
 		status: eye_res.passed ? 'pass' : 'fail',

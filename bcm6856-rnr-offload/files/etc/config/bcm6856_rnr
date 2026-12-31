@@ -45,3 +45,6 @@ config cores 'cores'
 	option core5 'idle'
 	option core6 'idle'
 	option core7 'idle'
+
+config wfo 'wfo'
+	option enabled '0'

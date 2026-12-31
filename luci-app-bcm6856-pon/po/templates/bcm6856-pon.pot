@@ -2238,3 +2238,48 @@ msgstr ""
 
 msgid "Not Bound"
 msgstr ""
+
+msgid "Pure-source assembled microcode · 16 HW threads/core (%d total)"
+msgstr ""
+
+msgid "%d Queues"
+msgstr ""
+
+msgid "Upstream: LAN (LPORT) → BBH_RX/DSPTCHR → Runner Core 0 (↔ NATC/TCAM/CNPL) → QM/BBH_TX → PON"
+msgstr ""
+
+msgid "Downstream: PON (BBH_RX_WAN) → DSPTCHR (VIQ 8) → Runner (↔ NATC/SBPM) → LPORT → LAN"
+msgstr ""
+
+msgid "PON Laser Eye-Safety Warning"
+msgstr ""
+
+msgid "Laser Eye-Safety Interlock & SFF-8472 Alarms"
+msgstr ""
+
+msgid "Enable %s Laser TX"
+msgstr ""
+
+msgid "CLASS 1 / 1M INVISIBLE LASER RADIATION (%s)"
+msgstr ""
+
+msgid "Enabling optical TX energizes the %s upstream burst laser in the installed optical transceiver. Invisible infrared radiation can cause permanent eye injury. NEVER inspect an unterminated fiber end-face or open SC/APC receptacle with the naked eye or optical magnifiers."
+msgstr ""
+
+msgid "I acknowledge the Class 1/1M %s invisible laser hazard, confirm the SC/APC fiber is securely connected to a live OLT port, and authorize arming optical TX."
+msgstr ""
+
+msgid "Laser TX: Emitting (%s)"
+msgstr ""
+
+msgid "Class 1/1M %s eye-safety & anti-rogue-ONU protection keeps TX locked OFF until explicitly confirmed and downstream OLT signal is present."
+msgstr ""
+
+msgid "For Class 1/1M %s eye-safety and anti-rogue-ONU protection, laser_tx_enable is managed with an explicit confirmation interlock on the Status page."
+msgstr ""
+
+msgid "Click \"Run Dark-Fiber Silicon Loopback & SerDes/MAC Selftest\" to verify Eagle ONU10G PLL lock (0xd128), safe PON MAC register readback, internal MAC loopback, and BBH_TX_WAN FPM zero-leak flush with the %s laser strictly OFF."
+msgstr ""
+
+msgid "Eye-Safety Guarantee: All self-tests are strictly non-intrusive and NEVER enable or fire the %s optical laser. Checks validate kernel sysfs, I2C DDMI, NVMEM calibration CRC32, WAN SerDes/PMI, OMCI MIB readiness, and hardware TX interlocks."
+msgstr ""

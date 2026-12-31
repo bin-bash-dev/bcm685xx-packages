@@ -129,7 +129,7 @@ var callRnrFlows = rpc.declare({
 
 /* ===== Constants & Persistent UI State ===== */
 var SVG_NS = 'http://www.w3.org/2000/svg';
-var PON_CSS_VER = '20261228a';
+var PON_CSS_VER = '20261231a';
 
 var PON_MODES = {
 	'auto': _('Auto Detect'),
@@ -606,9 +606,18 @@ function getLaserState(ponData, optData) {
 	if (softDis === undefined)
 		softDis = pick(hw, [ 'soft_tx_disable', 'tx_disable', 'bob_tx_disable' ]);
 
-	var gpio12 = pick(laser, [ 'gpio12', 'tx_en_gpio', 'tx_power_gpio', 'gpio_tx_en' ]);
+	var gpio12 = pick(laser, [ 'tx_power_gpio', 'gpio12', 'tx_en_gpio', 'gpio_tx_en' ]);
 	if (gpio12 === undefined)
-		gpio12 = pick(hw, [ 'gpio12', 'tx_en_gpio', 'gpio_tx_en', 'gpio12_value', 'laser_gpio' ]);
+		gpio12 = pick(hw, [ 'tx_power_gpio', 'gpio12', 'tx_en_gpio', 'gpio_tx_en', 'gpio12_value', 'laser_gpio' ]);
+
+	var gpioPin = pick(laser, [ 'tx_power_gpio_pin' ]);
+	if (gpioPin === undefined)
+		gpioPin = pick(hw, [ 'tx_power_gpio_pin' ]);
+	if (gpioPin === undefined && st.factory_identity)
+		gpioPin = pick(st.factory_identity, [ 'tx_power_gpio_pin' ]);
+	var gpioPinNum = toNum(gpioPin);
+	if (gpioPinNum === null || gpioPinNum < 0)
+		gpioPinNum = null;
 
 	var laserOe = pick(laser, [ 'laser_oe', 'wan_top_laser_oe' ]);
 	if (laserOe === undefined)
@@ -623,10 +632,52 @@ function getLaserState(ponData, optData) {
 		armed: armed,
 		allow: allow,
 		gpio12: gpio12,
+		txPowerGpioPin: gpioPinNum,
 		softTxDisable: softDis,
 		laserOe: laserOe,
 		blockReason: blockReason
 	};
+}
+
+function is10gOptics(ponData, optData) {
+	var st = ponData || {};
+	var opt = optData || {};
+	var fac = st.factory_identity || {};
+	var cls = String(st.optical_class || opt.optical_class || fac.optical_class || '').toLowerCase();
+	if (cls === '2p5g_1490_1310')
+		return false;
+	var wl = String(st.optical_wavelength || opt.optical_wavelength || fac.optical_wavelength ||
+		(st.kernel_status && st.kernel_status.optical_wavelength) || '').toLowerCase();
+	if (wl && wl.indexOf('1310') !== -1 && wl.indexOf('1270') === -1)
+		return false;
+	var cap = String(st.tx_hw_cap || opt.tx_hw_cap || fac.tx_hw_cap ||
+		(st.kernel_status && st.kernel_status.tx_hw_cap) || '').toLowerCase();
+	if (cap.indexOf('1.25g') !== -1 && cap.indexOf('1270') === -1)
+		return false;
+	return true;
+}
+
+function txWavelengthLabel(ponData, optData) {
+	var st = ponData || {};
+	var opt = optData || {};
+	var fac = st.factory_identity || {};
+	var wl = String(st.optical_wavelength || opt.optical_wavelength || fac.optical_wavelength ||
+		(st.kernel_status && st.kernel_status.optical_wavelength) || '').toLowerCase();
+	if (wl.indexOf('1270') !== -1 && wl.indexOf('1310') !== -1)
+		return '1270/1310 nm';
+	if (!is10gOptics(st, opt))
+		return '1310 nm';
+	return '1270 nm';
+}
+
+function txGpioLabel(ponData, optData) {
+	var lsr = getLaserState(ponData, optData);
+	if (lsr.txPowerGpioPin !== null)
+		return 'GPIO ' + lsr.txPowerGpioPin;
+	var soc = String((ponData && ponData.soc_name) || '');
+	if (/6858/.test(soc))
+		return 'GPIO 52';
+	return 'TX GPIO';
 }
 
 function disableLaserSafe(onDone) {
@@ -641,8 +692,10 @@ function disableLaserSafe(onDone) {
 	});
 }
 
-function openLaserConfirmModal(onDone) {
+function openLaserConfirmModal(onDone, ponData, optData) {
 	var confirmed = false;
+	var txWl = txWavelengthLabel(ponData, optData);
+	var is10g = is10gOptics(ponData, optData);
 
 	var checkbox = E('input', {
 		type: 'checkbox',
@@ -692,7 +745,7 @@ function openLaserConfirmModal(onDone) {
 					return onDone();
 			});
 		})
-	}, [ _('Enable 1270 nm Laser TX') ]);
+	}, [ _('Enable %s Laser TX').format(txWl) ]);
 
 	var cancelBtn = E('button', {
 		type: 'button',
@@ -700,12 +753,12 @@ function openLaserConfirmModal(onDone) {
 		click: ui.hideModal
 	}, [ _('Cancel (Keep Eye-Safe OFF)') ]);
 
-	ui.showModal(_('10G PON Laser Eye-Safety Warning'), [
+	ui.showModal(is10g ? _('10G PON Laser Eye-Safety Warning') : _('PON Laser Eye-Safety Warning'), [
 		E('div', { class: 'tyf-modal' }, [
 			E('div', { class: 'tyf-hazard-box' }, [
-				E('strong', {}, [ _('CLASS 1 / 1M INVISIBLE LASER RADIATION (1270 nm)') ]),
+				E('strong', {}, [ _('CLASS 1 / 1M INVISIBLE LASER RADIATION (%s)').format(txWl) ]),
 				E('p', { style: 'margin:6px 0 0' }, [
-					_('Enabling optical TX energizes the 1270 nm upstream burst laser in the installed optical transceiver. Invisible infrared radiation can cause permanent eye injury. NEVER inspect an unterminated fiber end-face or open SC/APC receptacle with the naked eye or optical magnifiers.')
+					_('Enabling optical TX energizes the %s upstream burst laser in the installed optical transceiver. Invisible infrared radiation can cause permanent eye injury. NEVER inspect an unterminated fiber end-face or open SC/APC receptacle with the naked eye or optical magnifiers.').format(txWl)
 				])
 			]),
 			E('p', { style: 'font-size:13px;line-height:1.6' }, [
@@ -714,7 +767,7 @@ function openLaserConfirmModal(onDone) {
 			E('label', { class: 'tyf-confirm-check' }, [
 				checkbox,
 				E('span', {}, [
-					_('I acknowledge the Class 1/1M 1270 nm invisible laser hazard, confirm the SC/APC fiber is securely connected to a live OLT port, and authorize arming optical TX.')
+					_('I acknowledge the Class 1/1M %s invisible laser hazard, confirm the SC/APC fiber is securely connected to a live OLT port, and authorize arming optical TX.').format(txWl)
 				])
 			]),
 			E('div', { class: 'tyf-modal-footer' }, [ cancelBtn, confirmBtn ])
@@ -867,8 +920,9 @@ function ponLinkPanel(ponData, optData, opts) {
 
 	var laserRow = null;
 	if (opts.showLaserControl !== false) {
+		var txWl = txWavelengthLabel(st, opt);
 		var lsrBadgeText = lsr.emitting
-			? _('Laser TX: Emitting (1270 nm)')
+			? _('Laser TX: Emitting (%s)').format(txWl)
 			: (lsr.armed
 				? _('Laser TX: Armed (%s)').format(fmtBlockReason(lsr.blockReason))
 				: _('Laser TX: Shut Off (Eye-Safe · %s)').format(fmtBlockReason(lsr.blockReason)));
@@ -882,7 +936,7 @@ function ponLinkPanel(ponData, optData, opts) {
 			: E('button', {
 				type: 'button',
 				class: 'cbi-button',
-				click: function() { openLaserConfirmModal(opts.onRefresh); }
+				click: function() { openLaserConfirmModal(opts.onRefresh, st, opt); }
 			}, [ _('Laser TX Control') ]);
 
 		laserRow = E('div', { class: 'tyf-laser-row' }, [
@@ -1008,7 +1062,31 @@ function cpuBridgeSvg(cpuCls, ms) {
 	return svg;
 }
 
-function collectPorts(netDevs, rnrStatus) {
+function detectRnrSoc(rnrStatus, ponData) {
+	var rnr = rnrStatus || {};
+	var socObj = (rnr.soc && typeof rnr.soc === 'object') ? rnr.soc : {};
+	var cluster = (rnr.cluster && typeof rnr.cluster === 'object') ? rnr.cluster : {};
+	var socName = (typeof rnr.soc === 'string' && rnr.soc) ||
+		socObj.soc_name || socObj.soc || cluster.soc ||
+		(ponData && ponData.soc_name) || 'BCM685xx';
+	var is6858 = !!(rnr.is_6858 || /6858/.test(socName));
+	var coresArr = (rnr.runner && Array.isArray(rnr.runner.cores)) ? rnr.runner.cores : [];
+	var totalCores = toNum(socObj.num_cores || cluster.cores_total) ||
+		(coresArr.length > 8 ? coresArr.length : (is6858 ? 16 : 8));
+	var clkMhz = toNum(socObj.clock_mhz || cluster.clock_mhz) || (is6858 ? 1000 : 1400);
+	var psramKib = toNum(socObj.psram_kib || cluster.sram_psram_kb) || (is6858 ? 512 : 256);
+	var qmQueues = toNum(cluster.qm_queues) || (is6858 ? 288 : 160);
+	return {
+		socName: socName,
+		is6858: is6858,
+		totalCores: totalCores,
+		clkMhz: clkMhz,
+		psramKib: psramKib,
+		qmQueues: qmQueues
+	};
+}
+
+function collectPorts(netDevs, rnrStatus, ponData) {
 	var devs = (netDevs && typeof netDevs === 'object') ? netDevs : {};
 	var rnrIfaces = {};
 	((rnrStatus && rnrStatus.unimac && rnrStatus.unimac.interfaces) || []).forEach(function(item) {
@@ -1016,20 +1094,20 @@ function collectPorts(netDevs, rnrStatus) {
 			rnrIfaces[item.name] = item;
 	});
 
-	var socName = (rnrStatus && rnrStatus.soc && rnrStatus.soc.soc_name) || '';
-	var is6858 = /6858/.test(socName);
+	var is6858 = detectRnrSoc(rnrStatus, ponData).is6858;
+	var ponRole = is10gOptics(ponData) ? '10G PON' : 'GPON / EPON';
 	var portRoles = is6858 ? {
 		eth0: '1G QEGPHY',
 		eth1: '1G QEGPHY',
 		eth2: '1G QEGPHY',
 		eth3: '10G XFI',
-		pon0: '10G PON'
+		pon0: ponRole
 	} : {
 		eth0: '2.5G HSGMII',
 		eth1: '1G EGPHY',
 		eth2: '1G EGPHY',
 		eth3: '1G EGPHY',
-		pon0: '10G PON'
+		pon0: ponRole
 	};
 
 	var names = [ 'eth0', 'eth1', 'eth2', 'eth3' ];
@@ -1136,7 +1214,27 @@ function lanSummaryFromPorts(portList, rates) {
 	if (rxR || txR) {
 		subLine = '↑' + (rxR || '0 B/s') + ' ↓' + (txR || '0 B/s');
 	} else if (upPorts.length) {
-		subLine = upPorts.map(function(p) { return p.name + (p.role ? (' ' + p.role.split(' ')[0]) : ''); }).slice(0, 2).join(' · ');
+		var sortedUp = upPorts.slice().sort(function(a, b) {
+			return (b.speed || 0) - (a.speed || 0);
+		});
+		if (sortedUp.length > 2) {
+			var spdGroups = {};
+			var spdOrder = [];
+			sortedUp.forEach(function(p) {
+				var s = fmtSpd(p.speed) || (p.role ? p.role.split(' ')[0] : '');
+				if (!s) return;
+				if (!spdGroups[s]) { spdGroups[s] = []; spdOrder.push(s); }
+				spdGroups[s].push(p.name);
+			});
+			subLine = spdOrder.map(function(s) {
+				var list = spdGroups[s];
+				return list.length === 1 ? (list[0] + ' ' + s) : (list.length + '×' + s);
+			}).join(' · ');
+		} else {
+			subLine = sortedUp.map(function(p) {
+				return p.name + ' ' + (fmtSpd(p.speed) || (p.role ? p.role.split(' ')[0] : ''));
+			}).join(' · ');
+		}
 	}
 
 	var tip = lanPorts.map(function(p) {
@@ -1161,10 +1259,11 @@ function coreTooltip(c) {
 		' · overrun=' + value(c.overrun);
 }
 
-function buildRunnerHeartPanel(rnr, fp, cores, coreMap) {
-	var soc = (rnr && rnr.soc) || {};
-	var totalCores = toNum(soc.num_cores) || (Array.isArray(cores) && cores.length > 8 ? cores.length : 8);
+function buildRunnerHeartPanel(rnr, fp, cores, coreMap, ponData) {
+	var socInfo = detectRnrSoc(rnr, ponData);
+	var totalCores = socInfo.totalCores;
 	var totalThreads = totalCores * 16;
+	var is16Core = totalCores > 8;
 	var onlineCores = 0;
 	for (var i = 0; i < totalCores; i++) {
 		if (coreMap[i] && coreMap[i].en)
@@ -1192,70 +1291,98 @@ function buildRunnerHeartPanel(rnr, fp, cores, coreMap) {
 		'\nfw=' + (fp.fw_source || 'rnr_natc_fastpath.bin') +
 		' · hits=' + hits + ' freed=' + freed + ' miss=' + miss + ' nonip=' + nonip + ' txfull=' + txfull;
 
-	var fwLabel = (fp.fw_source || 'rnr_natc_fastpath.bin');
+	var fwFull = (fp.fw_source || 'rnr_natc_fastpath.bin');
+	var fwLabel = fwFull.indexOf('/') !== -1 ? fwFull.slice(fwFull.lastIndexOf('/') + 1) : fwFull;
 
+	var roleLabels = {
+		'tx_qos_engine': 'TX QoS',
+		'l7_dpi': 'L7 DPI',
+		'rx_dma_engine': is16Core ? 'RX DMA Q0' : 'RX DMA',
+		'hash_l2_fdb': 'HASH FDB',
+		'dos_shield': 'DoS Shield',
+		'm2u_tunnel': 'M2U Tunnel',
+		'pktgen_bench': 'PktGen',
+		'wfo_5g_engine': 'WFO 5G',
+		'wfo_2g_engine': 'WFO 2.4G',
+		'fp_10g_dual': '10G Fastpath',
+		'qm_aqm_shaper': 'QM AQM',
+		'hw_netflow_filter': 'NetFlow/TCAM',
+		'hw_tap_burst': 'HW Tap/Burst'
+	};
 	var roleHints = {
-		1: 'QoS/TX',
+		1: 'TX QoS',
 		2: 'L7 DPI',
-		3: 'IPTV/M2U',
+		3: 'RX DMA',
 		4: 'HASH FDB',
-		5: 'DoS/ACL',
-		6: 'Tunnel',
-		7: 'Diag/Aux'
+		5: 'DoS Shield',
+		6: 'M2U Tunnel',
+		7: 'RX RSS Q1'
 	};
 
 	var poolTiles = [];
 	for (var cid = 1; cid < totalCores; cid++) {
 		var c = coreMap[cid] || { id: cid, en: 0 };
 		var hasWarn = (toNum(c.overrun) || 0) > 0;
-		var roleTxt = (c.role && c.role !== 'idle') ? c.role : (roleHints[cid] || ('Q' + Math.floor(cid / 4)));
+		var rawRole = (c.role && c.role !== 'idle') ? c.role : '';
+		var roleTxt;
+		if (rawRole === 'rx_dma_rss') {
+			roleTxt = cid === 7 ? 'RX RSS Q1' : (cid === 11 ? 'RX RSS Q2' : (cid === 15 ? 'RX RSS Q3' : 'RX RSS'));
+		} else if (rawRole && roleLabels[rawRole]) {
+			roleTxt = roleLabels[rawRole];
+		} else {
+			roleTxt = rawRole || roleHints[cid] || ('Q' + Math.floor(cid / 4));
+		}
 		var tileCls = 'tyf-xrdp-core-tile' + (hasWarn ? ' is-warn' : (c.en ? ' is-online' : ''));
-		poolTiles.push(E('div', { class: tileCls, title: coreTooltip(c) }, [
+		var tipTxt = coreTooltip(c) + (rawRole ? (' · role=' + rawRole) : '');
+		poolTiles.push(E('div', { class: tileCls, title: tipTxt }, [
 			E('div', { class: 'tyf-xrdp-ctop' }, [
-				E('span', {}, [ _('Core %d').format(cid) ]),
+				E('span', { class: 'tyf-xrdp-cid' }, [ _('Core %d').format(cid) ]),
 				E('span', { class: 'tyf-xrdp-cstate' }, [
 					E('i', { class: 'tyf-core-dot', 'aria-hidden': 'true' }),
 					c.en ? _('RUN') : _('IDLE')
 				])
 			]),
 			E('div', { class: 'tyf-xrdp-cbot' }, [
-				E('span', {}, [ '16T' ]),
-				E('span', { class: 'tyf-xrdp-crole', title: roleTxt }, [ roleTxt ])
+				E('span', { class: 'tyf-xrdp-cthr' }, [ '16T' ]),
+				E('span', { class: 'tyf-xrdp-crole', title: rawRole || roleTxt }, [ roleTxt ])
 			])
 		]));
 	}
-	var clkMhz = toNum(soc.clock_mhz) || (totalCores > 8 ? 1000 : 1400);
+	var clkMhz = socInfo.clkMhz;
 	var clkGhz = (clkMhz / 1000).toFixed(1);
 	poolTiles.push(E('div', {
 		class: 'tyf-xrdp-core-tile is-summary',
 		title: _('%d× Runner GEN4 @ %s GHz · 16 HW threads/core = %d threads').format(totalCores, clkGhz, totalThreads)
 	}, [
 		E('div', { class: 'tyf-xrdp-ctop' }, [ totalCores + 'C · ' + totalThreads + 'T' ]),
-		E('div', { class: 'tyf-xrdp-cbot' }, [ 'GEN4' ])
+		E('div', { class: 'tyf-xrdp-cbot' }, [ 'GEN4 · ' + clkGhz + 'G' ])
 	]));
 
 	var heartTone = !rnr.driver_loaded ? '' : (onlineCores > 0 ? (zeroLeak ? 'is-good' : 'is-warn') : 'is-accent');
 	var headerTitle = _('%d-Core Runner GEN4 Programmable Cluster (%d/%d Online · %s GHz)').format(totalCores, onlineCores, totalCores, clkGhz);
 
-	return E('div', { class: 'tyf-xrdp-heart ' + heartTone }, [
+	return E('div', { class: 'tyf-xrdp-heart ' + heartTone + (is16Core ? ' is-16core' : '') }, [
 		E('div', { class: 'tyf-xrdp-heart-head' }, [
 			E('div', { class: 'tyf-fe-rnr-title-wrap' }, [
 				E('span', { class: 'tyf-xrdp-heart-title' }, [ headerTitle ]),
-				E('span', { class: 'tyf-off-tag ' + (c0Running ? 'is-accent' : '') }, [ fwLabel ])
+				E('span', { class: 'tyf-off-tag ' + (c0Running ? 'is-accent' : ''), title: fwFull }, [ fwLabel ])
 			]),
 			E('a', { class: 'tyf-fe-rnr-link', href: L.url('admin/network/bcm6856_rnr') }, [ _('Manage Runner Offload') + ' →' ])
 		]),
 		E('div', { class: 'tyf-xrdp-heart-grid' }, [
-			/* Left (~45%): Hero Active Core 0 Card */
+			/* Hero Active Core 0 Card */
 			E('div', { class: 'tyf-xrdp-core0 ' + c0Tone, title: c0Tip }, [
 				E('div', { class: 'tyf-fe-mod-top' }, [
 					E('span', { class: 'tyf-fe-mod-name' }, [ _('Core 0 · NATC Fastpath Engine') ]),
-					E('span', { class: 'tyf-core-status ' + c0Tone }, [
-						E('i', { class: 'tyf-core-dot', 'aria-hidden': 'true' }),
-						c0Running ? _('ONLINE') : _('HALTED')
+					E('div', { class: 'tyf-xrdp-core0-right' }, [
+						is16Core ? E('span', { class: 'tyf-xrdp-core0-pc' }, [ _('PC %s · Thr %s').format(c0Pc, value(c0Thr)) ]) : null,
+						E('span', { class: 'tyf-core-status ' + c0Tone }, [
+							E('i', { class: 'tyf-core-dot', 'aria-hidden': 'true' }),
+							c0Running ? _('ONLINE') : _('HALTED')
+						])
 					])
 				]),
-				E('div', { class: 'tyf-xrdp-core0-pc' }, [
+				is16Core ? null : E('div', { class: 'tyf-xrdp-core0-pc' }, [
 					_('PC %s · Thr %s').format(c0Pc, value(c0Thr))
 				]),
 				E('div', { class: 'tyf-xrdp-pipe' }, [
@@ -1275,7 +1402,7 @@ function buildRunnerHeartPanel(rnr, fp, cores, coreMap) {
 				])
 			]),
 
-			/* Right (~55%): Programmable Pool */
+			/* Programmable Pool */
 			E('div', { class: 'tyf-xrdp-pool' }, [
 				E('div', { class: 'tyf-fe-mod-top' }, [
 					E('span', { class: 'tyf-fe-mod-name' }, [ _('Cores 1–%d Programmable Pool').format(totalCores - 1) ]),
@@ -1283,7 +1410,7 @@ function buildRunnerHeartPanel(rnr, fp, cores, coreMap) {
 				]),
 				E('div', { class: 'tyf-xrdp-core-matrix' }, poolTiles),
 				E('div', { class: 'tyf-xrdp-pool-note' }, [
-					_('100% pure-source assembled microcode · 16 HW threads/core (%d total)').format(totalThreads)
+					'100% ' + _('Pure-source assembled microcode · 16 HW threads/core (%d total)').format(totalThreads)
 				])
 			])
 		])
@@ -1318,10 +1445,9 @@ function buildCapabilitiesStrip(rnr, fp, ponData) {
 			leftNodes.push(E('span', { class: 'tyf-off-tag' }, [ lbl ]));
 		});
 	}
-	var socName = (rnr && rnr.soc && rnr.soc.soc_name) || (ponData && ponData.soc_name) || '';
-	var is6858 = /6858/.test(socName);
+	var is6858 = detectRnrSoc(rnr, ponData).is6858;
 	var ethTag = is6858 ? '10G XFI + 3×1G' : '2.5G HSGMII + 3×1G';
-	var optPart = (ponData && ponData.optical && ponData.optical.part) || '10G PON Optics';
+	var optPart = (ponData && ponData.optical && ponData.optical.part) || 'Optical Transceiver';
 	leftNodes.push(E('span', { class: 'tyf-off-tag is-ok' }, [ ethTag ]));
 	leftNodes.push(E('span', { class: 'tyf-off-tag is-ok' }, [ optPart ]));
 	var voicePresent = rnr.voice && rnr.voice.dt_present;
@@ -1617,7 +1743,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 	var swOn = !!(fwFlags && fwFlags.sw);
 	var hwOn = !!(fwFlags && fwFlags.hw);
 
-	var portList = collectPorts(netDevs, rnrStatus);
+	var portList = collectPorts(netDevs, rnrStatus, ponData);
 	var rates = sampleLanRates(portList);
 	var lanInfo = lanSummaryFromPorts(portList, rates);
 	var ponStateInfo = ponState(ponData, null);
@@ -1644,25 +1770,26 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 	/* Tier 1: DSPTCHR / BBH + SBPM / FPM */
 	var boundCnt = toNum(ft.bindings) || 0;
 	var boundIfs = (ft.interfaces && ft.interfaces.length) ? ft.interfaces.join(', ') : _('Not Bound');
-	var soc = (rnr && (rnr.soc || rnr.cluster)) || {};
-	var socName = soc.soc_name || soc.soc || (ponData && ponData.soc_name) || 'BCM685xx';
-	var is6858 = /6858/.test(socName);
-	var totalCores = toNum(soc.num_cores || soc.cores_total) || (Array.isArray(cores) && cores.length > 8 ? cores.length : (is6858 ? 16 : 8));
+	var socInfo = detectRnrSoc(rnr, ponData);
+	var socName = socInfo.socName;
+	var is6858 = socInfo.is6858;
+	var totalCores = socInfo.totalCores;
 	var cpuCores = is6858 ? 4 : 2;
-	var psramKib = toNum(soc.psram_kib || soc.sram_psram_kb) || (is6858 ? 512 : 256);
+	var psramKib = socInfo.psramKib;
 	var psramLabel = (psramKib >= 1024 && (psramKib % 1024) === 0) ? ((psramKib / 1024) + ' MiB PSRAM') : (psramKib + ' KiB PSRAM');
+	var qmQueues = toNum(qm.queues) || socInfo.qmQueues;
 	var lanPortTag = is6858 ? _('LAN · LPORT P0/1/2/4') : _('LAN · UNIMAC P0/1/2/5');
 
 	var dsptchrTip = [
 		'DSPTCHR · BBH_RX/TX · DMA0/1 (16-VIQ Task Dispatch)',
 		is6858
-			? 'BBH_RX_LAN: VIQ 0–4 (LPORT eth0–2 1G / eth3 10G XFI) · DMA0'
+			? 'BBH_RX_LAN: VIQ 0–4 (LPORT eth0–2 1G / eth3 10G XFI) · DMA1'
 			: 'BBH_RX_LAN: VIQ 0–5 (UNIMAC eth0 2.5G / eth1–3 1G) · DMA0',
-		is6858 ? 'BBH_RX_WAN: VIQ 8 (10G PON MAC) · DMA1' : 'BBH_RX_WAN: VIQ 6/13 (PON MAC) · DMA1',
+		is6858 ? 'BBH_RX_WAN: VIQ 8 (10G PON MAC) · DMA0' : 'BBH_RX_WAN: VIQ 6/13 (PON MAC) · DMA1',
 		'TC_SETUP_FT bound: ' + boundCnt + ' (' + boundIfs + ', mask ' + value(ft.mask) + ')'
 	].join('\n');
 
-	var glBat = toNum(sbpm.gl_bat) || 2047;
+	var glBat = toNum(sbpm.gl_bat) || (is6858 ? 4032 : 2047);
 	var glBac = toNum(sbpm.gl_bac);
 	var glBacHex = glBac !== null ? ('0x' + (glBac >>> 0).toString(16)) : '—';
 	var ug0Bac = toNum(sbpm.ug0_bac);
@@ -1671,7 +1798,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 	var fpmTok = toNum(fpm.pool1_tokens_avail);
 	var sbpmTone = !loaded ? '' : ((sbpmHigh || !zeroLeak) ? 'is-warn' : 'is-good');
 	var sbpmTip = [
-		'SBPM (0x82d99000): BAC=' + (glBac !== null ? glBac : '—') + '/' + glBat + ' (' + fmtHex(sbpm.gl_bac, 8) + ') UG0=' + (ug0Bac !== null ? ug0Bac : '—') + ' ISR=' + fmtHex(sbpm.isr, 8),
+		'SBPM (' + (is6858 ? '0x82d2c000' : '0x82d99000') + '): BAC=' + (glBac !== null ? glBac : '—') + '/' + glBat + ' (' + fmtHex(sbpm.gl_bac, 8) + ') UG0=' + (ug0Bac !== null ? ug0Bac : '—') + ' ISR=' + fmtHex(sbpm.isr, 8),
 		'FPM (0x82a00000): pool1_en=' + value(fpm.pool1_en) + ' tokens=' + fmtInt(fpmTok) + ' low_wtmk=' + fmtInt(fpm.low_wtmk) + ' ovrfl=' + value(fpm.ovrfl) + ' undrfl=' + value(fpm.undrfl),
 		'FP_FREE_RING: hits=' + hits + ' freed=' + freed + ' (' + (zeroLeak ? 'Zero-Leak' : ('delta ' + (hits - freed))) + ')'
 	].join('\n');
@@ -1733,7 +1860,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 			(ponStateInfo.los === true ? _('RX LOS · Laser OFF') :
 				(lsr.emitting ? _('Laser TX Active') : _('Standby · Laser OFF'))));
 
-	var rnrHeart = buildRunnerHeartPanel(rnr, fp, cores, coreMap);
+	var rnrHeart = buildRunnerHeartPanel(rnr, fp, cores, coreMap, ponData);
 	var capStrip = buildCapabilitiesStrip(rnr, fp, ponData);
 	var bbusPair = function() {
 		return E('div', { class: 'tyf-fe-vpair' }, [
@@ -1778,12 +1905,12 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 
 				/* 2. Main 5-Column Architecture Row */
 				E('div', { class: 'tyf-fe-arch-grid' }, [
-					/* Left Endpoint: LAN UNIMAC */
+					/* Left Endpoint: LAN UNIMAC / LPORT */
 					E('div', { class: 'tyf-fe-endpoint ' + (lanInfo.upCount ? 'is-up' : ''), title: lanInfo.tip }, [
 						E('div', { class: 'tyf-fe-node-head' }, [ E('i', { class: 'tyf-fe-ndot' }), E('span', {}, [ lanPortTag ]) ]),
 						E('div', { class: 'tyf-fe-node-val', title: lanInfo.top }, [ lanInfo.top ]),
 						E('div', { class: 'tyf-fe-node-sub', title: lanInfo.sub }, [ lanInfo.sub ]),
-						E('div', { class: 'tyf-fe-node-meta' }, [ 'DMA0 · BBH_LAN' ])
+						E('div', { class: 'tyf-fe-node-meta' }, [ is6858 ? 'DMA1 · BBH_LAN' : 'DMA0 · BBH_LAN' ])
 					]),
 
 					/* Left Conduits */
@@ -1944,7 +2071,7 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 							E('div', { class: 'tyf-xrdp-accel ' + qmTone, title: qmTip }, [
 								E('div', { class: 'tyf-fe-mod-top' }, [
 									E('span', { class: 'tyf-fe-mod-name' }, [ 'QM' ]),
-									E('span', { class: 'tyf-fe-mod-tag' }, [ _('288 Queues') ])
+									E('span', { class: 'tyf-fe-mod-tag' }, [ _('%d Queues').format(qmQueues) ])
 								]),
 								E('div', { class: 'tyf-xrdp-addr' }, [ '0x82100000' ]),
 								E('div', { class: 'tyf-fe-mod-sub' }, [ _('LAN + 40 T-CONT WAN Shaper / WRED') ]),
@@ -1974,14 +2101,18 @@ function buildRunnerOffloadParts(rnrStatus, rnrFlows, ponData, netDevs, fwFlags)
 						E('div', { class: 'tyf-fe-node-head' }, [ E('i', { class: 'tyf-fe-ndot' }), E('span', {}, [ _('PON · BBH_WAN') ]) ]),
 						E('div', { class: 'tyf-fe-node-val', title: ponProto }, [ ponProto ]),
 						E('div', { class: 'tyf-fe-node-sub', title: ponSub }, [ ponSub ]),
-						E('div', { class: 'tyf-fe-node-meta' }, [ 'VIQ 6/13 · DMA1' ])
+						E('div', { class: 'tyf-fe-node-meta' }, [ is6858 ? 'VIQ 8 · DMA0' : 'VIQ 6/13 · DMA1' ])
 					])
 				])
 			])
 		]),
 		E('div', { class: 'tyf-fe-legend' }, [
-			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-up' }), _('Upstream: LAN (UNIMAC) → BBH_RX/DSPTCHR → Runner Core 0 (↔ NATC/TCAM/CNPL) → QM/BBH_TX → PON') ]),
-			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-down' }), _('Downstream: PON (BBH_RX_WAN) → DSPTCHR (VIQ 6/13) → Runner (↔ NATC/SBPM) → UNIMAC → LAN') ]),
+			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-up' }), is6858
+				? _('Upstream: LAN (LPORT) → BBH_RX/DSPTCHR → Runner Core 0 (↔ NATC/TCAM/CNPL) → QM/BBH_TX → PON')
+				: _('Upstream: LAN (UNIMAC) → BBH_RX/DSPTCHR → Runner Core 0 (↔ NATC/TCAM/CNPL) → QM/BBH_TX → PON') ]),
+			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-down' }), is6858
+				? _('Downstream: PON (BBH_RX_WAN) → DSPTCHR (VIQ 8) → Runner (↔ NATC/SBPM) → LPORT → LAN')
+				: _('Downstream: PON (BBH_RX_WAN) → DSPTCHR (VIQ 6/13) → Runner (↔ NATC/SBPM) → UNIMAC → LAN') ]),
 			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-cpu' }), _('CPU (Brahma-B53 ×%d): TC_SETUP_FT → NATC/Runner IMEM · Slow-path RX/TX').format(cpuCores) ]),
 			E('span', { class: 'tyf-fe-leg-item' }, [ E('i', { class: 'tyf-fe-swatch is-rnr' }), _('XRDP BBUS: Parallel HW Accelerators (NATC / TCAM / CNPL / QM) invoked by Runner') ])
 		])
@@ -2447,6 +2578,9 @@ return baseclass.extend({
 	shortModeLabel: shortModeLabel,
 	supportedModesFrom: supportedModesFrom,
 	txHwCapLabel: txHwCapLabel,
+	is10gOptics: is10gOptics,
+	txWavelengthLabel: txWavelengthLabel,
+	txGpioLabel: txGpioLabel,
 	fmtDbm: fmtDbm,
 	fmtTemp: fmtTemp,
 	fmtVolt: fmtVolt,

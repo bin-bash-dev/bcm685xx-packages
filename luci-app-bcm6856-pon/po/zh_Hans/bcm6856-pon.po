@@ -2274,6 +2274,18 @@ msgstr "%d 硬件线程"
 msgid "100% pure-source assembled microcode · 16 HW threads/core (%d total)"
 msgstr "100% 纯源码汇编微码 · 16 硬件线程/核（共 %d 线程）"
 
+msgid "Pure-source assembled microcode · 16 HW threads/core (%d total)"
+msgstr "纯源码汇编微码 · 16 硬件线程/核（共 %d 线程）"
+
+msgid "%d Queues"
+msgstr "%d 队列"
+
+msgid "Upstream: LAN (LPORT) → BBH_RX/DSPTCHR → Runner Core 0 (↔ NATC/TCAM/CNPL) → QM/BBH_TX → PON"
+msgstr "上行：LAN (LPORT) → BBH_RX/DSPTCHR → Runner Core 0 (↔ NATC/TCAM/CNPL) → QM/BBH_TX → PON"
+
+msgid "Downstream: PON (BBH_RX_WAN) → DSPTCHR (VIQ 8) → Runner (↔ NATC/SBPM) → LPORT → LAN"
+msgstr "下行：PON (BBH_RX_WAN) → DSPTCHR (VIQ 8) → Runner (↔ NATC/SBPM) → LPORT → LAN"
+
 msgid "Showing %d–%d of %d (%d total)"
 msgstr "显示第 %d–%d 项，共 %d 项（总计 %d）"
 
@@ -2375,3 +2387,36 @@ msgstr "%d 核 GEN4 · %s 次命中 / %s 条流"
 
 msgid "Cached · refreshing…"
 msgstr "已载入缓存 · 后台刷新中…"
+
+msgid "PON Laser Eye-Safety Warning"
+msgstr "PON 激光人眼安全警告"
+
+msgid "Laser Eye-Safety Interlock & SFF-8472 Alarms"
+msgstr "激光人眼安全互锁与 SFF-8472 告警"
+
+msgid "Enable %s Laser TX"
+msgstr "确认开启 %s 激光发射"
+
+msgid "CLASS 1 / 1M INVISIBLE LASER RADIATION (%s)"
+msgstr "Class 1 / 1M 不可见红外激光辐射警示（%s）"
+
+msgid "Enabling optical TX energizes the %s upstream burst laser in the installed optical transceiver. Invisible infrared radiation can cause permanent eye injury. NEVER inspect an unterminated fiber end-face or open SC/APC receptacle with the naked eye or optical magnifiers."
+msgstr "开启光发射将激励当前光模块中的 %s 上行突发激光器。不可见红外激光可能造成永久性视力损伤，切勿直视未接光纤的端面或敞开的 SC/APC 光口。"
+
+msgid "I acknowledge the Class 1/1M %s invisible laser hazard, confirm the SC/APC fiber is securely connected to a live OLT port, and authorize arming optical TX."
+msgstr "我已知晓 Class 1/1M %s 不可见激光人眼安全风险，确认 SC/APC 光纤已可靠连接至在线 OLT 端口，并授权预备开启光发射。"
+
+msgid "Laser TX: Emitting (%s)"
+msgstr "激光发射：已发射（%s）"
+
+msgid "Class 1/1M %s eye-safety & anti-rogue-ONU protection keeps TX locked OFF until explicitly confirmed and downstream OLT signal is present."
+msgstr "Class 1/1M %s 激光人眼安全与防流氓光猫保护机制在明确确认且检测到 OLT 下行光信号前，始终将光发射锁定在关闭状态。"
+
+msgid "For Class 1/1M %s eye-safety and anti-rogue-ONU protection, laser_tx_enable is managed with an explicit confirmation interlock on the Status page."
+msgstr "出于 Class 1/1M %s 激光人眼安全与防流氓光猫保护，激光发射开关（laser_tx_enable）仅在状态页经显式人眼安全确认互锁后启用。"
+
+msgid "Click \"Run Dark-Fiber Silicon Loopback & SerDes/MAC Selftest\" to verify Eagle ONU10G PLL lock (0xd128), safe PON MAC register readback, internal MAC loopback, and BBH_TX_WAN FPM zero-leak flush with the %s laser strictly OFF."
+msgstr "点击“运行暗纤硬件环回与 SerDes/MAC 自检”，在严格关闭 %s 激光的前提下验证 Eagle ONU10G PLL 锁定（0xd128）、安全 PON MAC 寄存器回读、内部 MAC 环回及 BBH_TX_WAN FPM 零泄漏刷新。"
+
+msgid "Eye-Safety Guarantee: All self-tests are strictly non-intrusive and NEVER enable or fire the %s optical laser. Checks validate kernel sysfs, I2C DDMI, NVMEM calibration CRC32, WAN SerDes/PMI, OMCI MIB readiness, and hardware TX interlocks."
+msgstr "人眼安全保证：所有自检均严格无侵入，绝不会使能或发射 %s 激光。自检将验证内核 sysfs、I2C DDMI、NVMEM 校准 CRC32、WAN SerDes/PMI、OMCI MIB 就绪状态及硬件发射互锁。"
