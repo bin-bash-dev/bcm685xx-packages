@@ -2283,3 +2283,150 @@ msgstr ""
 
 msgid "Eye-Safety Guarantee: All self-tests are strictly non-intrusive and NEVER enable or fire the %s optical laser. Checks validate kernel sysfs, I2C DDMI, NVMEM calibration CRC32, WAN SerDes/PMI, OMCI MIB readiness, and hardware TX interlocks."
 msgstr ""
+
+msgid "10G EPON (Sym / Asym)"
+msgstr ""
+
+msgid "Supported by detected 10G/10G symmetric 1577/1270 nm optics and %s 10G-EPON MAC (supports 10G/10G symmetric and 10G/1G asymmetric)."
+msgstr ""
+
+msgid "Registered (MPCP)"
+msgstr ""
+
+msgid "Registering (MPCP)"
+msgstr ""
+
+msgid "Unregistered (Wait Discovery)"
+msgstr ""
+
+msgid "Unassigned (0 / %d)"
+msgstr ""
+
+msgid "%d / %d Active (%s)"
+msgstr ""
+
+msgid "AES-128"
+msgstr ""
+
+msgid "Triple Churning"
+msgstr ""
+
+msgid "Passive Wait"
+msgstr ""
+
+msgid "Handshake (Local/Remote)"
+msgstr ""
+
+msgid "Handshake OK"
+msgstr ""
+
+msgid "Discovery Complete"
+msgstr ""
+
+msgid "Idle"
+msgstr ""
+
+msgid "Awaiting OAM Auth"
+msgstr ""
+
+msgid "Awaiting MPCP Registration"
+msgstr ""
+
+msgid "MPCP registration state: %s"
+msgstr ""
+
+msgid "L2 EPON MAC / MPCP"
+msgstr ""
+
+msgid "L2 PON MAC / PLOAM"
+msgstr ""
+
+msgid "L3 Protocol Control (EPON OAM)"
+msgstr ""
+
+msgid "L3 Protocol Control (OMCI)"
+msgstr ""
+
+msgid "L4 Data-Path (LLID / VLAN)"
+msgstr ""
+
+msgid "MPCP Registration State"
+msgstr ""
+
+msgid "EPON OAM Stack Telemetry"
+msgstr ""
+
+msgid "Assigned LLID"
+msgstr ""
+
+msgid "Link Encryption / US FEC"
+msgstr ""
+
+msgid "EPON DBA Sets / MPCP Dereg"
+msgstr ""
+
+msgid "OMCI Stack Telemetry"
+msgstr ""
+
+msgid "FEC (DS / US) / Encryption / Loopback"
+msgstr ""
+
+msgid "Local MPCP Clock (TQ)"
+msgstr ""
+
+msgid "PCS / FEC Corr / Uncorr"
+msgstr ""
+
+msgid "EqD / Superframe"
+msgstr ""
+
+msgid "Laser Inhibit Mask"
+msgstr ""
+
+msgid "FEC (DS / US) & Link Encryption"
+msgstr ""
+
+msgid "PHY Errors (PCS / FEC Corr / Uncorr)"
+msgstr ""
+
+msgid "Timing (EqD / Superframe)"
+msgstr ""
+
+msgid "OAM VLAN Rules"
+msgstr ""
+
+msgid "ExtVLAN Rules"
+msgstr ""
+
+msgid "No active OAM VLAN or multicast rules provisioned by OLT yet."
+msgstr ""
+
+msgid "Negotiating"
+msgstr ""
+
+msgid "OAM Status"
+msgstr ""
+
+msgid "EPON OAM Discovery / CTC"
+msgstr ""
+
+msgid "OAM Authentication"
+msgstr ""
+
+msgid "US FEC On"
+msgstr ""
+
+msgid "US FEC Off"
+msgstr ""
+
+msgid "OAM RX / TX · VLANs · DBA"
+msgstr ""
+
+msgid "MPCP registration completes optical link handshake with the OLT; service usability still depends on CTC OAM authentication, VLAN provisioning, and WAN interface configuration."
+msgstr ""
+
+msgid "EPON OAM Data-Path (LLID / VLAN / Multicast)"
+msgstr ""
+
+msgid "OMCI Data-Path (T-CONT / GEM / VLAN)"
+msgstr ""

@@ -2420,3 +2420,150 @@ msgstr "点击“运行暗纤硬件环回与 SerDes/MAC 自检”，在严格关
 
 msgid "Eye-Safety Guarantee: All self-tests are strictly non-intrusive and NEVER enable or fire the %s optical laser. Checks validate kernel sysfs, I2C DDMI, NVMEM calibration CRC32, WAN SerDes/PMI, OMCI MIB readiness, and hardware TX interlocks."
 msgstr "人眼安全保证：所有自检均严格无侵入，绝不会使能或发射 %s 激光。自检将验证内核 sysfs、I2C DDMI、NVMEM 校准 CRC32、WAN SerDes/PMI、OMCI MIB 就绪状态及硬件发射互锁。"
+
+msgid "10G EPON (Sym / Asym)"
+msgstr "10G EPON（对称 / 非对称）"
+
+msgid "Supported by detected 10G/10G symmetric 1577/1270 nm optics and %s 10G-EPON MAC (supports 10G/10G symmetric and 10G/1G asymmetric)."
+msgstr "由当前检测到的 10G/10G 对称 1577/1270 nm 光模块与 %s 10G-EPON MAC 支持（兼容 10G/10G 对称与 10G/1G 非对称）。"
+
+msgid "Registered (MPCP)"
+msgstr "已注册（MPCP）"
+
+msgid "Registering (MPCP)"
+msgstr "MPCP 注册中"
+
+msgid "Unregistered (Wait Discovery)"
+msgstr "未注册（等待 MPCP 发现）"
+
+msgid "Unassigned (0 / %d)"
+msgstr "未分配（0 / %d）"
+
+msgid "%d / %d Active (%s)"
+msgstr "已激活 %d / %d（%s）"
+
+msgid "AES-128"
+msgstr "AES-128"
+
+msgid "Triple Churning"
+msgstr "三重搅动"
+
+msgid "Passive Wait"
+msgstr "被动等待"
+
+msgid "Handshake (Local/Remote)"
+msgstr "握手中（Local/Remote）"
+
+msgid "Handshake OK"
+msgstr "握手确认"
+
+msgid "Discovery Complete"
+msgstr "发现完成"
+
+msgid "Idle"
+msgstr "空闲"
+
+msgid "Awaiting OAM Auth"
+msgstr "等待 OAM 认证"
+
+msgid "Awaiting MPCP Registration"
+msgstr "等待 MPCP 注册"
+
+msgid "MPCP registration state: %s"
+msgstr "MPCP 注册状态：%s"
+
+msgid "L2 EPON MAC / MPCP"
+msgstr "L2 EPON MAC / MPCP"
+
+msgid "L2 PON MAC / PLOAM"
+msgstr "L2 PON MAC / PLOAM"
+
+msgid "L3 Protocol Control (EPON OAM)"
+msgstr "L3 协议控制层（EPON OAM）"
+
+msgid "L3 Protocol Control (OMCI)"
+msgstr "L3 协议控制层（OMCI）"
+
+msgid "L4 Data-Path (LLID / VLAN)"
+msgstr "L4 数据面（LLID / VLAN）"
+
+msgid "MPCP Registration State"
+msgstr "MPCP 注册状态"
+
+msgid "EPON OAM Stack Telemetry"
+msgstr "EPON OAM 协议栈遥测"
+
+msgid "Assigned LLID"
+msgstr "已分配 LLID"
+
+msgid "Link Encryption / US FEC"
+msgstr "链路加密 / 上行 FEC"
+
+msgid "EPON DBA Sets / MPCP Dereg"
+msgstr "EPON DBA 下发 / MPCP 去注册"
+
+msgid "OMCI Stack Telemetry"
+msgstr "OMCI 协议栈遥测"
+
+msgid "FEC (DS / US) / Encryption / Loopback"
+msgstr "FEC（下行 / 上行）/ 加密 / 环回"
+
+msgid "Local MPCP Clock (TQ)"
+msgstr "本地 MPCP 时钟（TQ）"
+
+msgid "PCS / FEC Corr / Uncorr"
+msgstr "PCS / FEC 纠错 / 不可纠"
+
+msgid "EqD / Superframe"
+msgstr "EqD / 超帧计数"
+
+msgid "Laser Inhibit Mask"
+msgstr "激光抑制掩码"
+
+msgid "FEC (DS / US) & Link Encryption"
+msgstr "FEC（下行 / 上行）与链路加密"
+
+msgid "PHY Errors (PCS / FEC Corr / Uncorr)"
+msgstr "物理层误码（PCS / FEC 纠错 / 不可纠）"
+
+msgid "Timing (EqD / Superframe)"
+msgstr "时序（EqD / 超帧计数）"
+
+msgid "OAM VLAN Rules"
+msgstr "OAM VLAN 规则"
+
+msgid "ExtVLAN Rules"
+msgstr "ExtVLAN 规则"
+
+msgid "No active OAM VLAN or multicast rules provisioned by OLT yet."
+msgstr "OLT 尚未通过 OAM 下发 VLAN 或组播业务规则。"
+
+msgid "Negotiating"
+msgstr "等待协商"
+
+msgid "OAM Status"
+msgstr "OAM 状态"
+
+msgid "EPON OAM Discovery / CTC"
+msgstr "EPON OAM 发现 / CTC 版本"
+
+msgid "OAM Authentication"
+msgstr "OAM 认证状态"
+
+msgid "US FEC On"
+msgstr "上行 FEC 开"
+
+msgid "US FEC Off"
+msgstr "上行 FEC 关"
+
+msgid "OAM RX / TX · VLANs · DBA"
+msgstr "OAM 收发帧 · VLAN · DBA"
+
+msgid "MPCP registration completes optical link handshake with the OLT; service usability still depends on CTC OAM authentication, VLAN provisioning, and WAN interface configuration."
+msgstr "MPCP 已注册表示光口已完成与 OLT 的发现握手；业务能否正常联网仍取决于 CTC OAM 认证、VLAN 下发与接口 WAN 配置。"
+
+msgid "EPON OAM Data-Path (LLID / VLAN / Multicast)"
+msgstr "EPON OAM 数据面（LLID / VLAN / 组播）"
+
+msgid "OMCI Data-Path (T-CONT / GEM / VLAN)"
+msgstr "OMCI 数据面（T-CONT / GEM / VLAN）"

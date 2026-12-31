@@ -232,7 +232,15 @@ return view.extend({
 			pon.pick(fac, [ 'bob_chiptype', 'bob_chip_type' ]) ||
 			pon.pick(facRes.runtime || {}, [ 'bob_chip_type' ]) || _('Optical Transceiver');
 		var wavelength = (stRes && stRes.optical_wavelength) || facRes.optical_wavelength || '1577/1270nm';
-		var concreteModeLabels = supportedModes.filter(function(m) { return m !== 'auto'; }).map(pon.modeLabel);
+		var txHwCap = String(
+			(stRes && (stRes.tx_hw_cap || (stRes.kernel_status && stRes.kernel_status.tx_hw_cap))) ||
+			facRes.tx_hw_cap || ''
+		).toLowerCase();
+		var is10gSym = (txHwCap === '10g_sym_1577_1270nm');
+		var epon10gLabel = is10gSym ? _('10G EPON (Sym / Asym)') : _('10G EPON (Asymmetric)');
+		var concreteModeLabels = supportedModes.filter(function(m) { return m !== 'auto'; }).map(function(m) {
+			return (m === 'epon-d10g' && is10gSym) ? epon10gLabel : pon.modeLabel(m);
+		});
 
 		if (!uci.get('pon', 'pon'))
 			uci.add('pon', 'pon', 'pon');
@@ -264,7 +272,7 @@ return view.extend({
 			[ 'auto', _('Auto Detect') ],
 			[ 'xgspon', _('XGS-PON (10G DS / 10G US)') ],
 			[ 'xgpon', _('XG-PON (10G DS / 2.5G US)') ],
-			[ 'epon-d10g', _('10G EPON (Asymmetric)') ],
+			[ 'epon-d10g', epon10gLabel ],
 			[ 'gpon', 'GPON' ],
 			[ 'epon', 'EPON' ]
 		];

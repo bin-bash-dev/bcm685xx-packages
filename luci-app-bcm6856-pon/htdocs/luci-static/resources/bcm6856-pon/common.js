@@ -511,6 +511,104 @@ function activeModeValue(st) {
 	return st.mode;
 }
 
+function isEponMode(st) {
+	st = st || {};
+	var eff = String(activeModeValue(st) || '').toLowerCase();
+	if (/^epon/.test(eff))
+		return true;
+	var hwMode = String((st.mac && st.mac.hw_mode) || '').toLowerCase();
+	if (/^epon/.test(hwMode))
+		return true;
+	var sc = String(st.onu_state || '').toUpperCase();
+	return sc === 'E1' || sc === 'E2' || sc === 'E3';
+}
+
+function isGponMode(st) {
+	st = st || {};
+	var eff = String(activeModeValue(st) || '').toLowerCase();
+	if (/^(gpon|xgpon|xgspon)$/.test(eff))
+		return true;
+	var hwMode = String((st.mac && st.mac.hw_mode) || '').toLowerCase();
+	return /^(gpon|xgpon|xgspon)$/.test(hwMode);
+}
+
+function popcount32(v) {
+	var n = toNum(v);
+	if (n === null) return 0;
+	n = n >>> 0;
+	var c = 0;
+	while (n) {
+		c += n & 1;
+		n >>>= 1;
+	}
+	return c;
+}
+
+function eponRegStateLabel(st) {
+	st = st || {};
+	var sc = String(st.onu_state || '').toUpperCase();
+	if (flag(st.link_up) || flag(st.registered) || sc === 'E3')
+		return _('Registered (MPCP)');
+	if (sc === 'E2')
+		return _('Registering (MPCP)');
+	return _('Unregistered (Wait Discovery)');
+}
+
+function eponLlidSummary(st) {
+	st = st || {};
+	var mac = (st.mac && typeof st.mac === 'object') ? st.mac : {};
+	var mask = toNum(mac.llid_registered_mask);
+	var maxLlids = toNum(st.llid_count) || 1;
+	var active = mask !== null ? popcount32(mask) : 0;
+	if (!active)
+		return _('Unassigned (0 / %d)').format(maxLlids);
+	return _('%d / %d Active (%s)').format(active, maxLlids, fmtHex(mask, 8));
+}
+
+function eponEncLabel(mac, oam) {
+	mac = mac || {};
+	oam = oam || {};
+	if (flag(oam.aes128_mode) || flag(mac.us_aes_enabled))
+		return _('AES-128');
+	if (flag(oam.churning_active))
+		return _('Triple Churning');
+	return _('Off');
+}
+
+function oamDiscoveryLabel(state) {
+	var k = String(state || '').toLowerCase();
+	var map = {
+		'passive_wait': _('Passive Wait'),
+		'send_local_remote': _('Handshake (Local/Remote)'),
+		'send_local_remote_ok': _('Handshake OK'),
+		'send_any': _('Discovery Complete'),
+		'complete': _('Discovery Complete'),
+		'idle': _('Idle')
+	};
+	return map[k] || (isSet(state) ? String(state) : _('Idle'));
+}
+
+function oamAuthLabel(oam) {
+	oam = oam || {};
+	var state = String(oam.auth_state || '').toLowerCase();
+	var method = String(oam.auth_method || oam.auth_mode || '');
+	var e7 = String(oam.huawei_e7_state || '');
+	var base;
+	if (!state || state === 'idle' || state === 'none')
+		base = _('Awaiting OAM Auth');
+	else if (/auth|pass|ok|success/.test(state))
+		base = _('Authenticated');
+	else if (/fail|nak|reject|err/.test(state))
+		base = _('Authentication Failed (%s)').format(oam.auth_state);
+	else
+		base = String(oam.auth_state);
+	if (method && method !== 'none' && method !== 'idle')
+		base += ' (' + method + ')';
+	if (e7 && e7 !== 'idle' && e7 !== 'none')
+		base += ' · 0xE7: ' + e7;
+	return base;
+}
+
 /* ===== 1:1 tyf-pon UI Primitives ===== */
 function note(text) {
 	return E('p', { class: 'tyf-note' }, [ text ]);
@@ -785,9 +883,10 @@ function ponState(ponData, optData) {
 	var los = st.los !== undefined ? flag(st.los) : (opt.los !== undefined ? flag(opt.los) : null);
 	var txFault = flag(st.tx_fault) || flag(opt.tx_fault);
 	var rogue = flag(st.rogue_alarm);
-	var o7Stop = flag(st.o7_emergency_stop) || stateCode === 'O7';
-	var enabled = st.enabled === undefined ? true : flag(st.enabled);
 	var effMode = String(activeModeValue(st) || 'auto').toLowerCase();
+	var isEpon = isEponMode(st);
+	var o7Stop = !isEpon && (flag(st.o7_emergency_stop) || stateCode === 'O7');
+	var enabled = st.enabled === undefined ? true : flag(st.enabled);
 
 	if (!Object.keys(st).length) {
 		return {
@@ -856,12 +955,11 @@ function ponState(ponData, optData) {
 		};
 	}
 	if (flag(st.link_up) || flag(st.registered) || stateCode === 'O5' || stateCode === 'E3') {
-		var isEpon = /^epon/.test(effMode) || stateCode === 'E3';
-		var svcReady = flag(st.service_ready) || flag(omci.service_ready);
+		var svcReady = flag(st.service_ready) || flag(omci.service_ready) || flag(oam.service_ready);
 		if (isEpon) {
 			var eponSvc = svcReady || Number(oam.vlan_count || 0) > 0;
 			return {
-				code: stateCode,
+				code: eponRegStateLabel(st),
 				text: eponSvc ? _('Registered · Services Configured') : _('Registered · OLT Authenticated'),
 				tone: 'good',
 				los: false,
@@ -881,6 +979,18 @@ function ponState(ponData, optData) {
 			help: _('O5 means the optical link is activated; service usability still depends on OLT provisioning and WAN configuration.')
 		};
 	}
+	if (isEpon) {
+		var regTxt = eponRegStateLabel(st);
+		return {
+			code: regTxt,
+			text: stateCode === 'E2' ? _('Registering (MPCP)') : _('Awaiting MPCP Registration'),
+			tone: 'warn',
+			los: los,
+			txFault: false,
+			o7Stop: false,
+			help: _('MPCP registration state: %s').format(regTxt)
+		};
+	}
 	return {
 		code: stateCode,
 		text: _('Awaiting Activation'),
@@ -897,6 +1007,7 @@ function ponLinkPanel(ponData, optData, opts) {
 	var st = ponData || {};
 	var opt = Object.assign({}, st.optical || {}, optData || {});
 	var omci = st.omci || {};
+	var oam = (omci && typeof omci.oam === 'object') ? omci.oam : {};
 	var state = ponState(st, opt);
 	var lsr = getLaserState(st, opt);
 
@@ -913,7 +1024,7 @@ function ponLinkPanel(ponData, optData, opts) {
 		? (cfgMode && cfgMode !== actMode ? (modeLabel(actMode) + ' (' + modeLabel(cfgMode) + ')') : modeLabel(actMode))
 		: modeLabel(cfgMode);
 
-	var svcReady = flag(st.service_ready) || flag(omci.service_ready);
+	var svcReady = flag(st.service_ready) || flag(omci.service_ready) || flag(oam.service_ready);
 	var svcBadge = state.o7Stop
 		? badge(_('O7 Emergency Stop'), 'danger')
 		: (svcReady ? badge(_('Service Ready'), 'good') : badge(_('Awaiting Provisioning'), 'muted'));
@@ -2594,6 +2705,13 @@ return baseclass.extend({
 	fmtVlanId: fmtVlanId,
 	fmtAllocId: fmtAllocId,
 	activeModeValue: activeModeValue,
+	isEponMode: isEponMode,
+	isGponMode: isGponMode,
+	eponRegStateLabel: eponRegStateLabel,
+	eponLlidSummary: eponLlidSummary,
+	eponEncLabel: eponEncLabel,
+	oamDiscoveryLabel: oamDiscoveryLabel,
+	oamAuthLabel: oamAuthLabel,
 	note: note,
 	link: link,
 	badge: badge,

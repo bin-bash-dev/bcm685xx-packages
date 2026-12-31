@@ -66,13 +66,13 @@ function checkTone(c) {
 	return { label: _('FAIL'), tone: 'danger' };
 }
 
-function layerLabel(code) {
+function layerLabel(code, isEpon, isGpon) {
 	var map = {
 		'L0': _('L0 Optical / BOSA'),
 		'L1': _('L1 SerDes / PHY'),
-		'L2': _('L2 PON MAC / PLOAM / MPCP'),
-		'L3': _('L3 Protocol Control (OMCI / OAM)'),
-		'L4': _('L4 Data-Path (T-CONT / GEM / VLAN)')
+		'L2': isEpon ? _('L2 EPON MAC / MPCP') : (isGpon ? _('L2 PON MAC / PLOAM') : _('L2 PON MAC / PLOAM / MPCP')),
+		'L3': isEpon ? _('L3 Protocol Control (EPON OAM)') : (isGpon ? _('L3 Protocol Control (OMCI)') : _('L3 Protocol Control (OMCI / OAM)')),
+		'L4': isEpon ? _('L4 Data-Path (LLID / VLAN)') : _('L4 Data-Path (T-CONT / GEM / VLAN)')
 	};
 	return map[code] || String(code || '—');
 }
@@ -116,7 +116,7 @@ return view.extend({
 		return this.fetchAll();
 	},
 
-	buildLayerVerdictCard: function(verdict) {
+	buildLayerVerdictCard: function(verdict, st) {
 		if (!verdict || !Array.isArray(verdict.layers)) {
 			return pon.card(
 				_('5-Layer L0–L4 Registration Diagnostics'),
@@ -125,6 +125,8 @@ return view.extend({
 			);
 		}
 
+		var isEpon = pon.isEponMode(st);
+		var isGpon = pon.isGponMode(st);
 		var vStat = String(verdict.verdict_status || 'PASS').toUpperCase();
 		var vLayer = String(verdict.verdict_layer || 'OK');
 		var vBadgeText = vStat === 'PASS'
@@ -135,7 +137,7 @@ return view.extend({
 		var trs = verdict.layers.map(function(lay) {
 			var t = checkTone(lay);
 			return E('tr', {}, [
-				E('td', {}, [ E('strong', {}, [ layerLabel(lay.layer) ]) ]),
+				E('td', {}, [ E('strong', {}, [ layerLabel(lay.layer, isEpon, isGpon) ]) ]),
 				E('td', {}, [ pon.badge(t.label, t.tone) ]),
 				E('td', { class: 'tyf-mono' }, [ pon.value(lay.code) ]),
 				E('td', {}, [ pon.value(lay.hint) ])
@@ -272,25 +274,34 @@ return view.extend({
 			pon.badge(_('MAC Clk') + ' ' + (pon.flag(macClocked) ? _('ON') : _('OFF')), pon.flag(macClocked) ? 'good' : 'muted')
 		]);
 
+		var isEpon = pon.isEponMode(Object.assign({}, st, { mac: mac }));
+		var isGpon = pon.isGponMode(Object.assign({}, st, { mac: mac }));
+
+		var serdesRows = [
+			[ _('WAN_TOP RESCAL'), E('span', {}, [ fmtHexOrStr(rescalVal), ' ', pon.badge(rescalDone ? _('DONE') : _('NOT DONE'), rescalDone ? 'good' : 'warn') ]) ],
+			[ _('Eagle ONU10G Dual-PLL'), eagleDualPll ],
+			[ _('PMI Bus Status'), pon.badge(pmiReady ? _('READY') : _('UNAVAILABLE'), pmiReady ? 'good' : 'muted') ],
+			[ _('PMI 0x0800d0b9 / d0b1 / d100'), fmtHexOrStr(rD0b9) + ' / ' + fmtHexOrStr(rD0b1) + ' / ' + fmtHexOrStr(rD100) ],
+			[ _('PMI PLL0 / PLL1 / CDR (0xd128)'), fmtHexOrStr(pmiPll0) + ' / ' + fmtHexOrStr(pmiPll1) + ' / ' + fmtHexOrStr(pmiCdr) ],
+			[ _('SerDes PLL Lock'), pllLocked === undefined ? '—' : pon.badge(pon.flag(pllLocked) ? _('LOCKED') : _('UNLOCKED'), pon.flag(pllLocked) ? 'good' : 'warn') ],
+			[ _('WAN_TOP laser_oe'), laserOe === undefined ? '—' : pon.badge(pon.flag(laserOe) ? _('1 (Enabled)') : _('0 (Safe OFF)'), pon.flag(laserOe) ? 'danger' : 'good') ],
+			[ 'BBH_TX_WAN', fmtBbh(bbhTx) + ' · pkt=' + pon.fmtInt(mcnt.bbh_tx_pkt) + ' drop=' + pon.fmtInt(mcnt.bbh_tx_drop) ],
+			[ 'BBH_RX_WAN', fmtBbh(bbhRx) + ' · in=' + pon.fmtInt(mcnt.bbh_rx_in) + ' err=' + pon.fmtInt(mcnt.bbh_rx_err) ],
+			[ _('WAN Netdev (pon0)'), p0.present
+				? (String(p0.operstate || 'unknown') + ' · carrier=' + (pon.flag(p0.carrier) ? '1' : '0') +
+					' · MTU ' + pon.value(p0.mtu) + ' · ' + pon.value(p0.address))
+				: _('Not Present') ]
+		];
+		if (isEpon) {
+			serdesRows.push([ _('MPCP Registration State'), pon.eponRegStateLabel(st) ]);
+		} else {
+			serdesRows.push([ _('PON-Tag / Deactivate Reason'), pon.value(st.pon_tag) + ' / ' + pon.value(st.ploam_deactivate_reason) ]);
+		}
+
 		var serdesCard = pon.card(
 			_('WAN SerDes & XRDP WAN Telemetry'),
 			pon.badge(rescalDone ? _('RESCAL DONE') : _('RESCAL PENDING'), rescalDone ? 'good' : 'warn'),
-			pon.rows([
-				[ _('WAN_TOP RESCAL'), E('span', {}, [ fmtHexOrStr(rescalVal), ' ', pon.badge(rescalDone ? _('DONE') : _('NOT DONE'), rescalDone ? 'good' : 'warn') ]) ],
-				[ _('Eagle ONU10G Dual-PLL'), eagleDualPll ],
-				[ _('PMI Bus Status'), pon.badge(pmiReady ? _('READY') : _('UNAVAILABLE'), pmiReady ? 'good' : 'muted') ],
-				[ _('PMI 0x0800d0b9 / d0b1 / d100'), fmtHexOrStr(rD0b9) + ' / ' + fmtHexOrStr(rD0b1) + ' / ' + fmtHexOrStr(rD100) ],
-				[ _('PMI PLL0 / PLL1 / CDR (0xd128)'), fmtHexOrStr(pmiPll0) + ' / ' + fmtHexOrStr(pmiPll1) + ' / ' + fmtHexOrStr(pmiCdr) ],
-				[ _('SerDes PLL Lock'), pllLocked === undefined ? '—' : pon.badge(pon.flag(pllLocked) ? _('LOCKED') : _('UNLOCKED'), pon.flag(pllLocked) ? 'good' : 'warn') ],
-				[ _('WAN_TOP laser_oe'), laserOe === undefined ? '—' : pon.badge(pon.flag(laserOe) ? _('1 (Enabled)') : _('0 (Safe OFF)'), pon.flag(laserOe) ? 'danger' : 'good') ],
-				[ 'BBH_TX_WAN', fmtBbh(bbhTx) + ' · pkt=' + pon.fmtInt(mcnt.bbh_tx_pkt) + ' drop=' + pon.fmtInt(mcnt.bbh_tx_drop) ],
-				[ 'BBH_RX_WAN', fmtBbh(bbhRx) + ' · in=' + pon.fmtInt(mcnt.bbh_rx_in) + ' err=' + pon.fmtInt(mcnt.bbh_rx_err) ],
-				[ _('WAN Netdev (pon0)'), p0.present
-					? (String(p0.operstate || 'unknown') + ' · carrier=' + (pon.flag(p0.carrier) ? '1' : '0') +
-						' · MTU ' + pon.value(p0.mtu) + ' · ' + pon.value(p0.address))
-					: _('Not Present') ],
-				[ _('PON-Tag / Deactivate Reason'), pon.value(st.pon_tag) + ' / ' + pon.value(st.ploam_deactivate_reason) ]
-			])
+			pon.rows(serdesRows)
 		);
 
 		var omciRunning = pon.flag(pon.pick(omci, [ 'running', 'live', 'active', 'connected' ]));
@@ -306,61 +317,103 @@ return view.extend({
 				pon.textVal(es.psk_source, 'none'),
 				pon.textVal(es.broadcast_keys, '0')
 			);
-		var lastFail = pon.pick(omci, [ 'last_auth_failure' ]) || pon.pick(oam, [ 'last_auth_failure' ]);
+		var lastFail = isEpon
+			? pon.pick(oam, [ 'last_auth_failure' ])
+			: (pon.pick(omci, [ 'last_auth_failure' ]) || pon.pick(oam, [ 'last_auth_failure' ]));
 
-		var omciRows = [
-			[ _('OMCI Framing / Version'), pon.textVal(omci.omci_framing, 'baseline_0x0a') + ' / ' + pon.value(omci.omcc_version) ],
-			[ _('OMCI RX / TX (Ext 0x0B RX / TX)'), pon.textVal(pon.pick(omci, [ 'rx_frames', 'rx' ]), '0') + ' / ' +
-				pon.textVal(pon.pick(omci, [ 'tx_frames', 'tx' ]), '0') + ' (' + extRx + ' / ' + extTx + ')' ],
-			[ _('Managed Entities / MIB Data Sync'), pon.textVal(pon.pick(omci, [ 'me_count', 'managed_entities' ]), '0') + ' / ' +
-				pon.textVal(pon.pick(omci, [ 'mib_data_sync', 'mib_sync' ]), '0') ],
-			[ _('ME 332 Enhanced Security'), me332Str ],
-			[ _('OLT Vendor / Profile / Type'), pon.value(omci.olt_vendor) + ' / ' + pon.value(omci.carrier_profile) + ' / ' + pon.value(omci.onu_type) ],
-			[ _('GEM / Alloc / ExtVLAN Rules'), pon.textVal(pon.pick(omci, [ 'gem_count' ]), '0') + ' / ' +
-				pon.textVal(pon.pick(omci, [ 'alloc_count' ]), '0') + ' / ' +
-				pon.textVal(omci.ext_vlan_rules, '0') ],
-			[ _('OMCI CRC Errors'), pon.textVal(pon.pick(omci, [ 'crc_errors' ]), '0') ],
-			[ _('LOID Auth State'), pon.textVal(pon.pick(omci, [ 'loid_auth_state', 'auth_state', 'auth' ])) ],
-			[ _('Last Auth Failure'), (pon.isSet(lastFail) && String(lastFail).toLowerCase() !== 'none')
-				? pon.badge(String(lastFail), 'danger')
-				: _('None') ],
-			[ _('EPON OAM Discovery / CTC / Auth'), pon.textVal(oam.discovery_state, 'idle') + ' / ' +
-				pon.value(oam.ctc_version) + ' / ' + pon.textVal(oam.auth_state, 'idle') ],
-			[ _('EPON OAM RX / TX / VLANs / 0xE7'), oamRx + ' / ' + oamTx + ' / ' +
-				pon.textVal(oam.vlan_count, '0') + ' / ' + pon.textVal(oam.huawei_e7_state, 'idle') ],
-			[ _('EPON Churning / DBA / MPCP Dereg'), (pon.flag(oam.churning_active) ? _('Active') : _('Off')) + ' / ' +
-				pon.textVal(oam.dba_sets, '0') + ' / ' + pon.textVal(ploam.mpcp_dereg_cnt, '0') ],
-			[ _('Last OMCI Message'), pon.textVal(pon.pick(omci, [ 'last_msg_type', 'last_error', 'error' ]), _('None')) ]
-		];
+		var omciRows;
+		var stackCardTitle;
+		if (isEpon) {
+			stackCardTitle = _('EPON OAM Stack Telemetry');
+			omciRows = [
+				[ _('MPCP Registration State'), pon.eponRegStateLabel(st) ],
+				[ _('Assigned LLID'), pon.eponLlidSummary(st) ],
+				[ _('EPON OAM Discovery / CTC / Auth'), pon.oamDiscoveryLabel(oam.discovery_state) + ' / ' +
+					pon.value(oam.ctc_version) + ' / ' + pon.oamAuthLabel(oam) ],
+				[ _('EPON OAM RX / TX / VLANs / 0xE7'), oamRx + ' / ' + oamTx + ' / ' +
+					pon.textVal(oam.vlan_count, '0') + ' / ' + pon.textVal(oam.huawei_e7_state, 'idle') ],
+				[ _('Link Encryption / US FEC'), pon.eponEncLabel(mac, oam) + ' / ' +
+					(pon.flag(oam.us_fec_enabled) || pon.flag(mac.us_fec) ? _('On') : _('Off')) ],
+				[ _('EPON DBA Sets / MPCP Dereg'), pon.textVal(oam.dba_sets, '0') + ' / ' + pon.textVal(ploam.mpcp_dereg_cnt, '0') ],
+				[ _('Last Auth Failure'), (pon.isSet(lastFail) && String(lastFail).toLowerCase() !== 'none')
+					? pon.badge(String(lastFail), 'danger')
+					: _('None') ]
+			];
+		} else {
+			stackCardTitle = isGpon ? _('OMCI Stack Telemetry') : _('OMCI & EPON OAM Stack Telemetry');
+			omciRows = [
+				[ _('OMCI Framing / Version'), pon.textVal(omci.omci_framing, 'baseline_0x0a') + ' / ' + pon.value(omci.omcc_version) ],
+				[ _('OMCI RX / TX (Ext 0x0B RX / TX)'), pon.textVal(pon.pick(omci, [ 'rx_frames', 'rx' ]), '0') + ' / ' +
+					pon.textVal(pon.pick(omci, [ 'tx_frames', 'tx' ]), '0') + ' (' + extRx + ' / ' + extTx + ')' ],
+				[ _('Managed Entities / MIB Data Sync'), pon.textVal(pon.pick(omci, [ 'me_count', 'managed_entities' ]), '0') + ' / ' +
+					pon.textVal(pon.pick(omci, [ 'mib_data_sync', 'mib_sync' ]), '0') ],
+				[ _('ME 332 Enhanced Security'), me332Str ],
+				[ _('OLT Vendor / Profile / Type'), pon.value(omci.olt_vendor) + ' / ' + pon.value(omci.carrier_profile) + ' / ' + pon.value(omci.onu_type) ],
+				[ _('GEM / Alloc / ExtVLAN Rules'), pon.textVal(pon.pick(omci, [ 'gem_count' ]), '0') + ' / ' +
+					pon.textVal(pon.pick(omci, [ 'alloc_count' ]), '0') + ' / ' +
+					pon.textVal(omci.ext_vlan_rules, '0') ],
+				[ _('OMCI CRC Errors'), pon.textVal(pon.pick(omci, [ 'crc_errors' ]), '0') ],
+				[ _('LOID Auth State'), pon.textVal(pon.pick(omci, [ 'loid_auth_state', 'auth_state', 'auth' ])) ],
+				[ _('Last Auth Failure'), (pon.isSet(lastFail) && String(lastFail).toLowerCase() !== 'none')
+					? pon.badge(String(lastFail), 'danger')
+					: _('None') ],
+				[ _('Last OMCI Message'), pon.textVal(pon.pick(omci, [ 'last_msg_type', 'last_error', 'error' ]), _('None')) ]
+			];
+			if (!isGpon) {
+				omciRows.push(
+					[ _('EPON OAM Discovery / CTC / Auth'), pon.oamDiscoveryLabel(oam.discovery_state) + ' / ' +
+						pon.value(oam.ctc_version) + ' / ' + pon.textVal(oam.auth_state, 'idle') ],
+					[ _('EPON OAM RX / TX / VLANs / 0xE7'), oamRx + ' / ' + oamTx + ' / ' +
+						pon.textVal(oam.vlan_count, '0') + ' / ' + pon.textVal(oam.huawei_e7_state, 'idle') ]
+				);
+			}
+		}
 
 		var omciCard = pon.card(
-			_('OMCI & EPON OAM Stack Telemetry'),
+			stackCardTitle,
 			pon.badge(omciRunning ? _('Daemon Active') : _('Standby / Idle'), omciRunning ? 'good' : 'muted'),
 			pon.rows(omciRows)
 		);
 
 		var hwMacActive = pon.flag(mac.hw_active);
-		var hwMacCard = pon.card(
-			_('Hardware PON MAC Counters & pon0 Statistics'),
-			pon.badge(hwMacActive ? (pon.flag(mac.rx_frame_sync) ? _('Synced') : _('Active')) : _('Standby'),
-				hwMacActive ? (pon.flag(mac.rx_frame_sync) ? 'good' : 'warn') : 'muted'),
-			pon.rows([
-				[ _('HW MAC Mode / Regs Safe / Sync'),
-					pon.modeLabel(mac.hw_mode && mac.hw_mode !== 'none' ? mac.hw_mode : 'none') + ' / ' +
-					(pon.flag(mac.mac_regs_safe) ? _('Safe') : _('Gated')) + ' / ' +
-					(pon.flag(mac.rx_frame_sync) ? _('Synced') : _('Unsynced')) ],
+		var hwMacRows = [
+			[ _('HW MAC Mode / Regs Safe / Sync'),
+				pon.modeLabel(mac.hw_mode && mac.hw_mode !== 'none' ? mac.hw_mode : 'none') + ' / ' +
+				(pon.flag(mac.mac_regs_safe) ? _('Safe') : _('Gated')) + ' / ' +
+				(pon.flag(mac.rx_frame_sync) ? _('Synced') : _('Unsynced')) ]
+		];
+		if (isEpon) {
+			hwMacRows.push(
+				[ _('FEC (DS / US) / Encryption / Loopback'),
+					(pon.flag(mac.ds_fec) ? _('On') : _('Off')) + ' / ' +
+					(pon.flag(mac.us_fec) ? _('On') : _('Off')) + ' / ' +
+					pon.eponEncLabel(mac, oam) + ' / ' +
+					(pon.flag(mac.loopback_active) ? _('Active') : _('Off')) ],
+				[ _('Local MPCP Clock (TQ)'), pon.fmtInt(mac.local_mpcp_tq) + ' TQ' ],
+				[ _('Laser Inhibit / LLID Reg Mask'),
+					pon.value(mac.laser_inhibit_mask) + ' / ' + pon.value(mac.llid_registered_mask) ],
+				[ _('PCS / FEC Corr / Uncorr'),
+					pon.fmtInt(mcnt.bip_errors) + ' / ' +
+					pon.fmtInt(mcnt.fec_corr_cw) + ' CW (' + pon.fmtInt(mcnt.fec_corr_bytes) + ' B) / ' +
+					pon.fmtInt(mcnt.fec_uncorr_cw) + ' CW' ],
+				[ _('EPON RX / TX / CRC & MPCP'),
+					pon.fmtInt(mcnt.epon_rx_frames) + ' / ' + pon.fmtInt(mcnt.epon_tx_frames) + ' / ' +
+					pon.fmtInt(mcnt.epon_rx_crc_err) + ' · Gates ' + pon.fmtInt(mcnt.epon_mpcp_gates) +
+					' / Reports ' + pon.fmtInt(mcnt.epon_mpcp_reports) ]
+			);
+		} else {
+			hwMacRows.push(
 				[ _('FEC (DS / US) / US AES / Loopback'),
 					(pon.flag(mac.ds_fec) ? _('On') : _('Off')) + ' / ' +
 					(pon.flag(mac.us_fec) ? _('On') : _('Off')) + ' / ' +
 					(pon.flag(mac.us_aes_enabled) ? _('On') : _('Off')) + ' / ' +
 					(pon.flag(mac.loopback_active) ? _('Active') : _('Off')) ],
-				[ _('EqD / Superframe / Local MPCP TQ'),
-					pon.fmtInt(mac.eqd_tq) + ' TQ / ' + pon.fmtInt(mac.superframe_cnt) + ' / ' + pon.fmtInt(mac.local_mpcp_tq) ],
+				[ _('EqD / Superframe'),
+					pon.fmtInt(mac.eqd_tq) + ' TQ / ' + pon.fmtInt(mac.superframe_cnt) ],
 				[ _('OMCI & Default Flow / T-CONT'),
 					'OMCI ' + pon.value(mac.omci_flow) + '/' + pon.value(mac.omci_tcont) + ' · ' +
 					'Data ' + pon.value(mac.def_flow) + '/' + pon.value(mac.def_tcont) ],
-				[ _('Laser Inhibit / LLID Reg Mask'),
-					pon.value(mac.laser_inhibit_mask) + ' / ' + pon.value(mac.llid_registered_mask) ],
+				[ _('Laser Inhibit Mask'), pon.value(mac.laser_inhibit_mask) ],
 				[ _('BIP / HEC / FEC Corr / Uncorr'),
 					pon.fmtInt(mcnt.bip_errors) + ' / ' + pon.fmtInt(mcnt.hec_errors) + ' / ' +
 					pon.fmtInt(mcnt.fec_corr_cw) + ' CW (' + pon.fmtInt(mcnt.fec_corr_bytes) + ' B) / ' +
@@ -368,21 +421,26 @@ return view.extend({
 				[ _('XGEM RX / TX Frames & Bytes'),
 					pon.fmtInt(mcnt.xgem_rx_frames) + ' (' + pon.formatBytes(mcnt.xgem_rx_bytes) + ') / ' +
 					pon.fmtInt(mcnt.xgem_tx_frames) + ' (' + pon.formatBytes(mcnt.xgem_tx_bytes) + ')' ],
-				[ _('EPON RX / TX / CRC & MPCP'),
-					pon.fmtInt(mcnt.epon_rx_frames) + ' / ' + pon.fmtInt(mcnt.epon_tx_frames) + ' / ' +
-					pon.fmtInt(mcnt.epon_rx_crc_err) + ' · Gates ' + pon.fmtInt(mcnt.epon_mpcp_gates) +
-					' / Reports ' + pon.fmtInt(mcnt.epon_mpcp_reports) ],
 				[ _('PON MAC IRQs (GPON RX/TX · NGPON RX/TX)'),
 					pon.fmtInt(mcnt.irq_gpon_rx) + ' / ' + pon.fmtInt(mcnt.irq_gpon_tx) + ' · ' +
-					pon.fmtInt(mcnt.irq_ngpon_rx) + ' / ' + pon.fmtInt(mcnt.irq_ngpon_tx) ],
-				[ _('pon0 Traffic (RX / TX · Err / Drop)'),
-					p0.present
-						? ('RX ' + pon.fmtInt(p0.rx_packets) + ' (' + pon.formatBytes(p0.rx_bytes) +
-							', err ' + pon.fmtInt(p0.rx_errors) + ', drop ' + pon.fmtInt(p0.rx_dropped) + ') · ' +
-							'TX ' + pon.fmtInt(p0.tx_packets) + ' (' + pon.formatBytes(p0.tx_bytes) +
-							', err ' + pon.fmtInt(p0.tx_errors) + ', drop ' + pon.fmtInt(p0.tx_dropped) + ')')
-						: _('Not Present') ]
-			])
+					pon.fmtInt(mcnt.irq_ngpon_rx) + ' / ' + pon.fmtInt(mcnt.irq_ngpon_tx) ]
+			);
+		}
+		hwMacRows.push([
+			_('pon0 Traffic (RX / TX · Err / Drop)'),
+			p0.present
+				? ('RX ' + pon.fmtInt(p0.rx_packets) + ' (' + pon.formatBytes(p0.rx_bytes) +
+					', err ' + pon.fmtInt(p0.rx_errors) + ', drop ' + pon.fmtInt(p0.rx_dropped) + ') · ' +
+					'TX ' + pon.fmtInt(p0.tx_packets) + ' (' + pon.formatBytes(p0.tx_bytes) +
+					', err ' + pon.fmtInt(p0.tx_errors) + ', drop ' + pon.fmtInt(p0.tx_dropped) + ')')
+				: _('Not Present')
+		]);
+
+		var hwMacCard = pon.card(
+			_('Hardware PON MAC Counters & pon0 Statistics'),
+			pon.badge(hwMacActive ? (pon.flag(mac.rx_frame_sync) ? _('Synced') : _('Active')) : _('Standby'),
+				hwMacActive ? (pon.flag(mac.rx_frame_sync) ? 'good' : 'warn') : 'muted'),
+			pon.rows(hwMacRows)
 		);
 
 		return E('div', {}, [
@@ -497,9 +555,12 @@ return view.extend({
 		if (self._hwSelftestMode !== 'run' && supportedModes.indexOf(self._hwSelftestMode) === -1)
 			self._hwSelftestMode = 'run';
 
+		var txCapSel = String((diag && diag.status && diag.status.tx_hw_cap) || '').toLowerCase();
+		var is10gSymSel = txCapSel === '10g_sym_1577_1270nm';
 		var SELFTEST_MODES = [
+			[ 'xgspon', 'XGS-PON (10G/10G)' ],
 			[ 'xgpon', 'XG-PON1 (10G/2.5G)' ],
-			[ 'epon-d10g', _('10G-EPON Asymmetric') ],
+			[ 'epon-d10g', is10gSymSel ? _('10G EPON (Sym / Asym)') : _('10G-EPON Asymmetric') ],
 			[ 'gpon', 'GPON (2.5G/1.25G)' ],
 			[ 'epon', '1G-EPON (1.25G/1.25G)' ]
 		];
@@ -582,7 +643,7 @@ return view.extend({
 			[ 'err', _('Errors') ],
 			[ 'warn', _('Warnings') ],
 			[ 'info', _('Info') ],
-			[ 'omci', 'OMCI' ],
+			[ 'omci', 'OMCI / OAM' ],
 			[ 'laser', _('Laser / Safety') ]
 		];
 
@@ -699,7 +760,7 @@ return view.extend({
 
 		return E('div', {}, [
 			st ? pon.ponLinkPanel(st, diag.optical || st.optical, { onRefresh: refreshFn }) : E('p', { class: 'alert-message warning' }, [ _('Unable to query luci.bcm6856-pon diagnostics RPC.') ]),
-			this.buildLayerVerdictCard(data && data.verdict),
+			this.buildLayerVerdictCard(data && data.verdict, st),
 			this.buildTelemetryGrid(diag, data && data.omci),
 			this.buildSelftestCard(diag, refreshFn),
 			this.buildEventsCard(),

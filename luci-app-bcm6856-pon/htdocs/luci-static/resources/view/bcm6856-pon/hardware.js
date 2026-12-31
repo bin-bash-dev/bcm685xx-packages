@@ -108,13 +108,19 @@ return view.extend({
 		var swVerAct = pon.pick(rt, [ 'software_version', 'sw_version' ]) || swVerFac;
 
 		var hasActiveMode = pon.isSet(sRes.active_mode) && String(sRes.active_mode).toLowerCase() !== 'none';
-		var activeModeStr = hasActiveMode ? pon.modeLabel(sRes.active_mode) : _('Not Locked (None)');
-		var cfgModeStr = pon.modeLabel(sRes.configured_mode || sRes.mode || cfg.mode);
 		var txHwCap = pon.textVal(sRes.tx_hw_cap || fRes.tx_hw_cap || (sRes.kernel_status && sRes.kernel_status.tx_hw_cap), '2.5g_asym_1577_1270nm');
+		var is10gSym = String(txHwCap).toLowerCase() === '10g_sym_1577_1270nm';
+		var fmtMode = function(m) {
+			if (is10gSym && String(m || '').toLowerCase() === 'epon-d10g')
+				return _('10G EPON (Sym / Asym)');
+			return pon.modeLabel(m);
+		};
+		var activeModeStr = hasActiveMode ? fmtMode(sRes.active_mode) : _('Not Locked (None)');
+		var cfgModeStr = fmtMode(sRes.configured_mode || sRes.mode || cfg.mode);
 		var wavelength = pon.textVal(sRes.optical_wavelength || fRes.optical_wavelength || (sRes.kernel_status && sRes.kernel_status.optical_wavelength), '1577/1270nm');
 		var supportedModes = pon.supportedModesFrom(sRes, fRes);
 		var supportsMode = function(m) { return supportedModes.indexOf(m) !== -1; };
-		var supportedLabels = supportedModes.filter(function(m) { return m !== 'auto'; }).map(pon.modeLabel);
+		var supportedLabels = supportedModes.filter(function(m) { return m !== 'auto'; }).map(fmtMode);
 
 		/* Top 3-card summary grid */
 		var topCards = pon.grid([
@@ -192,7 +198,7 @@ return view.extend({
 						]) ],
 					[ _('Hardware PON MAC'),
 						(pon.flag(mac.hw_active) ? _('Active') : _('Standby')) + ' · ' +
-						pon.modeLabel(mac.hw_mode && mac.hw_mode !== 'none' ? mac.hw_mode : 'none') + ' · ' +
+						fmtMode(mac.hw_mode && mac.hw_mode !== 'none' ? mac.hw_mode : 'none') + ' · ' +
 						_('Regs Safe') + ': ' + (pon.flag(mac.mac_regs_safe) ? _('Yes') : _('Gated')) ],
 					[ _('Laser Inhibit Mask / LLID Mask'),
 						E('span', { class: 'tyf-mono' }, [
@@ -288,12 +294,14 @@ return view.extend({
 					: _('%s MAC supports XG-PON1; installed optical transceiver is filtered for 1490/1310 nm.').format(socName)
 			],
 			[
-				'10G-EPON Asymmetric (802.3av)',
-				'10 Gbps DS / 1.25 Gbps US',
+				is10gSym ? (_('10G EPON (Sym / Asym)') + ' (802.3av)') : '10G-EPON Asymmetric (802.3av)',
+				is10gSym ? '10 Gbps DS / 10 Gbps US' : '10 Gbps DS / 1.25 Gbps US',
 				'1577 nm / 1270 nm',
 				supportsMode('epon-d10g') ? pon.badge(_('Supported'), 'good') : pon.badge(_('Wavelength Limited'), 'warn'),
 				supportsMode('epon-d10g')
-					? _('Supported by detected 1577/1270 nm dual-rate receiver and 1.25G/2.5G upstream burst TX driver.')
+					? (is10gSym
+						? _('Supported by detected 10G/10G symmetric 1577/1270 nm optics and %s 10G-EPON MAC (supports 10G/10G symmetric and 10G/1G asymmetric).').format(socName)
+						: _('Supported by detected 1577/1270 nm dual-rate receiver and 1.25G/2.5G upstream burst TX driver.'))
 					: _('%s MAC supports 10G-EPON; installed optical transceiver is filtered for 1490/1310 nm.').format(socName)
 			],
 			[
