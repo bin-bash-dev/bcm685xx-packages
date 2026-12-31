@@ -13,7 +13,7 @@ PKG_MAINTAINER:=BCM685xx Open SoC Enablement Stack
 
 LUCI_TITLE:=BCM685xx SoC & Optical BOSA temperature row for LuCI Status Overview
 LUCI_DESCRIPTION:=Inserts a sleek, compact Broadcom BCM685xx SoC PVT & Optical \
-  transceiver (BOSA / SFP+) temperature row into LuCI Status Overview via the \
+  transceiver (BOSA / SFF-8472) temperature row into LuCI Status Overview via the \
   luci.bcm685xx-status-temp ubus RPC, without modifying feeds/luci.
 LUCI_DEPENDS:=@TARGET_bcmbca +luci-base +luci-mod-status +rpcd-mod-ucode +ucode-mod-fs
 LUCI_PKGARCH:=all

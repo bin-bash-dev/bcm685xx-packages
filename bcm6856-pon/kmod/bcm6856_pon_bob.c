@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * Optical Transceiver (BoB / SFP+) Driver, NVMEM Factory Calibration Loader,
+ * Optical Transceiver (BoB / SFF-8472) Driver, NVMEM Factory Calibration Loader,
  * SFF-8472 DDM Telemetry, and Hardware Eye-Safety Laser Interlock.
  *
  * Supported transceivers:
  *   - Semtech GN28L97B BoB (Tianyi TEWA-1108V, ASCII `<crc=0xXXXXXXXX>` tables)
  *   - FiberHome `fiberhomebdbob` 2048-byte binary BoB (HG5382A3: UX3361/UX3363,
  *     GN28L95, GN25L96, GN28L96, GN28L98_A0)
- *   - Standard SFF-8472 SFP+ cages (Sony NSD-G3000T)
+ *   - Fixed/pluggable SFF-8472 optical modules (Sony NSD-G3000T soldered 10G SFF)
  *
  * ZERO embedded calibration tables: factory LUTs are read exclusively at
  * runtime from UBI `factory` NVMEM cells (`bosa_calibration` / backup) and
@@ -183,9 +183,9 @@ static int sfp_read_a0_eeprom(struct bcm6856_pon_dev *pon)
 	bob->cal.valid = true;
 	strscpy(bob->cal.source, "sfp_internal", sizeof(bob->cal.source));
 	/*
-	 * Sercomm 10G_EPON SFP+ (Sony NSD-G3000T) asserts A2h[0x6E] bit 1 = 1
-	 * when optical signal is present (-21 dBm, GPIO 49 WAN SD = 1), i.e.,
-	 * active-high Signal Detect (SD) just like GN28L97B.
+	 * Sercomm 10G_EPON fixed SFF optical module (Sony NSD-G3000T) asserts
+	 * A2h[0x6E] bit 1 = 1 when optical signal is present (-21 dBm, GPIO 49
+	 * WAN SD = 1), i.e., active-high Signal Detect (SD) just like GN28L97B.
 	 */
 	if (!pon->has_dt_i2c_los_pol &&
 	    !strcmp(bob->sfp_vendor, "Sercomm") &&
@@ -276,7 +276,7 @@ const char *bcm6856_pon_bob_part_str(const struct bcm6856_pon_dev *pon)
 	if (!pon)
 		return "GN28L97B";
 	if (pon_is_sfp(pon))
-		return pon->bob.sfp_part[0] ? pon->bob.sfp_part : "SFP+";
+		return pon->bob.sfp_part[0] ? pon->bob.sfp_part : "SFF-8472";
 	if (pon_is_fh_bob(pon)) {
 		u8 id = pon->bob.fh_active_chip_id ?
 			pon->bob.fh_active_chip_id : pon->bob.cal.fh_chip_id;
@@ -930,7 +930,7 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 	}
 
 	if (pon_is_sfp(pon)) {
-		/* Standard SFF-8472 SFP+: refresh A0h (0x50) EEPROM on hot-plug */
+		/* Standard SFF-8472 module: refresh A0h (0x50) EEPROM on presence change */
 		if (!bob->sfp_a0_valid)
 			(void)sfp_read_a0_eeprom(pon);
 
@@ -1036,10 +1036,10 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 	}
 	if (!pon->laser_tx_allow) {
 		/*
-		 * Burst-mode SFP+ transceivers (e.g. Sercomm 10G_EPON) may hold
+		 * Burst-mode SFF-8472 optical modules (e.g. Sercomm 10G_EPON) may hold
 		 * a stale sample-and-hold TX power DDM value while TX_DISABLE
 		 * is asserted and TX bias is 0 mA. Require real bias current
-		 * (> 5 mA) in SFP+ mode before latching rogue_onu.
+		 * (> 5 mA) in SFF-8472 mode before latching rogue_onu.
 		 */
 		bool ddm_rogue = pon_is_sfp(pon) ?
 			(bob->tx_bias_ua > 5000U) :
@@ -2260,7 +2260,7 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 
 	/*
 	 * G3000T Optical TX Power-Down (GPIO 32, active-low): trx_fixup() sets
-	 * active (physical LOW) to enable the SFP+ module power rail while
+	 * active (physical LOW) to enable the SFF-8472 optical module power rail while
 	 * TX emission remains 4-way blocked via tx-power (GPIO 52), Soft TX Dis,
 	 * FORCE_LBE, and MISC_3.laser_oe=0.
 	 */
@@ -2349,20 +2349,20 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 		if (mod_in) {
 			if (!sfp_read_a0_eeprom(pon)) {
 				dev_info(pon->dev,
-					 "SFP+ detected on I2C0 (0x%02x/0x%02x): vendor='%s' part='%s' rev='%s' wl=%unm ddm=%u\n",
+					 "SFF-8472 optical module detected on I2C0 (0x%02x/0x%02x): vendor='%s' part='%s' rev='%s' wl=%unm ddm=%u\n",
 					 pon->bob.sfp_a0_addr, pon->bob.addr,
 					 pon->bob.sfp_vendor, pon->bob.sfp_part,
 					 pon->bob.sfp_rev, pon->bob.sfp_wavelength_nm,
 					 pon->bob.sfp_has_ddm ? 1U : 0U);
 			} else {
 				dev_warn(pon->dev,
-					 "SFP+ MOD_DEF0 active but A0h EEPROM (0x%02x) read failed\n",
+					 "SFF-8472 MOD_DEF0 active but A0h EEPROM (0x%02x) read failed\n",
 					 pon->bob.sfp_a0_addr);
 			}
 		} else {
 			strscpy(pon->bob.cal.source, "sfp_absent",
 				sizeof(pon->bob.cal.source));
-			dev_info(pon->dev, "SFP+ cage empty (MOD_DEF0 inactive); laser OFF\n");
+			dev_info(pon->dev, "SFF-8472 optical module absent (MOD_DEF0 inactive); laser OFF\n");
 		}
 	} else if (pon_is_fh_bob(pon)) {
 		u8 hw_id = fh_bob_detect_chip_id(pon);

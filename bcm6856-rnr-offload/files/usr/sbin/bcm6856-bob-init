@@ -219,7 +219,7 @@ if (board_name == 'sony,nsd-g3000t' || index(pon_opt, 'trx_type=sfp_sff8472') >=
 		ok: true,
 		action: 'skipped_sfp_board',
 		board: board_name || 'unknown',
-		reason: 'External SFF-8472 SFP+ transceiver detected; Semtech GN28L97B BoB calibration is not applicable'
+		reason: 'SFF-8472 optical module detected; Semtech GN28L97B BoB calibration is not applicable'
 	};
 } else if (!fs.stat('/dev/i2c-0')) {
 	res = { ok: false, error: '/dev/i2c-0 unavailable' };

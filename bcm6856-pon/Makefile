@@ -11,7 +11,7 @@ include $(INCLUDE_DIR)/package.mk
 
 define KernelPackage/bcm6856-pon
   SUBMENU:=Network Devices
-  TITLE:=BCM685xx (BCM68560/BCM68580) pure-source 10G PON, SerDes, BoB/SFP+ and OMCI driver
+  TITLE:=BCM685xx (BCM68560/BCM68580) pure-source 10G PON, SerDes, BoB/SFF-8472 and OMCI driver
   DEPENDS:=@TARGET_bcmbca +kmod-i2c-core
   FILES:=$(PKG_BUILD_DIR)/kmod/bcm6856_pon.ko
   AUTOLOAD:=$(call AutoLoad,56,bcm6856_pon)
@@ -21,7 +21,7 @@ define KernelPackage/bcm6856-pon/description
   Pure-source GPL-2.0-or-later Linux 6.18 PON kernel driver for Broadcom
   BCM68560_B1 (TEWA-1108V) and BCM68580_B0 (Sony NSD-G3000T). Drives Eagle
   ONU10G pure-PMI SerDes, XGS-PON/XG-PON1/GPON/10G-EPON/1G-EPON MAC, Semtech
-  GN28L97B BoB & standard SFF-8472 SFP+ I2C DDM, hardware eye-safety laser
+  GN28L97B BoB & standard SFF-8472 optical module I2C DDM, hardware eye-safety laser
   interlock, factory identity NVMEM, sysfs telemetry (/sys/kernel/bcm6856_pon),
   and OMCI/OAM chardevs. Zero proprietary binary blobs.
 endef

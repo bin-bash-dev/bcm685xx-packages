@@ -1084,7 +1084,7 @@ static void read_thermal_snap(struct thermal_snap *out,
 		thermal_consider(out, sys_in->pvt_die_mc, "bcm6856_pvt");
 	}
 
-	/* 4. Optical transceiver (BOSA / SFP+) temperature */
+	/* 4. Optical transceiver (BOSA / SFF-8472) temperature */
 	if (pon_in && pon_in->has_bosa_temp) {
 		out->has_bosa_mc = true;
 		out->bosa_mc = pon_in->bosa_temp_mc;

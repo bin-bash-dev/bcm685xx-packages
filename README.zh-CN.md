@@ -13,7 +13,7 @@
 | --- | --- | --- | --- | --- |
 | **天翼 TEWA-1108V** | `BCM68560_B1` · 双核 Brahma-B53（动态睿频 `500..1700 MHz` + AVS） | 8 核（2-Quad）GEN4 v41 · 512×256b TCAM · 2,048 HASH · 160 队列 QM · 2 MiB PSRAM | `eth0` 2.5G `YT8821C`/`RTL8221B` + `eth1..eth3` 1G EGPHY | Semtech `GN28L97B` BOSA（`XG-PON1` / `10G-EPON` / `GPON` / `EPON`）+ `Si32192` FXS 语音口 |
 | **烽火 HG5382A3** | `BCM68560_B1` · 双核 Brahma-B53（动态睿频 `500..1700 MHz` + AVS） | 8 核（2-Quad）GEN4 v41 · 512×256b TCAM · 2,048 HASH · 160 队列 QM · 2 MiB PSRAM | `eth0` 2.5G `RTL8221B` + `eth1..eth3` 1G EGPHY | UX3361 / 烽火 `fiberhomebdbob` BOSA（`XG-PON1` / `10G-EPON` / `GPON` / `EPON`）+ USB 3.0/2.0 |
-| **索尼 NSD-G3000T** | `BCM68580_B0` · 四核 Brahma-B53（`187..1500 MHz`） | 16 核（4-Quad）GEN4 · 1,024×256b 分体 TCAM · 6,144 HASH · 288 队列 QM · 4 MiB PSRAM | `eth0..eth2` 1G QEGPHY + `eth3` 10G XFI（`BCM84891L`） | SFF-8472 SFP+ 光笼（`XGS-PON` 10G/10G + `XG-PON1` / `10G-EPON` / `GPON` / `EPON`）+ 双频 BCM43684 Wi-Fi 6 + BLE/Z-Wave |
+| **索尼 NSD-G3000T** | `BCM68580_B0` · 四核 Brahma-B53（`187..1500 MHz`） | 16 核（4-Quad）GEN4 · 1,024×256b 分体 TCAM · 6,144 HASH · 288 队列 QM · 4 MiB PSRAM | `eth0..eth2` 1G QEGPHY + `eth3` 10G XFI（`BCM84891L`） | 固定 SFF-8472 10G 光模块（`XGS-PON` 10G/10G + `XG-PON1` / `10G-EPON` / `GPON` / `EPON`）+ 双频 BCM43684 Wi-Fi 6 + BLE/Z-Wave |
 
 ---
 
@@ -31,7 +31,7 @@
 | `bcm6856-sys/` | `kmod-bcm6856-sys`：多 SoC 平台驱动。支持 `BCM68560_B1`（PMC v3.1 Maestro DQM、`BIU_PLL 0x0026` `500..1700 MHz` 动态睿频 + AVS 闭环调压 `900..1035 mV` + 16 组 ARS 环振 SP 硅片体质评估、19 域 BPCM、硬件 LAN LED）与 `BCM68580_B0`（PMC v2 DQM + PROCMON SSBM、B0 PVT 芯片结温与 7 路电源轨、27 域 BPCM + USB3/PCIe0/PCIe2 UBUS4 使能、四核 9 档 N/32 `187..1500 MHz` cpufreq、CCI-400 S3 监听校验、掉电告警 Dying Gasp `GIC_SPI 29` 与复位原因遥测） |
 | `luci-app-bcm685xx-oc/` | 中英双语「系统 → CPU 动态睿频与超频」控制台：自适应动态睿频策略（`500..1700 MHz` + 相对增压 AVS 曲线与五级 Precision Boost 温控）、SP 硅片体质分、交互式 V/F 压频表与能效曲线、`HW_WDT` 硬件看门狗防变砖回退护盾、多核逐位校验 SHA-256 压测与实时 `PMCCNTR_EL0`/`BIU_PLL`/`SWREG` 遥测 |
 | `bcm6856-rnr-offload/` | `kmod-bcm6856-rnr-offload`、`bcm6856-rnr-offload`、`luci-app-bcm6856-rnr`：多 SoC 净室 Runner ISA 汇编器（`rnr-asm.py --arch bcm6856\|bcm6858`）与 `/lib/firmware/{bcm6856,bcm6858}/` 微码；8 核（2-Quad）与 16 核（4-Quad）数据面引擎、IPv4/IPv6 双栈 NATC 硬件流卸载、512/1,024×256-bit 硬件 TCAM、2,048/6,144 HASH、160/288 队列 QM、Core 1 CNPL trTCM QoS、Core 2 L7 DPI、Core 3/7 双核 RSS RX DMA、Core 4 L2 HASH FDB、Core 5 DoS 硬件防护、Core 6 组播转单播 M2U；在 `BCM68580` 上额外提供 Core 8/9 双频 Wi-Fi 6 WFO 硬件卸载与 Quad 3（Core 12 AQM/CoDel/PIE、Core 13 硬件 NetFlow + 1024-TCAM DNS/SNI、Core 14 64 KiB 硬件抓包 Tap 与 1ms 微突发遥测） |
-| `bcm6856-pon/` | `kmod-bcm6856-pon`、`bcm6856-pon`：纯源码 10G PON 全协议栈（`XGS-PON` 10G/10G、`XG-PON1` 10G/2.5G、`10G-EPON` 对称/非对称、`GPON`、`EPON`）Eagle ONU10G SerDes/MAC 驱动 + Semtech `GN28L97B` / 烽火 UX3361 BOSA 与标准 SFF-8472 SFP+ DDM 监控；完整实现 G.987.3 / G.9807.1 Registration ID AES-CMAC 密钥派生、ME 332 双向加密与 OMCI MIC 校验、XGS-PON EqD/Burst Profile 适配、10G-EPON XIF 上行 AES-128 / IEEE 802.3 FEC / CTC 3.0 OAM 与多 LLID 调度；内置统一 OMCI/OAM 守护进程 `bcm6856-omcid` 与人眼安全暗纤互锁 |
+| `bcm6856-pon/` | `kmod-bcm6856-pon`、`bcm6856-pon`：纯源码 10G PON 全协议栈（`XGS-PON` 10G/10G、`XG-PON1` 10G/2.5G、`10G-EPON` 对称/非对称、`GPON`、`EPON`）Eagle ONU10G SerDes/MAC 驱动 + Semtech `GN28L97B` / 烽火 UX3361 BOSA 与标准 SFF-8472 光模块 DDM 监控；完整实现 G.987.3 / G.9807.1 Registration ID AES-CMAC 密钥派生、ME 332 双向加密与 OMCI MIC 校验、XGS-PON EqD/Burst Profile 适配、10G-EPON XIF 上行 AES-128 / IEEE 802.3 FEC / CTC 3.0 OAM 与多 LLID 调度；内置统一 OMCI/OAM 守护进程 `bcm6856-omcid` 与人眼安全暗纤互锁 |
 | `luci-app-bcm6856-pon/` | 中英双语 LuCI ONU 控制台（实时光链路状态与人眼安全发光确认、按光模块物理能力自动过滤协议、硬件身份/SN/LOID/RegID 认证、五层 L0–L4 逐级诊断与 OMCI/OAM MIB 视图） |
 | `bcm6856-fxs/` | `kmod-bcm6856-fxs`、`bcm6856-fxs-tools`：零闭源 BCM6856 PCM/NCO/ISI/IUDMA（`GIC_SPI 114`，HSSPI CS7）+ Silicon Labs `Si32192-FM1` ROM DSP 驱动，提供 `/dev/fxs0`、Bell 202 来电显示、`fxs0` LED 触发器与 `bcm6856-fxs-ctl` 诊断工具 |
 | `bcm6856-fxs-sip/` | 纯 C11 SIP/UDP 语音客户端（`fxs-sipd`），支持 Digest MD5、100rel/PRACK、RFC 4733 & Goertzel DTMF、256 抽头 Q15 NLMS 回声消除、抖动缓冲 + PLC 丢包补偿与 G.711 PCMA/PCMU RTP |
@@ -45,7 +45,7 @@
 | `luci-app-bcm685xx-qos/` | 硬件智能流控、网络安全防护与网络行为审计套件（分布于网络菜单 3 个独立子项共 11 个视图：Core 0 TCAM `#32–#63`、Core 1 CNPL trTCM + 8 队列 TX QoS、Core 2 L7 DPI + 378 应用库、Core 4 HASH FDB 防伪造锁、Core 5 14 项 DoS 硬件防护、CAKE/ETS/FQ-CoDel + 自动调速、NAS/Syslog 审计） |
 | `luci-app-bcm685xx-multiwan/` | 多线负载均衡与策略分流引擎（7 种选路算法、零重哈希粘滞会话、同 VLAN macvlan 多拨、五大运营商 CIDR + 378 应用分流、1D-TCN 预测、自动巡航、Core 0 TCAM `#24–#31` 代理旁路 `proxy_bypass`、双栈 NATC 故障切换流同步清理） |
 | `luci-app-bcm685xx-client-stats/` | 终端级 IPv4/IPv6 实时收发速率、累计流量、活跃连接与 NATC 硬件卸载率统计（状态概览小组件 + 独立终端流量面板） |
-| `luci-app-bcm685xx-status-temp/` | 紧凑型 LuCI 状态概览温度行，实时读取 BCM685xx 芯片结温与 BOSA / SFP+ 光模块温度 |
+| `luci-app-bcm685xx-status-temp/` | 紧凑型 LuCI 状态概览温度行，实时读取 BCM685xx 芯片结温与 BOSA / SFF-8472 光模块温度 |
 
 ---
 
