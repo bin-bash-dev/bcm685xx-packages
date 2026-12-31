@@ -21,6 +21,8 @@
 
 #define SYSFS_OPTICAL_PATH	"/sys/kernel/bcm6856_pon/optical"
 #define SYSFS_STATUS_PATH	"/sys/kernel/bcm6856_pon/status"
+#define SYSFS_ACTIVE_MODE_PATH	"/sys/kernel/bcm6856_pon/active_mode"
+#define SYSFS_FACTORY_ID_PATH	"/sys/kernel/bcm6856_pon/factory_identity"
 #define SYSFS_SESSION_IK_PATH	"/sys/kernel/bcm6856_pon/session_omci_ik"
 #define SYSFS_DATAPATH_CTL	"/sys/kernel/bcm6856_pon/datapath_ctl"
 #define SYSFS_SERVICE_READY	"/sys/kernel/bcm6856_pon/service_ready"
@@ -34,9 +36,9 @@ struct me171_table {
 
 struct me281_tables {
 	uint16_t v4_cnt;
-	uint8_t v4[32][24];
+	uint8_t v4[32][12];
 	uint16_t v6_cnt;
-	uint8_t v6[16][44];
+	uint8_t v6[16][24];
 };
 
 struct me309_tables {
@@ -51,6 +53,15 @@ struct me310_tables {
 	uint8_t pkg[16][20];
 	uint16_t prev_cnt;
 	uint8_t prev[16][22];
+};
+
+struct me65531_tables {
+	uint16_t dyn_cnt;
+	uint8_t dyn[32][30];
+	uint16_t sta_cnt;
+	uint8_t sta[32][30];
+	uint16_t lost_cnt;
+	uint8_t lost[16][16];
 };
 
 /* ==================== Attribute & Schema Definitions ==================== */
@@ -179,6 +190,14 @@ static const struct omci_attr_def attrs_mac_bp_des[] = {
 
 static const struct omci_attr_def attrs_empty_table[] = {
 	{ 1, 0, 1, NO_CREATE, 0, 1 },
+};
+
+static const struct omci_attr_def attrs_vlan_tag_oper[] = {
+	{ 1, 1, 1, 0, 1, 0 }, /* Upstream VLAN tagging operation mode */
+	{ 2, 2, 1, 1, 1, 0 }, /* Upstream VLAN tag TCI value */
+	{ 3, 1, 1, 3, 1, 0 }, /* Downstream VLAN tagging operation mode */
+	{ 4, 1, 1, 4, 1, 0 }, /* Association type */
+	{ 5, 2, 1, 5, 1, 0 }, /* Associated ME pointer */
 };
 
 static const struct omci_attr_def attrs_mac_bp_preassign[] = {
@@ -363,6 +382,25 @@ static const struct omci_attr_def attrs_thresh_data[] = {
 	{ 7, 4, 1, 24, 1, 0 },
 };
 
+/* ME 267: GEM Port PM History Data (G.988 §9.2.12: 1, 2, 4, 4, 5, 5, 5, 4) */
+static const struct omci_attr_def attrs_pm_gem_port[] = {
+	{ 1, 1, 0, NO_CREATE, 0, 0 }, /* Interval end time */
+	{ 2, 2, 1, 0, 1, 0 },         /* Threshold data 1/2 ID */
+	{ 3, 4, 0, NO_CREATE, 0, 0 }, /* Lost packets */
+	{ 4, 4, 0, NO_CREATE, 0, 0 }, /* Misinserted packets */
+	{ 5, 5, 0, NO_CREATE, 0, 0 }, /* Received packets (40-bit) */
+	{ 6, 5, 0, NO_CREATE, 0, 0 }, /* Received blocks (40-bit) */
+	{ 7, 5, 0, NO_CREATE, 0, 0 }, /* Transmitted blocks (40-bit) */
+	{ 8, 4, 0, NO_CREATE, 0, 0 }, /* Impaired blocks */
+};
+
+/* ME 276: GAL Ethernet PM History Data (G.988 §9.2.8: 1, 2, 4) */
+static const struct omci_attr_def attrs_pm_gal_eth[] = {
+	{ 1, 1, 0, NO_CREATE, 0, 0 }, /* Interval end time */
+	{ 2, 2, 1, 0, 1, 0 },         /* Threshold data 1/2 ID */
+	{ 3, 4, 0, NO_CREATE, 0, 0 }, /* Discarded frames */
+};
+
 static const struct omci_attr_def attrs_prio_q[] = {
 	{ 1, 1, 0, NO_CREATE, 0, 0 },
 	{ 2, 2, 0, NO_CREATE, 0, 0 },
@@ -406,8 +444,8 @@ static const struct omci_attr_def attrs_mc_gem_iwtp[] = {
 	{ 6, 1, 0, NO_CREATE, 0, 0 },
 	{ 7, 2, 1, 7, 1, 0 },
 	{ 8, 1, 1, 9, 1, 0 },
-	{ 9, 0, 1, NO_CREATE, 0, 1 },  /* IPv4 multicast addr table (24B rows) */
-	{ 10, 0, 1, NO_CREATE, 0, 1 }, /* IPv6 multicast addr table (44B rows) */
+	{ 9, 0, 1, NO_CREATE, 0, 1 },  /* IPv4 multicast addr table (12B rows) */
+	{ 10, 0, 1, NO_CREATE, 0, 1 }, /* IPv6 multicast addr table (24B rows) */
 };
 
 static const struct omci_attr_def attrs_omci_cap[] = {
@@ -512,7 +550,49 @@ static const struct omci_attr_def attrs_pm_generic[] = {
 	{ 16, 4, 0, NO_CREATE, 0, 0 },
 };
 
-/* 64-bit PM counter template (ME 341, 425, 426, 453; 1+2+14*8 = 115B <= 128B) */
+/* ME 312: FEC PM History Data (G.988 §9.2.9: 1, 2, 4, 4, 4, 4, 2) */
+static const struct omci_attr_def attrs_pm_fec[] = {
+	{ 1, 1, 0, NO_CREATE, 0, 0 }, /* Interval end time */
+	{ 2, 2, 1, 0, 1, 0 },         /* Threshold data 1/2 ID */
+	{ 3, 4, 0, NO_CREATE, 0, 0 }, /* Corrected bytes */
+	{ 4, 4, 0, NO_CREATE, 0, 0 }, /* Corrected code words */
+	{ 5, 4, 0, NO_CREATE, 0, 0 }, /* Uncorrectable code words */
+	{ 6, 4, 0, NO_CREATE, 0, 0 }, /* Total code words */
+	{ 7, 2, 0, NO_CREATE, 0, 0 }, /* FEC seconds */
+};
+
+/* ME 334: Ethernet Frame Extended PM (G.988 §9.3.30: 1, 16, 14x4) */
+static const struct omci_attr_def attrs_pm_eth_frame_ext[] = {
+	{ 1, 1, 0, NO_CREATE, 0, 0 },  /* Interval end time */
+	{ 2, 16, 1, 0, 1, 0 },         /* Control block (Set-By-Create) */
+	{ 3, 4, 0, NO_CREATE, 0, 0 },  /* Drop events */
+	{ 4, 4, 0, NO_CREATE, 0, 0 },  /* Octets */
+	{ 5, 4, 0, NO_CREATE, 0, 0 },  /* Frames */
+	{ 6, 4, 0, NO_CREATE, 0, 0 },  /* Broadcast frames */
+	{ 7, 4, 0, NO_CREATE, 0, 0 },  /* Multicast frames */
+	{ 8, 4, 0, NO_CREATE, 0, 0 },  /* CRC errored frames */
+	{ 9, 4, 0, NO_CREATE, 0, 0 },  /* Undersize frames */
+	{ 10, 4, 0, NO_CREATE, 0, 0 }, /* Oversize frames */
+	{ 11, 4, 0, NO_CREATE, 0, 0 }, /* Frames 64 octets */
+	{ 12, 4, 0, NO_CREATE, 0, 0 }, /* Frames 65..127 octets */
+	{ 13, 4, 0, NO_CREATE, 0, 0 }, /* Frames 128..255 octets */
+	{ 14, 4, 0, NO_CREATE, 0, 0 }, /* Frames 256..511 octets */
+	{ 15, 4, 0, NO_CREATE, 0, 0 }, /* Frames 512..1023 octets */
+	{ 16, 4, 0, NO_CREATE, 0, 0 }, /* Frames 1024..1518 octets */
+};
+
+/* ME 341: GEM Port Network CTP PM History Data (G.988 §9.2.13: 1, 2, 4, 4, 8, 8, 4) */
+static const struct omci_attr_def attrs_pm_gem_ctp[] = {
+	{ 1, 1, 0, NO_CREATE, 0, 0 }, /* Interval end time */
+	{ 2, 2, 1, 0, 1, 0 },         /* Threshold data 1/2 ID */
+	{ 3, 4, 0, NO_CREATE, 0, 0 }, /* Transmitted GEM frames */
+	{ 4, 4, 0, NO_CREATE, 0, 0 }, /* Received GEM frames */
+	{ 5, 8, 0, NO_CREATE, 0, 0 }, /* Received payload bytes */
+	{ 6, 8, 0, NO_CREATE, 0, 0 }, /* Transmitted payload bytes */
+	{ 7, 4, 0, NO_CREATE, 0, 0 }, /* Encryption key errors */
+};
+
+/* 64-bit PM counter template (ME 425, 426, 453; 1+2+14*8 = 115B <= 128B) */
 static const struct omci_attr_def attrs_pm_64[] = {
 	{ 1, 1, 0, NO_CREATE, 0, 0 },
 	{ 2, 2, 1, 0, 1, 0 },
@@ -541,9 +621,42 @@ static const struct omci_attr_def attrs_ctc_loid[] = {
 
 static const struct omci_attr_def attrs_carrier_cap[] = {
 	{ 1, 4, 0, NO_CREATE, 0, 0 }, /* Operator ID: "CTC\0" / "CUC\0" */
-	{ 2, 1, 0, NO_CREATE, 0, 0 }, /* Carrier spec version: 1 (CTC) / 3 (CUC) */
+	{ 2, 1, 0, NO_CREATE, 0, 0 }, /* Spec/capabilities: 0x00 (fhomci CTC) / 0x03 (CUC) */
 	{ 3, 1, 0, NO_CREATE, 0, 0 }, /* ONU type: 0=SFU, 1=HGU, 2=SBU */
-	{ 4, 1, 0, NO_CREATE, 0, 0 }, /* Tx power supply control */
+	{ 4, 1, 0, NO_CREATE, 0, 0 }, /* Tx power supply control (0x02 on CTC fhomci) */
+};
+
+/* ME 65458 (0xFFB2): CMCC OnuOpticalTransInfo (1, 1, 1, 1, 2, 2, 16, 16, 16) */
+static const struct omci_attr_def attrs_cmcc_opt_trans_info[] = {
+	{ 1, 1, 0, NO_CREATE, 0, 0 },  /* Module type (1=BoB/BOSA, 2=SFP) */
+	{ 2, 1, 0, NO_CREATE, 0, 0 },  /* PON optical rate/mode */
+	{ 3, 1, 0, NO_CREATE, 0, 0 },  /* Upstream line rate code */
+	{ 4, 1, 0, NO_CREATE, 0, 0 },  /* Downstream line rate code */
+	{ 5, 2, 0, NO_CREATE, 0, 0 },  /* TX wavelength (nm) */
+	{ 6, 2, 0, NO_CREATE, 0, 0 },  /* RX wavelength (nm) */
+	{ 7, 16, 0, NO_CREATE, 0, 0 }, /* Vendor name */
+	{ 8, 16, 0, NO_CREATE, 0, 0 }, /* Part number (PN) */
+	{ 9, 16, 0, NO_CREATE, 0, 0 }, /* Serial number (SN) */
+};
+
+/* ME 65531 (0xFFFB): ExtMcastOperSProf (30B ACL rows, 16B Lost Groups) */
+static const struct omci_attr_def attrs_ctc_mcast_oper_prof[] = {
+	{ 1, 1, 1, 0, 1, 0 },
+	{ 2, 1, 1, 1, 1, 0 },
+	{ 3, 1, 1, 2, 1, 0 },
+	{ 4, 2, 1, 3, 1, 0 },
+	{ 5, 1, 1, 5, 1, 0 },
+	{ 6, 4, 1, 6, 1, 0 },
+	{ 7, 0, 1, NO_CREATE, 0, 1 },  /* Dynamic ACL table (30B rows) */
+	{ 8, 0, 1, NO_CREATE, 0, 1 },  /* Static ACL table (30B rows) */
+	{ 9, 0, 0, NO_CREATE, 0, 1 },  /* Lost groups table (16B rows) */
+	{ 10, 1, 1, 10, 1, 0 },
+	{ 11, 4, 1, 11, 1, 0 },
+	{ 12, 4, 1, 15, 1, 0 },
+	{ 13, 4, 1, 19, 1, 0 },
+	{ 14, 4, 1, NO_CREATE, 0, 0 },
+	{ 15, 1, 1, NO_CREATE, 0, 0 },
+	{ 16, 3, 1, 23, 1, 0 },
 };
 
 static const struct omci_attr_def attrs_vendor_stub[] = {
@@ -598,6 +711,7 @@ static const struct omci_me_schema g_schemas[] = {
 	{ ME_MAC_BRIDGE_PORT_TBL,0, 0, 0, ARRAY_LEN(attrs_empty_table),     attrs_empty_table },
 	{ ME_PM_BRIDGE,          1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
 	{ ME_PM_BRIDGE_PORT,     1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
+	{ ME_VLAN_TAG_OPER,      1, 1, 0, ARRAY_LEN(attrs_vlan_tag_oper),   attrs_vlan_tag_oper },
 	{ ME_MAC_BP_PREASSIGN,   0, 1, 0, ARRAY_LEN(attrs_mac_bp_preassign),attrs_mac_bp_preassign },
 	{ ME_VLAN_FILTER,        1, 1, 0, ARRAY_LEN(attrs_vlan_filter),     attrs_vlan_filter },
 	{ ME_PM_ETH_2,           1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
@@ -613,11 +727,12 @@ static const struct omci_me_schema g_schemas[] = {
 	{ ME_ANI_G,              0, 1, 0, ARRAY_LEN(attrs_ani_g),           attrs_ani_g },
 	{ ME_UNI_G,              0, 1, 0, ARRAY_LEN(attrs_uni_g),           attrs_uni_g },
 	{ ME_GEM_IWTP,           1, 1, 0, ARRAY_LEN(attrs_gem_iwtp),        attrs_gem_iwtp },
-	{ ME_PM_GEM_PORT,        1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
+	{ ME_PM_GEM_PORT,        1, 0, 1, ARRAY_LEN(attrs_pm_gem_port),     attrs_pm_gem_port },
 	{ ME_GEM_CTP,            1, 1, 0, ARRAY_LEN(attrs_gem_ctp),         attrs_gem_ctp },
 	{ ME_GAL_ETH_PROFILE,    1, 1, 0, ARRAY_LEN(attrs_gal_eth_profile), attrs_gal_eth_profile },
 	{ ME_THRESH_DATA_1,      1, 1, 0, ARRAY_LEN(attrs_thresh_data),     attrs_thresh_data },
 	{ ME_THRESH_DATA_2,      1, 1, 0, ARRAY_LEN(attrs_thresh_data),     attrs_thresh_data },
+	{ ME_PM_GAL_ETH,         1, 0, 1, ARRAY_LEN(attrs_pm_gal_eth),      attrs_pm_gal_eth },
 	{ ME_PRIO_Q,             0, 1, 0, ARRAY_LEN(attrs_prio_q),          attrs_prio_q },
 	{ ME_TRAF_SCHED,         0, 1, 0, ARRAY_LEN(attrs_traf_sched),      attrs_traf_sched },
 	{ ME_TRAF_DESC,          1, 1, 0, ARRAY_LEN(attrs_traf_desc),       attrs_traf_desc },
@@ -628,14 +743,14 @@ static const struct omci_me_schema g_schemas[] = {
 	{ ME_MC_OPER_PROFILE,    1, 1, 0, ARRAY_LEN(attrs_mc_oper_profile), attrs_mc_oper_profile },
 	{ ME_MC_SUB_CFG,         1, 1, 0, ARRAY_LEN(attrs_mc_sub_cfg),      attrs_mc_sub_cfg },
 	{ ME_MC_SUB_MON,         1, 1, 0, ARRAY_LEN(attrs_mc_sub_mon),      attrs_mc_sub_mon },
-	{ ME_PM_FEC,             1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
+	{ ME_PM_FEC,             1, 0, 1, ARRAY_LEN(attrs_pm_fec),          attrs_pm_fec },
 	{ ME_PM_ETH_EXT_1,       1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
 	{ ME_PM_ETH_EXT_2,       1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
 	{ ME_VEIP,               0, 1, 0, ARRAY_LEN(attrs_veip),            attrs_veip },
 	{ ME_ENH_SEC_CTL,        0, 1, 0, ARRAY_LEN(attrs_enh_sec_ctl),     attrs_enh_sec_ctl },
-	{ ME_PM_ETH_FRAME_EXT,   1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
+	{ ME_PM_ETH_FRAME_EXT,   1, 0, 1, ARRAY_LEN(attrs_pm_eth_frame_ext),attrs_pm_eth_frame_ext },
 	{ ME_BBF_TR069,          0, 1, 0, ARRAY_LEN(attrs_bbf_tr069),       attrs_bbf_tr069 },
-	{ ME_PM_GEM_CTP,         1, 0, 1, ARRAY_LEN(attrs_pm_64),           attrs_pm_64 },
+	{ ME_PM_GEM_CTP,         1, 0, 1, ARRAY_LEN(attrs_pm_gem_ctp),      attrs_pm_gem_ctp },
 	{ ME_PM_XGPON_TC,        1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
 	{ ME_PM_XGPON_DS,        1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
 	{ ME_PM_XGPON_US,        1, 0, 1, ARRAY_LEN(attrs_pm_generic),      attrs_pm_generic },
@@ -650,8 +765,10 @@ static const struct omci_me_schema g_schemas[] = {
 	{ ME_HW_PRIV_FF32,       1, 0, 0, ARRAY_LEN(attrs_hw_ff32),         attrs_hw_ff32 },
 	{ ME_HW_PRIV_FF42,       1, 0, 0, ARRAY_LEN(attrs_hw_16x1),         attrs_hw_16x1 },
 	{ ME_CUC_EXT_CAP,        0, 0, 0, ARRAY_LEN(attrs_carrier_cap),     attrs_carrier_cap },
-	{ ME_CTC_EXT_CAP,        0, 0, 0, ARRAY_LEN(attrs_carrier_cap),     attrs_carrier_cap },
+	{ ME_CMCC_OPT_TRANS_INFO,0, 1, 0, ARRAY_LEN(attrs_cmcc_opt_trans_info), attrs_cmcc_opt_trans_info },
+	{ ME_CTC_EXT_CAP,        0, 1, 0, ARRAY_LEN(attrs_carrier_cap),     attrs_carrier_cap },
 	{ ME_CTC_LOID_ALT,       0, 0, 0, ARRAY_LEN(attrs_ctc_loid),        attrs_ctc_loid },
+	{ ME_CTC_MCAST_OPER_PROF,1, 1, 0, ARRAY_LEN(attrs_ctc_mcast_oper_prof), attrs_ctc_mcast_oper_prof },
 };
 
 /* ==================== Utility Helpers ==================== */
@@ -922,11 +1039,195 @@ static bool write_sysfs_file(const char *path, const char *val)
 	return n == (ssize_t)strlen(val);
 }
 
+static bool dt_compatible_has(const char *needle)
+{
+	FILE *fp;
+	char buf[512];
+	size_t n, pos = 0;
+
+	if (!needle || !needle[0])
+		return false;
+	fp = fopen("/proc/device-tree/compatible", "rb");
+	if (!fp)
+		return false;
+	n = fread(buf, 1, sizeof(buf) - 1, fp);
+	fclose(fp);
+	buf[n] = '\0';
+	while (pos < n) {
+		size_t slen = strlen(&buf[pos]);
+		if (slen > 0 && strcmp(&buf[pos], needle) == 0)
+			return true;
+		pos += slen + 1u;
+	}
+	return false;
+}
+
+static bool extract_kv_line(const char *buf, const char *key, char *out, size_t cap)
+{
+	size_t klen;
+	const char *p;
+
+	if (!buf || !key || !out || cap == 0)
+		return false;
+	klen = strlen(key);
+	p = buf;
+	while (*p) {
+		if (strncmp(p, key, klen) == 0 && p[klen] == '=') {
+			const char *v = p + klen + 1;
+			size_t len = 0;
+			while (v[len] && v[len] != '\n' && v[len] != '\r')
+				len++;
+			while (len > 0 && (v[len - 1] == ' ' || v[len - 1] == '\t'))
+				len--;
+			if (len >= cap)
+				len = cap - 1;
+			memcpy(out, v, len);
+			out[len] = '\0';
+			return len > 0;
+		}
+		while (*p && *p != '\n')
+			p++;
+		if (*p == '\n')
+			p++;
+	}
+	return false;
+}
+
+static enum pon_omci_mode parse_pon_mode_str(const char *s)
+{
+	if (!s || !s[0])
+		return PON_OMCI_MODE_UNKNOWN;
+	if (strcasecmp(s, "gpon") == 0)
+		return PON_OMCI_MODE_GPON;
+	if (strcasecmp(s, "xgspon") == 0 || strcasecmp(s, "xgs-pon") == 0)
+		return PON_OMCI_MODE_XGSPON;
+	if (strcasecmp(s, "xgpon") == 0 || strcasecmp(s, "xg-pon") == 0 ||
+	    strcasecmp(s, "xgpon1") == 0)
+		return PON_OMCI_MODE_XGPON;
+	return PON_OMCI_MODE_UNKNOWN;
+}
+
+static uint8_t pon_mode_ani_pack_type(enum pon_omci_mode mode)
+{
+	switch (mode) {
+	case PON_OMCI_MODE_GPON:   return 248u; /* 0xF8 GPON 2488 */
+	case PON_OMCI_MODE_XGSPON: return 238u; /* 0xEE XGS-PON 10G/10G */
+	case PON_OMCI_MODE_XGPON:
+	default:                   return 237u; /* 0xED XG-PON1 10G/2.5G */
+	}
+}
+
+static void read_factory_sysfs_once(struct omci_state *st)
+{
+	FILE *fp;
+	char buf[1024];
+	size_t n;
+
+	if (!st || st->skip_sysfs_sync || st->fac_loaded)
+		return;
+	st->fac_loaded = true;
+	fp = fopen(SYSFS_FACTORY_ID_PATH, "r");
+	if (!fp)
+		return;
+	n = fread(buf, 1, sizeof(buf) - 1, fp);
+	fclose(fp);
+	buf[n] = '\0';
+	(void)extract_kv_line(buf, "bob_chiptype", st->fac_bob_chiptype,
+			      sizeof(st->fac_bob_chiptype));
+	(void)extract_kv_line(buf, "bob_fcsn", st->fac_bob_fcsn,
+			      sizeof(st->fac_bob_fcsn));
+	(void)extract_kv_line(buf, "supported_modes", st->fac_supported_modes,
+			      sizeof(st->fac_supported_modes));
+}
+
+static enum pon_omci_mode detect_effective_pon_mode(struct omci_state *st)
+{
+	enum pon_omci_mode m;
+
+	if (!st)
+		return PON_OMCI_MODE_XGPON;
+
+	/* Priority 1: explicit configured mode (gpon / xgpon / xgspon) */
+	m = parse_pon_mode_str(st->cfg.pon_mode);
+	if (m != PON_OMCI_MODE_UNKNOWN)
+		return m;
+
+	/* Priority 2: live kernel active_mode when configured mode is auto/unset */
+	if (!st->skip_sysfs_sync) {
+		FILE *fp = fopen(SYSFS_ACTIVE_MODE_PATH, "r");
+		if (fp) {
+			char line[32];
+			if (fgets(line, sizeof(line), fp)) {
+				size_t len = strlen(line);
+				while (len > 0 && (line[len - 1] == '\n' ||
+						   line[len - 1] == '\r' ||
+						   line[len - 1] == ' '))
+					line[--len] = '\0';
+				m = parse_pon_mode_str(line);
+				if (m != PON_OMCI_MODE_UNKNOWN) {
+					st->detected_pon_mode = m;
+					fclose(fp);
+					return m;
+				}
+			}
+			fclose(fp);
+		}
+	}
+
+	/* Priority 3: last kernel session mode (e.g., from session_omci_ik) */
+	if (st->detected_pon_mode != PON_OMCI_MODE_UNKNOWN)
+		return st->detected_pon_mode;
+
+	/* Priority 4: optical transceiver supported_modes hint from factory_identity */
+	read_factory_sysfs_once(st);
+	if (st->fac_supported_modes[0]) {
+		if (strstr(st->fac_supported_modes, "xgspon") != NULL)
+			return PON_OMCI_MODE_XGSPON;
+		if (strstr(st->fac_supported_modes, "xgpon") != NULL)
+			return PON_OMCI_MODE_XGPON;
+		if (strstr(st->fac_supported_modes, "gpon") != NULL)
+			return PON_OMCI_MODE_GPON;
+	}
+
+	/* Default on BCM68560 10G/2.5G boards: XG-PON1 */
+	return PON_OMCI_MODE_XGPON;
+}
+
+static uint8_t detect_eth0_port_type(const struct omci_state *st)
+{
+	if (st) {
+		if (strstr(st->cfg.equipment_id, "NSD-G3000T") != NULL)
+			return 0x31u; /* 10GBASE-T on Sony NSD-G3000T (BCM68580) */
+		if (strcasecmp(st->cfg.equipment_id, "TEWA-1108V") == 0 ||
+		    strcasecmp(st->cfg.equipment_id, "HG5382A3") == 0)
+			return 0x32u; /* 2.5GBASE-T on BCM68560 2.5G boards */
+		if (!st->skip_sysfs_sync) {
+			FILE *fp = fopen("/sys/class/net/eth0/speed", "r");
+			if (fp) {
+				char line[32];
+				if (fgets(line, sizeof(line), fp)) {
+					long spd = strtol(line, NULL, 10);
+					if (spd >= 10000L) {
+						fclose(fp);
+						return 0x31u;
+					}
+				}
+				fclose(fp);
+			}
+			if (dt_compatible_has("sony,nsd-g3000t") ||
+			    dt_compatible_has("brcm,bcm6858"))
+				return 0x31u;
+		}
+	}
+	return 0x32u; /* 50 (0x32) 2.5GBASE-T default */
+}
+
 /* ==================== Config & Identity Helpers ==================== */
 
 void omci_config_defaults(struct pon_daemon_config *cfg)
 {
 	memset(cfg, 0, sizeof(*cfg));
+	snprintf(cfg->pon_mode, sizeof(cfg->pon_mode), "%s", "auto");
 	snprintf(cfg->vendor_id, sizeof(cfg->vendor_id), "%s", "TYGC");
 	cfg->vendor_id_explicit = false;
 	snprintf(cfg->serial_number, sizeof(cfg->serial_number), "%s", "TYGC00000001");
@@ -946,6 +1247,7 @@ void omci_config_defaults(struct pon_daemon_config *cfg)
 	cfg->omci_extended = true;
 	cfg->vendor_product_code = 0x0000u;
 	cfg->veip_entity_id = 0x0A01u;
+	cfg->veip_entity_id_explicit = false;
 	cfg->disable_enhanced_security = false;
 	cfg->auth_mode = PON_AUTH_AUTO;
 	cfg->carrier = PON_CARRIER_AUTO;
@@ -961,6 +1263,18 @@ void omci_config_defaults(struct pon_daemon_config *cfg)
 	cfg->llid_count = 1;
 	cfg->lan_ports = 4;
 	cfg->force_service_ready = false;
+}
+
+void omci_apply_board_defaults(struct pon_daemon_config *cfg)
+{
+	bool is_hg5382;
+
+	if (!cfg)
+		return;
+	is_hg5382 = (strcasecmp(cfg->equipment_id, "HG5382A3") == 0) ||
+		    dt_compatible_has("fiberhome,hg5382a3");
+	if (is_hg5382 && !cfg->veip_entity_id_explicit)
+		cfg->veip_entity_id = 0x0701u;
 }
 
 void omci_parse_psk(struct pon_daemon_config *cfg)
@@ -1068,12 +1382,120 @@ static uint16_t mdbm_to_anig_power(int32_t mdbm)
 	return (uint16_t)(int16_t)scaled;
 }
 
+static void refresh_opt_trans_info(struct omci_state *st)
+{
+	struct omci_me_instance *me;
+	const struct omci_me_schema *sc;
+	enum pon_omci_mode pmode;
+	char eff_vendor[5];
+	const char *vendor, *pn, *sn;
+	uint8_t mod_type, rate, us_rate, ds_rate;
+	uint16_t tx_wl, rx_wl;
+
+	if (!st)
+		return;
+	me = find_me(st, ME_CMCC_OPT_TRANS_INFO, 0);
+	sc = find_schema_raw(ME_CMCC_OPT_TRANS_INFO);
+	if (!me || !sc)
+		return;
+
+	read_factory_sysfs_once(st);
+	pmode = detect_effective_pon_mode(st);
+	omci_effective_vendor(&st->cfg, eff_vendor);
+
+	mod_type = (strstr(st->ddm.trx_type, "sfp") != NULL) ? 2u : 1u;
+	if (pmode == PON_OMCI_MODE_GPON) {
+		rate = 1u;
+		us_rate = 1u;
+		ds_rate = 1u;
+		tx_wl = 1310u;
+		rx_wl = 1490u;
+	} else if (pmode == PON_OMCI_MODE_XGSPON) {
+		rate = 3u;
+		us_rate = 3u;
+		ds_rate = 2u;
+		tx_wl = 1270u;
+		rx_wl = 1577u;
+	} else {
+		rate = 2u;
+		us_rate = 2u;
+		ds_rate = 2u;
+		tx_wl = 1270u;
+		rx_wl = 1577u;
+	}
+
+	vendor = st->ddm.trx_vendor[0] ? st->ddm.trx_vendor : eff_vendor;
+	if (st->ddm.trx_part[0] && strcasecmp(st->ddm.trx_part, "unknown") != 0)
+		pn = st->ddm.trx_part;
+	else if (st->fac_bob_chiptype[0])
+		pn = st->fac_bob_chiptype;
+	else
+		pn = st->cfg.equipment_id;
+	if (st->ddm.trx_sn[0])
+		sn = st->ddm.trx_sn;
+	else if (st->fac_bob_fcsn[0])
+		sn = st->fac_bob_fcsn;
+	else
+		sn = st->cfg.serial_number;
+
+	set_attr_u8(me, sc, 1, mod_type);
+	set_attr_u8(me, sc, 2, rate);
+	set_attr_u8(me, sc, 3, us_rate);
+	set_attr_u8(me, sc, 4, ds_rate);
+	set_attr_be16(me, sc, 5, tx_wl);
+	set_attr_be16(me, sc, 6, rx_wl);
+	set_attr_str(me, sc, 7, vendor);
+	set_attr_str(me, sc, 8, pn);
+	set_attr_str(me, sc, 9, sn);
+}
+
+static void sync_pon_mode_into_mib(struct omci_state *st)
+{
+	enum pon_omci_mode pmode;
+	uint8_t ani_type;
+	uint16_t init_alloc;
+	struct omci_me_instance *me;
+	const struct omci_me_schema *sc;
+	size_t i;
+
+	if (!st)
+		return;
+	pmode = detect_effective_pon_mode(st);
+	ani_type = pon_mode_ani_pack_type(pmode);
+	init_alloc = (pmode == PON_OMCI_MODE_GPON) ? 0x00FFu : 0xFFFFu;
+
+	if ((me = find_me(st, ME_CARDHOLDER, 0x0180u)) &&
+	    (sc = find_schema_raw(ME_CARDHOLDER))) {
+		set_attr_u8(me, sc, 1, ani_type);
+		set_attr_u8(me, sc, 2, ani_type);
+	}
+	if ((me = find_me(st, ME_CIRCUIT_PACK, 0x0180u)) &&
+	    (sc = find_schema_raw(ME_CIRCUIT_PACK))) {
+		set_attr_u8(me, sc, 1, ani_type);
+	}
+	if ((sc = find_schema_raw(ME_TCONT))) {
+		for (i = 0; i < OMCI_MAX_ME_INSTANCES; i++) {
+			const uint8_t *ap;
+			uint16_t aid;
+			if (!st->mes[i].used || st->mes[i].class_id != ME_TCONT)
+				continue;
+			ap = attr_cptr(&st->mes[i], sc, 1, NULL);
+			if (!ap)
+				continue;
+			aid = pon_get_be16(ap);
+			if (aid == 0xFFFFu || aid == 0x00FFu)
+				set_attr_be16(&st->mes[i], sc, 1, init_alloc);
+		}
+	}
+	refresh_opt_trans_info(st);
+}
+
 void omci_refresh_optical(struct omci_state *st)
 {
 	struct omci_me_instance *ani = find_me(st, ME_ANI_G, 0x8001u);
 	const struct omci_me_schema *sc = find_schema_raw(ME_ANI_G);
 	FILE *fp;
-	char buf[768];
+	char buf[1024];
 	size_t n;
 	char *p;
 	int32_t rx_mdbm = -100000, tx_mdbm = -100000;
@@ -1101,6 +1523,14 @@ void omci_refresh_optical(struct omci_state *st)
 		buf[n] = '\0';
 
 		st->ddm.valid = true;
+		(void)extract_kv_line(buf, "trx_type", st->ddm.trx_type,
+				      sizeof(st->ddm.trx_type));
+		(void)extract_kv_line(buf, "trx_vendor", st->ddm.trx_vendor,
+				      sizeof(st->ddm.trx_vendor));
+		(void)extract_kv_line(buf, "part", st->ddm.trx_part,
+				      sizeof(st->ddm.trx_part));
+		(void)extract_kv_line(buf, "trx_sn", st->ddm.trx_sn,
+				      sizeof(st->ddm.trx_sn));
 		if ((p = strstr(buf, "temperature_mc=")) != NULL)
 			temp_mc = (int32_t)strtol(p + 15, NULL, 10);
 		if ((p = strstr(buf, "voltage_uv=")) != NULL)
@@ -1153,6 +1583,7 @@ void omci_refresh_optical(struct omci_state *st)
 	new_tx_attr = mdbm_to_anig_power(st->ddm.tx_mdbm);
 	set_attr_be16(ani, sc, 10, new_rx_attr);
 	set_attr_be16(ani, sc, 14, new_tx_attr);
+	refresh_opt_trans_info(st);
 
 	/* Invalidate cached ANI-G GET replies whenever live DDM optical power changes */
 	if (new_rx_attr != old_rx_attr || new_tx_attr != old_tx_attr)
@@ -1162,27 +1593,52 @@ void omci_refresh_optical(struct omci_state *st)
 void omci_refresh_eth_carriers(struct omci_state *st)
 {
 	const struct omci_me_schema *sc = find_schema_raw(ME_PPTP_ETH_UNI);
+	uint8_t eth0_type = detect_eth0_port_type(st);
 	uint16_t i;
 
 	if (!sc)
 		return;
 	for (i = 0; i < 4; i++) {
 		struct omci_me_instance *me = find_me(st, ME_PPTP_ETH_UNI, (uint16_t)(0x0101u + i));
-		char path[64], buf[8];
+		char path[64], buf[16];
 		FILE *fp;
 		uint8_t oper = 1; /* G.988: 0=enabled/up, 1=disabled/down */
+		uint8_t cfg_ind = 0x00u;
 
 		if (!me)
 			continue;
-		snprintf(path, sizeof(path), "/sys/class/net/eth%u/carrier", (unsigned int)i);
-		fp = fopen(path, "r");
-		if (fp) {
-			if (fgets(buf, sizeof(buf), fp) && buf[0] == '1')
-				oper = 0;
-			fclose(fp);
+		if (!st->skip_sysfs_sync) {
+			snprintf(path, sizeof(path), "/sys/class/net/eth%u/carrier", (unsigned int)i);
+			fp = fopen(path, "r");
+			if (fp) {
+				if (fgets(buf, sizeof(buf), fp) && buf[0] == '1')
+					oper = 0;
+				fclose(fp);
+			}
+			if (oper == 0) {
+				cfg_ind = (i == 0) ? (eth0_type == 0x31u ? 0x04u : 0x05u) : 0x03u;
+				snprintf(path, sizeof(path), "/sys/class/net/eth%u/speed", (unsigned int)i);
+				fp = fopen(path, "r");
+				if (fp) {
+					if (fgets(buf, sizeof(buf), fp)) {
+						long spd = strtol(buf, NULL, 10);
+						if (spd >= 10000L)
+							cfg_ind = 0x04u;
+						else if (spd >= 2500L)
+							cfg_ind = 0x05u;
+						else if (spd >= 1000L)
+							cfg_ind = 0x03u;
+						else if (spd >= 100L)
+							cfg_ind = 0x02u;
+						else if (spd >= 10L)
+							cfg_ind = 0x01u;
+					}
+					fclose(fp);
+				}
+			}
 		}
 		set_attr_u8(me, sc, 6, oper);
-		set_attr_u8(me, sc, 7, oper == 0 ? (i == 0 ? 0x04u : 0x03u) : 0x00u);
+		set_attr_u8(me, sc, 7, cfg_ind);
 	}
 }
 
@@ -1306,6 +1762,13 @@ void omci_sync_kernel_session_key(struct omci_state *st)
 
 	st->is_ngpon_mode = (strcmp(mode_str, "xgpon") == 0 ||
 			     strcmp(mode_str, "xgspon") == 0);
+	{
+		enum pon_omci_mode dm = parse_pon_mode_str(mode_str);
+		if (dm != PON_OMCI_MODE_UNKNOWN && dm != st->detected_pon_mode) {
+			st->detected_pon_mode = dm;
+			sync_pon_mode_into_mib(st);
+		}
+	}
 
 	if (strcmp(hex_str, "none") == 0) {
 		if (!st->is_ngpon_mode) {
@@ -2022,14 +2485,14 @@ static size_t materialize_table(struct omci_state *st, struct omci_me_instance *
 		if (me->ext_data) {
 			const struct me281_tables *t = (const struct me281_tables *)me->ext_data;
 			if (attr_idx == 9) {
-				for (i = 0; i < t->v4_cnt && pos + 24u <= cap; i++) {
-					memcpy(&out[pos], t->v4[i], 24);
-					pos += 24;
+				for (i = 0; i < t->v4_cnt && pos + 12u <= cap; i++) {
+					memcpy(&out[pos], t->v4[i], 12);
+					pos += 12;
 				}
 			} else if (attr_idx == 10) {
-				for (i = 0; i < t->v6_cnt && pos + 44u <= cap; i++) {
-					memcpy(&out[pos], t->v6[i], 44);
-					pos += 44;
+				for (i = 0; i < t->v6_cnt && pos + 24u <= cap; i++) {
+					memcpy(&out[pos], t->v6[i], 24);
+					pos += 24;
 				}
 			}
 		}
@@ -2094,6 +2557,28 @@ static size_t materialize_table(struct omci_state *st, struct omci_me_instance *
 				for (i = 0; i < t->prev_cnt && pos + 22u <= cap; i++) {
 					memcpy(&out[pos], t->prev[i], 22);
 					pos += 22;
+				}
+			}
+		}
+		break;
+
+	case ME_CTC_MCAST_OPER_PROF:
+		if (me->ext_data) {
+			const struct me65531_tables *t = (const struct me65531_tables *)me->ext_data;
+			if (attr_idx == 7) {
+				for (i = 0; i < t->dyn_cnt && pos + 30u <= cap; i++) {
+					memcpy(&out[pos], t->dyn[i], 30);
+					pos += 30;
+				}
+			} else if (attr_idx == 8) {
+				for (i = 0; i < t->sta_cnt && pos + 30u <= cap; i++) {
+					memcpy(&out[pos], t->sta[i], 30);
+					pos += 30;
+				}
+			} else if (attr_idx == 9) {
+				for (i = 0; i < t->lost_cnt && pos + 16u <= cap; i++) {
+					memcpy(&out[pos], t->lost[i], 16);
+					pos += 16;
 				}
 			}
 		}
@@ -2195,10 +2680,14 @@ static struct omci_table_snap *find_table_snapshot(struct omci_state *st, uint16
 static size_t baseline_table_row_size(uint16_t cls, uint8_t attr_idx)
 {
 	switch (cls) {
-	case ME_EXT_VLAN_TAG:    return (attr_idx == 6) ? 16u : 0u;
-	case ME_MC_GEM_IWTP:     return (attr_idx == 9) ? 24u : 0u;
-	case ME_MC_OPER_PROFILE: return (attr_idx == 7 || attr_idx == 8) ? 24u : 0u;
-	case ME_MC_SUB_CFG:      return (attr_idx == 6) ? 20u : ((attr_idx == 7) ? 22u : 0u);
+	case ME_EXT_VLAN_TAG:        return (attr_idx == 6) ? 16u : 0u;
+	case ME_MC_GEM_IWTP:         return (attr_idx == 9) ? 12u : ((attr_idx == 10) ? 24u : 0u);
+	case ME_MC_OPER_PROFILE:     return (attr_idx == 7 || attr_idx == 8) ? 24u : 0u;
+	case ME_MC_SUB_CFG:          return (attr_idx == 6) ? 20u : ((attr_idx == 7) ? 22u : 0u);
+	case ME_CTC_MCAST_OPER_PROF:
+		if (attr_idx == 7 || attr_idx == 8) return 30u;
+		if (attr_idx == 9) return 16u;
+		return 0u;
 	case ME_ENH_SEC_CTL:
 		if (attr_idx == 2 || attr_idx == 7) return 17u;
 		if (attr_idx == 11) return 18u;
@@ -2219,6 +2708,29 @@ static bool is_all_byte(const uint8_t *p, size_t n, uint8_t b)
 	return true;
 }
 
+static void me171_normalize_key(const uint8_t row[8], uint8_t out[8])
+{
+	uint32_t w0 = pon_get_be32(&row[0]);
+	uint32_t w1 = pon_get_be32(&row[4]);
+	uint8_t oprio = (uint8_t)((w0 >> 28) & 0x0Fu);
+	uint8_t iprio = (uint8_t)((w1 >> 28) & 0x0Fu);
+	uint8_t etype = (uint8_t)(w1 & 0x0Fu);
+
+	memcpy(out, row, 8);
+	if (etype == 0u) {
+		if (oprio == 15u && iprio == 15u) {
+			pon_put_be32(&out[0], 0xF8000000u);
+			pon_put_be32(&out[4], 0xF8000000u);
+		} else if (oprio == 15u && iprio == 14u) {
+			pon_put_be32(&out[0], 0xF8000000u);
+			pon_put_be32(&out[4], 0xE8000000u);
+		} else if (oprio == 14u && iprio == 14u) {
+			pon_put_be32(&out[0], 0xE8000000u);
+			pon_put_be32(&out[4], 0xE8000000u);
+		}
+	}
+}
+
 static bool write_table_attr(struct omci_state *st, struct omci_me_instance *me,
 			     uint8_t attr_idx, const uint8_t *val, size_t len)
 {
@@ -2236,11 +2748,14 @@ static bool write_table_attr(struct omci_state *st, struct omci_me_instance *me,
 			struct me171_table *t = (struct me171_table *)me->ext_data;
 			for (off = 0; off + 16u <= len; off += 16u) {
 				const uint8_t *row = val + off;
+				uint8_t norm_key[8], cur_key[8];
 				bool is_del = is_all_byte(row + 8, 8, 0xFFu);
 				int found = -1;
 
+				me171_normalize_key(row, norm_key);
 				for (i = 0; i < t->count; i++) {
-					if (memcmp(t->rows[i], row, 8) == 0) {
+					me171_normalize_key(t->rows[i], cur_key);
+					if (memcmp(cur_key, norm_key, 8) == 0) {
 						found = (int)i;
 						break;
 					}
@@ -2255,9 +2770,12 @@ static bool write_table_attr(struct omci_state *st, struct omci_me_instance *me,
 						t->count--;
 					}
 				} else if (found >= 0) {
-					memcpy(t->rows[found], row, 16);
+					memcpy(t->rows[found], norm_key, 8);
+					memcpy(t->rows[found] + 8, row + 8, 8);
 				} else if (t->count < OMCI_ME171_MAX_ROWS) {
-					memcpy(t->rows[t->count++], row, 16);
+					memcpy(t->rows[t->count], norm_key, 8);
+					memcpy(t->rows[t->count] + 8, row + 8, 8);
+					t->count++;
 				}
 			}
 			return true;
@@ -2273,10 +2791,12 @@ static bool write_table_attr(struct omci_state *st, struct omci_me_instance *me,
 		{
 			struct me281_tables *t = (struct me281_tables *)me->ext_data;
 			if (attr_idx == 9) {
-				for (off = 0; off + 24u <= len; off += 24u) {
+				if (len < 12u)
+					return false;
+				for (off = 0; off + 12u <= len; off += 12u) {
 					const uint8_t *row = val + off;
 					bool del = is_all_byte(row + 4, 8, 0x00u) ||
-						   is_all_byte(row + 4, 20, 0xFFu);
+						   is_all_byte(row + 4, 8, 0xFFu);
 					int found = -1;
 					for (i = 0; i < t->v4_cnt; i++) {
 						if (memcmp(t->v4[i], row, 4) == 0) {
@@ -2289,20 +2809,22 @@ static bool write_table_attr(struct omci_state *st, struct omci_me_instance *me,
 							size_t idx = (size_t)found;
 							if (idx + 1u < t->v4_cnt)
 								memmove(t->v4[idx], t->v4[idx + 1u],
-									(t->v4_cnt - idx - 1u) * 24u);
+									(t->v4_cnt - idx - 1u) * 12u);
 							t->v4_cnt--;
 						}
 					} else if (found >= 0) {
-						memcpy(t->v4[found], row, 24);
+						memcpy(t->v4[found], row, 12);
 					} else if (t->v4_cnt < 32u) {
-						memcpy(t->v4[t->v4_cnt++], row, 24);
+						memcpy(t->v4[t->v4_cnt++], row, 12);
 					}
 				}
 			} else {
-				for (off = 0; off + 44u <= len; off += 44u) {
+				if (len < 24u)
+					return false;
+				for (off = 0; off + 24u <= len; off += 24u) {
 					const uint8_t *row = val + off;
-					bool del = is_all_byte(row + 4, 16, 0x00u) ||
-						   is_all_byte(row + 4, 40, 0xFFu);
+					bool del = is_all_byte(row + 4, 20, 0x00u) ||
+						   is_all_byte(row + 4, 20, 0xFFu);
 					int found = -1;
 					for (i = 0; i < t->v6_cnt; i++) {
 						if (memcmp(t->v6[i], row, 4) == 0) {
@@ -2315,13 +2837,13 @@ static bool write_table_attr(struct omci_state *st, struct omci_me_instance *me,
 							size_t idx = (size_t)found;
 							if (idx + 1u < t->v6_cnt)
 								memmove(t->v6[idx], t->v6[idx + 1u],
-									(t->v6_cnt - idx - 1u) * 44u);
+									(t->v6_cnt - idx - 1u) * 24u);
 							t->v6_cnt--;
 						}
 					} else if (found >= 0) {
-						memcpy(t->v6[found], row, 44);
+						memcpy(t->v6[found], row, 24);
 					} else if (t->v6_cnt < 16u) {
-						memcpy(t->v6[t->v6_cnt++], row, 44);
+						memcpy(t->v6[t->v6_cnt++], row, 24);
 					}
 				}
 			}
@@ -2439,6 +2961,55 @@ static bool write_table_attr(struct omci_state *st, struct omci_me_instance *me,
 					} else if (t->prev_cnt < 16u) {
 						memcpy(t->prev[t->prev_cnt++], row, 22);
 					}
+				}
+			}
+			return true;
+		}
+
+	case ME_CTC_MCAST_OPER_PROF:
+		if (attr_idx != 7 && attr_idx != 8)
+			return false;
+		if (len < 30u)
+			return false;
+		if (!me->ext_data)
+			me->ext_data = calloc(1, sizeof(struct me65531_tables));
+		if (!me->ext_data)
+			return false;
+		{
+			struct me65531_tables *t = (struct me65531_tables *)me->ext_data;
+			uint8_t (*rows)[30] = (attr_idx == 7) ? t->dyn : t->sta;
+			uint16_t *cnt = (attr_idx == 7) ? &t->dyn_cnt : &t->sta_cnt;
+
+			for (off = 0; off + 30u <= len; off += 30u) {
+				const uint8_t *row = val + off;
+				uint16_t tctl = pon_get_be16(row);
+				uint8_t ctrl = (uint8_t)((tctl >> 14) & 0x03u);
+				uint16_t key = tctl & 0x3FFFu;
+				int found = -1;
+
+				if (ctrl == 3u) {
+					*cnt = 0;
+					continue;
+				}
+				for (i = 0; i < *cnt; i++) {
+					if ((pon_get_be16(rows[i]) & 0x3FFFu) == key) {
+						found = (int)i;
+						break;
+					}
+				}
+				if (ctrl == 2u) {
+					if (found >= 0) {
+						size_t idx = (size_t)found;
+						if (idx + 1u < *cnt)
+							memmove(rows[idx], rows[idx + 1u],
+								(*cnt - idx - 1u) * 30u);
+						(*cnt)--;
+					}
+				} else if (ctrl == 1u) {
+					if (found >= 0)
+						memcpy(rows[found], row, 30);
+					else if (*cnt < 32u)
+						memcpy(rows[(*cnt)++], row, 30);
 				}
 			}
 			return true;
@@ -2627,10 +3198,12 @@ static bool is_datapath_me(uint16_t cls)
 	case ME_DOT1P_MAPPER:
 	case ME_MAC_BRIDGE_SVC:
 	case ME_MAC_BRIDGE_PORT:
+	case ME_VLAN_TAG_OPER:
 	case ME_VLAN_FILTER:
 	case ME_EXT_VLAN_TAG:
 	case ME_MC_OPER_PROFILE:
 	case ME_MC_SUB_CFG:
+	case ME_CTC_MCAST_OPER_PROF:
 		return true;
 	default:
 		return false;
@@ -2677,6 +3250,7 @@ void omci_solve_datapath(struct omci_state *st)
 	const struct omci_me_schema *sc_bp = find_schema_raw(ME_MAC_BRIDGE_PORT);
 	const struct omci_me_schema *sc_171 = find_schema_raw(ME_EXT_VLAN_TAG);
 	const struct omci_me_schema *sc_309 = find_schema_raw(ME_MC_OPER_PROFILE);
+	const struct omci_me_schema *sc_fffb = find_schema_raw(ME_CTC_MCAST_OPER_PROF);
 	struct omci_datapath dp;
 	size_t i, j, k;
 
@@ -2699,37 +3273,63 @@ void omci_solve_datapath(struct omci_state *st)
 					OMCI_MAX_DP_TCONTS, aid);
 	}
 
-	/* 2. Extract Multicast VLANs from ME 309 (strictly row_part_id == 0 & Attr 16 tag_ctrl in {2,3,4}) */
+	/* 2. Extract Multicast VLANs from ME 309 & ME 65531 (strictly row_part_id == 0 & Attr 16 tag_ctrl in {2,3,4}) */
 	for (i = 0; i < OMCI_MAX_ME_INSTANCES; i++) {
 		const struct omci_me_instance *me = &st->mes[i];
-		const struct me309_tables *t;
-		const uint8_t *ds_tci;
+		const uint8_t *ds_tci = NULL;
 		uint16_t r;
 
-		if (!me->used || me->class_id != ME_MC_OPER_PROFILE)
+		if (!me->used)
 			continue;
-		t = (const struct me309_tables *)me->ext_data;
-		if (t) {
-			for (r = 0; r < t->dyn_cnt; r++) {
-				uint16_t tctl = pon_get_be16(t->dyn[r]);
-				uint8_t part = (uint8_t)((tctl >> 11) & 0x07u);
-				if (part == 0u) {
-					uint16_t vid = pon_get_be16(&t->dyn[r][4]) & 0x0FFFu;
-					dp_add_u16_uniq(dp.mcast_vlans, &dp.mcast_vlan_count,
-							OMCI_MAX_DP_VLANS, vid);
+		if (me->class_id == ME_MC_OPER_PROFILE) {
+			const struct me309_tables *t = (const struct me309_tables *)me->ext_data;
+			if (t) {
+				for (r = 0; r < t->dyn_cnt; r++) {
+					uint16_t tctl = pon_get_be16(t->dyn[r]);
+					uint8_t part = (uint8_t)((tctl >> 11) & 0x07u);
+					if (part == 0u) {
+						uint16_t vid = pon_get_be16(&t->dyn[r][4]) & 0x0FFFu;
+						dp_add_u16_uniq(dp.mcast_vlans, &dp.mcast_vlan_count,
+								OMCI_MAX_DP_VLANS, vid);
+					}
+				}
+				for (r = 0; r < t->sta_cnt; r++) {
+					uint16_t tctl = pon_get_be16(t->sta[r]);
+					uint8_t part = (uint8_t)((tctl >> 11) & 0x07u);
+					if (part == 0u) {
+						uint16_t vid = pon_get_be16(&t->sta[r][4]) & 0x0FFFu;
+						dp_add_u16_uniq(dp.mcast_vlans, &dp.mcast_vlan_count,
+								OMCI_MAX_DP_VLANS, vid);
+					}
 				}
 			}
-			for (r = 0; r < t->sta_cnt; r++) {
-				uint16_t tctl = pon_get_be16(t->sta[r]);
-				uint8_t part = (uint8_t)((tctl >> 11) & 0x07u);
-				if (part == 0u) {
-					uint16_t vid = pon_get_be16(&t->sta[r][4]) & 0x0FFFu;
-					dp_add_u16_uniq(dp.mcast_vlans, &dp.mcast_vlan_count,
-							OMCI_MAX_DP_VLANS, vid);
+			ds_tci = attr_cptr(me, sc_309, 16, NULL);
+		} else if (me->class_id == ME_CTC_MCAST_OPER_PROF) {
+			const struct me65531_tables *t = (const struct me65531_tables *)me->ext_data;
+			if (t) {
+				for (r = 0; r < t->dyn_cnt; r++) {
+					uint16_t tctl = pon_get_be16(t->dyn[r]);
+					uint8_t part = (uint8_t)((tctl >> 11) & 0x07u);
+					if (part == 0u) {
+						uint16_t vid = pon_get_be16(&t->dyn[r][4]) & 0x0FFFu;
+						dp_add_u16_uniq(dp.mcast_vlans, &dp.mcast_vlan_count,
+								OMCI_MAX_DP_VLANS, vid);
+					}
+				}
+				for (r = 0; r < t->sta_cnt; r++) {
+					uint16_t tctl = pon_get_be16(t->sta[r]);
+					uint8_t part = (uint8_t)((tctl >> 11) & 0x07u);
+					if (part == 0u) {
+						uint16_t vid = pon_get_be16(&t->sta[r][4]) & 0x0FFFu;
+						dp_add_u16_uniq(dp.mcast_vlans, &dp.mcast_vlan_count,
+								OMCI_MAX_DP_VLANS, vid);
+					}
 				}
 			}
+			ds_tci = attr_cptr(me, sc_fffb, 16, NULL);
+		} else {
+			continue;
 		}
-		ds_tci = attr_cptr(me, sc_309, 16, NULL);
 		if (ds_tci) {
 			uint8_t tag_ctrl = ds_tci[0];
 			if (tag_ctrl == 2u || tag_ctrl == 3u || tag_ctrl == 4u) {
@@ -3085,11 +3685,21 @@ static void sync_identity_into_mib(struct omci_state *st)
 	}
 	if ((me = find_me(st, ME_ONU2_G, 0)) && (sc = find_schema_raw(ME_ONU2_G))) {
 		uint8_t sec = st->cfg.disable_enhanced_security ? 0x00u : 0x01u;
+		uint16_t vpc = st->cfg.vendor_product_code;
+		if (vpc == 0u && memcmp(st->olt_vendor, "HWTC", 4) == 0)
+			vpc = 0x0013u;
 		set_attr_str(me, sc, 1, st->cfg.equipment_id);
 		set_attr_u8(me, sc, 2, st->cfg.omcc_version);
-		set_attr_be16(me, sc, 3, st->cfg.vendor_product_code);
+		set_attr_be16(me, sc, 3, vpc);
 		set_attr_u8(me, sc, 4, sec);
 		set_attr_u8(me, sc, 5, sec);
+		set_attr_be16(me, sc, 13, 0x0018u);
+	}
+	if ((me = find_me(st, ME_PPTP_ETH_UNI, 0x0101u)) &&
+	    (sc = find_schema_raw(ME_PPTP_ETH_UNI))) {
+		uint8_t eth0_type = detect_eth0_port_type(st);
+		set_attr_u8(me, sc, 1, eth0_type);
+		set_attr_u8(me, sc, 2, eth0_type);
 	}
 	/* Sync ALL Circuit Pack instances with active SN & Vendor ID */
 	if ((sc = find_schema_raw(ME_CIRCUIT_PACK))) {
@@ -3158,9 +3768,9 @@ static void sync_identity_into_mib(struct omci_state *st)
 			me = alloc_me(st, ME_CTC_EXT_CAP, 0, false);
 		if (me && (sc = find_schema_raw(ME_CTC_EXT_CAP))) {
 			set_attr_bytes(me, sc, 1, "CTC\0", 4);
-			set_attr_u8(me, sc, 2, 1u);
+			set_attr_u8(me, sc, 2, 0x00u);
 			set_attr_u8(me, sc, 3, (uint8_t)st->cfg.onu_type);
-			set_attr_u8(me, sc, 4, 0u);
+			set_attr_u8(me, sc, 4, 0x02u);
 		}
 	} else {
 		free_me_slot(find_me(st, ME_CTC_EXT_CAP, 0));
@@ -3178,6 +3788,7 @@ static void sync_identity_into_mib(struct omci_state *st)
 		free_me_slot(find_me(st, ME_CUC_EXT_CAP, 0));
 	}
 
+	sync_pon_mode_into_mib(st);
 	recount_stats(st);
 }
 
@@ -3215,6 +3826,10 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 	uint16_t veip_cp_id = (veip_id == 0xFF01u) ? 0xFFFFu : veip_ch_id;
 	uint16_t i, t, q;
 	uint8_t sec = st->cfg.disable_enhanced_security ? 0x00u : 0x01u;
+	enum pon_omci_mode pmode = detect_effective_pon_mode(st);
+	uint8_t ani_type = pon_mode_ani_pack_type(pmode);
+	uint8_t eth0_type = detect_eth0_port_type(st);
+	uint16_t init_alloc = (pmode == PON_OMCI_MODE_GPON) ? 0x00FFu : 0xFFFFu;
 
 	/* CRITICAL: 0xFFFA (and 65300) MUST survive MIB Reset with all attrs intact! */
 	if (preserve_fffa) {
@@ -3257,8 +3872,8 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 	set_attr_str(me, sc, 5, st->cfg.equipment_id);
 
 	me = alloc_me(st, ME_CARDHOLDER, 0x0180u, false);
-	set_attr_u8(me, sc, 1, 249); /* XG-PON1 / PON ANI */
-	set_attr_u8(me, sc, 2, 249);
+	set_attr_u8(me, sc, 1, ani_type); /* 248=GPON, 237=XG-PON1, 238=XGS-PON */
+	set_attr_u8(me, sc, 2, ani_type);
 	set_attr_u8(me, sc, 3, 1);
 	set_attr_str(me, sc, 4, st->cfg.equipment_id);
 	set_attr_str(me, sc, 5, st->cfg.equipment_id);
@@ -3279,9 +3894,10 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 	set_attr_str(me, sc, 4, st->cfg.hwver);
 	set_attr_str(me, sc, 5, eff_vendor);
 	set_attr_str(me, sc, 9, st->cfg.equipment_id);
+	set_attr_u8(me, sc, 12, 32);
 
 	me = alloc_me(st, ME_CIRCUIT_PACK, 0x0180u, false);
-	set_attr_u8(me, sc, 1, 249);
+	set_attr_u8(me, sc, 1, ani_type);
 	set_attr_u8(me, sc, 2, 1);
 	set_attr_bytes(me, sc, 3, sn_bytes, 8);
 	set_attr_str(me, sc, 4, st->cfg.hwver);
@@ -3298,6 +3914,7 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 	set_attr_str(me, sc, 4, st->cfg.hwver);
 	set_attr_str(me, sc, 5, eff_vendor);
 	set_attr_str(me, sc, 9, st->cfg.equipment_id);
+	set_attr_u8(me, sc, 12, 8);
 
 	/* ME 7: Software Image (0 active+committed+valid, 1 standby valid) */
 	sc = find_schema_raw(ME_SW_IMAGE);
@@ -3313,13 +3930,13 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 	set_attr_u8(me, sc, 3, 0);
 	set_attr_u8(me, sc, 4, 1);
 
-	/* ME 11: PPTP Ethernet UNI (eth0 = 0x31 2.5G, eth1..3 = 0x2F 1G) + Companion ME 264 UNI-G */
+	/* ME 11: PPTP Ethernet UNI (eth0 = 0x32 2.5G or 0x31 10G, eth1..3 = 0x2F 1G) + Companion ME 264 UNI-G */
 	for (i = 0; i < 4; i++) {
 		uint16_t id = (uint16_t)(0x0101u + i);
 		sc = find_schema_raw(ME_PPTP_ETH_UNI);
 		me = alloc_me(st, ME_PPTP_ETH_UNI, id, false);
-		set_attr_u8(me, sc, 1, (i == 0) ? 0x31u : 0x2Fu);
-		set_attr_u8(me, sc, 2, (i == 0) ? 0x31u : 0x2Fu);
+		set_attr_u8(me, sc, 1, (i == 0) ? eth0_type : 0x2Fu);
+		set_attr_u8(me, sc, 2, (i == 0) ? eth0_type : 0x2Fu);
 		set_attr_u8(me, sc, 3, 0x00u);
 		set_attr_be16(me, sc, 8, 1518u);
 
@@ -3364,7 +3981,7 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 	set_attr_u8(me, sc, 12, preserve_fffa ? st->loid_auth_code : 0u);
 	set_attr_be16(me, sc, 13, 0x0003u);
 
-	/* ME 257: ONU2-G (PQ=64, TS=8, GEM=256, conn_cap=0x007F) */
+	/* ME 257: ONU2-G (US PQ=64 per G.988 §9.1.2, TS=8, GEM=256, conn_cap=0x007F, QoS=0x0018) */
 	sc = find_schema_raw(ME_ONU2_G);
 	me = alloc_me(st, ME_ONU2_G, 0, false);
 	set_attr_str(me, sc, 1, st->cfg.equipment_id);
@@ -3372,19 +3989,20 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 	set_attr_be16(me, sc, 3, st->cfg.vendor_product_code);
 	set_attr_u8(me, sc, 4, sec);
 	set_attr_u8(me, sc, 5, sec);
-	set_attr_be16(me, sc, 6, 64u); /* Exact count of ME 277 */
+	set_attr_be16(me, sc, 6, 64u); /* Upstream PQs per G.988 §9.1.2 */
 	set_attr_u8(me, sc, 7, 8u);    /* Exact count of ME 278 */
 	set_attr_u8(me, sc, 8, 1u);
 	set_attr_be16(me, sc, 9, 256u);
 	set_attr_be32(me, sc, 10, mono_ticks_10ms());
 	set_attr_be16(me, sc, 11, 0x007Fu);
+	set_attr_be16(me, sc, 13, 0x0018u); /* QoS config flexibility */
 	set_attr_be16(me, sc, 14, 1u);
 
-	/* ME 262: T-CONT (8 autonomous 0x8000..0x8007) */
+	/* ME 262: T-CONT (8 autonomous 0x8000..0x8007; 0x00FF in GPON, 0xFFFF in XG/XGS-PON) */
 	sc = find_schema_raw(ME_TCONT);
 	for (t = 0; t < 8; t++) {
 		me = alloc_me(st, ME_TCONT, (uint16_t)(0x8000u + t), false);
-		set_attr_be16(me, sc, 1, 0xFFFFu);
+		set_attr_be16(me, sc, 1, init_alloc);
 		set_attr_u8(me, sc, 2, 1u);
 		set_attr_u8(me, sc, 3, 0u);
 	}
@@ -3404,10 +4022,37 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 	set_attr_be16(me, sc, 14, 0x8000u);
 	set_attr_u8(me, sc, 15, 0x81u);
 	set_attr_u8(me, sc, 16, 0x81u);
-	omci_refresh_optical(st);
 
-	/* ME 277: Priority Queue (64 autonomous = 8 T-CONTs x 8 PQs) */
+	/* ME 277: Priority Queue
+	 * - 40 Downstream PQs (MSB=0): 0x0000..0x001F (4 ETH UNIs x 8) + 0x0020..0x0027 (VEIP x 8)
+	 * - 64 Upstream PQs   (MSB=1): 0x8000..0x803F (8 T-CONTs x 8)
+	 */
 	sc = find_schema_raw(ME_PRIO_Q);
+	for (i = 0; i < 4; i++) {
+		uint16_t uni_id = (uint16_t)(0x0101u + i);
+		for (q = 0; q < 8; q++) {
+			uint16_t pq_id = (uint16_t)(0x0000u + i * 8u + q);
+			uint32_t rel_port = ((uint32_t)uni_id << 16) | q;
+			me = alloc_me(st, ME_PRIO_Q, pq_id, false);
+			set_attr_u8(me, sc, 1, 1u);
+			set_attr_be16(me, sc, 2, 0xFFFFu);
+			set_attr_be16(me, sc, 3, 256u);
+			set_attr_be32(me, sc, 6, rel_port);
+			set_attr_be16(me, sc, 7, 0x0000u);
+			set_attr_u8(me, sc, 8, 1u);
+		}
+	}
+	for (q = 0; q < 8; q++) {
+		uint16_t pq_id = (uint16_t)(0x0020u + q);
+		uint32_t rel_port = ((uint32_t)veip_id << 16) | q;
+		me = alloc_me(st, ME_PRIO_Q, pq_id, false);
+		set_attr_u8(me, sc, 1, 1u);
+		set_attr_be16(me, sc, 2, 0xFFFFu);
+		set_attr_be16(me, sc, 3, 256u);
+		set_attr_be32(me, sc, 6, rel_port);
+		set_attr_be16(me, sc, 7, 0x0000u);
+		set_attr_u8(me, sc, 8, 1u);
+	}
 	for (t = 0; t < 8; t++) {
 		for (q = 0; q < 8; q++) {
 			uint16_t pq_id = (uint16_t)(0x8000u + t * 8u + q);
@@ -3451,14 +4096,14 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 		me332_reset_state(st);
 	}
 
-	/* Carrier singletons: 0xFFF9 (CTC) / 0xFFB1 (CUC) */
+	/* Carrier singletons: 0xFFF9 (CTC, uploaded) / 0xFFB1 (CUC) / 0xFFB2 (CMCC Optical Transceiver) */
 	if (carrier_me_enabled(&st->cfg, ME_CTC_EXT_CAP)) {
 		sc = find_schema_raw(ME_CTC_EXT_CAP);
 		me = alloc_me(st, ME_CTC_EXT_CAP, 0, false);
 		set_attr_bytes(me, sc, 1, "CTC\0", 4);
-		set_attr_u8(me, sc, 2, 1u);
+		set_attr_u8(me, sc, 2, 0x00u);
 		set_attr_u8(me, sc, 3, (uint8_t)st->cfg.onu_type);
-		set_attr_u8(me, sc, 4, 0u);
+		set_attr_u8(me, sc, 4, 0x02u);
 	}
 	if (carrier_me_enabled(&st->cfg, ME_CUC_EXT_CAP)) {
 		sc = find_schema_raw(ME_CUC_EXT_CAP);
@@ -3468,6 +4113,8 @@ static void populate_base_mib(struct omci_state *st, bool preserve_fffa)
 		set_attr_u8(me, sc, 3, (uint8_t)st->cfg.onu_type);
 		set_attr_u8(me, sc, 4, 0u);
 	}
+	(void)alloc_me(st, ME_CMCC_OPT_TRANS_INFO, 0, false);
+	omci_refresh_optical(st);
 
 	/* Vendor singletons: ZTE 247:0 (Attr 1..3 readable), Huawei 350:0, 351:0, 373:0 */
 	(void)alloc_me(st, ME_ZTE_PRIV_247, 0, false);
@@ -3514,6 +4161,9 @@ void omci_init(struct omci_state *st, const struct pon_daemon_config *cfg)
 		st->cfg = *cfg;
 	else
 		omci_config_defaults(&st->cfg);
+	if (!st->cfg.veip_entity_id_explicit &&
+	    strcasecmp(st->cfg.equipment_id, "HG5382A3") == 0)
+		st->cfg.veip_entity_id = 0x0701u;
 	omci_parse_psk(&st->cfg);
 	st->active_framing = OMCI_DEV_BASELINE;
 	st->ddm.rx_mdbm = -100000;
@@ -3537,6 +4187,9 @@ void omci_apply_config(struct omci_state *st, const struct pon_daemon_config *cf
 	uint16_t old_veip = st->cfg.veip_entity_id;
 
 	st->cfg = *cfg;
+	if (!st->cfg.veip_entity_id_explicit &&
+	    strcasecmp(st->cfg.equipment_id, "HG5382A3") == 0)
+		st->cfg.veip_entity_id = 0x0701u;
 	omci_parse_psk(&st->cfg);
 	st->last_auth_failure[0] = '\0';
 	if (old_veip != st->cfg.veip_entity_id) {
@@ -3579,8 +4232,14 @@ static void build_upload_snapshot(struct omci_state *st, uint8_t dev_id)
 		if (!me->used)
 			continue;
 		sc = find_schema_cfg(&st->cfg, me->class_id);
-		if (!sc || !sc->upload || sc->pm)
+		if (!sc)
 			continue;
+		if (sc->pm) {
+			if (!me->olt_created)
+				continue;
+		} else if (!sc->upload) {
+			continue;
+		}
 
 		memset(&cur, 0, sizeof(cur));
 		cur.class_id = me->class_id;
@@ -3701,7 +4360,7 @@ static size_t handle_get(struct omci_state *st, uint8_t dev_id,
 		return (dev_id == OMCI_DEV_EXTENDED) ? 7u : 32u;
 	}
 
-	if (cls == ME_ANI_G)
+	if (cls == ME_ANI_G || cls == ME_CMCC_OPT_TRANS_INFO)
 		omci_refresh_optical(st);
 	else if (cls == ME_ONU2_G)
 		set_attr_be32(me, sc, 10, mono_ticks_10ms());
@@ -3965,6 +4624,20 @@ static size_t handle_set(struct omci_state *st, uint8_t dev_id, uint16_t req_tci
 		if (vp) {
 			memcpy(st->olt_vendor, vp, 4);
 			st->olt_vendor[4] = '\0';
+			if (memcmp(st->olt_vendor, "HWTC", 4) == 0) {
+				struct omci_me_instance *onug = find_me(st, ME_ONU_G, 0);
+				const struct omci_me_schema *sc_og = find_schema_raw(ME_ONU_G);
+				struct omci_me_instance *onu2g = find_me(st, ME_ONU2_G, 0);
+				const struct omci_me_schema *sc_o2g = find_schema_raw(ME_ONU2_G);
+				if (onug && sc_og) {
+					set_attr_u8(onug, sc_og, 4, 0x00u);
+					omci_invalidate_retx_class(st, ME_ONU_G);
+				}
+				if (onu2g && sc_o2g && st->cfg.vendor_product_code == 0u) {
+					set_attr_be16(onu2g, sc_o2g, 3, 0x0013u);
+					omci_invalidate_retx_class(st, ME_ONU2_G);
+				}
+			}
 		}
 	}
 
@@ -4090,6 +4763,8 @@ static size_t handle_create(struct omci_state *st, uint8_t dev_id,
 		set_attr_be16(me, sc, 1, 1518u);
 	else if (cls == ME_EXT_VLAN_TAG)
 		init_me171_defaults(me);
+	else if (cls == ME_VLAN_TAG_OPER)
+		set_attr_be16(me, sc, 5, inst);
 
 	for (a = 0; a < sc->attr_count; a++) {
 		uint8_t off = sc->attrs[a].create_off;
@@ -4453,6 +5128,7 @@ bool omci_process_frame(struct omci_state *st, const uint8_t *req, size_t req_le
 			out_c[0] = OMCI_RES_UNKNOWN_INST;
 			out_clen = (dev_id == OMCI_DEV_EXTENDED) ? 2u : 32u;
 		} else {
+			sync_pon_mode_into_mib(st);
 			omci_refresh_optical(st);
 			omci_refresh_eth_carriers(st);
 			build_upload_snapshot(st, dev_id);
@@ -4788,6 +5464,10 @@ void omci_dump_mib_json(const struct omci_state *st, FILE *fp)
 				else if (me->class_id == ME_MC_SUB_CFG && me->ext_data)
 					rows = (idx == 6) ? ((const struct me310_tables *)me->ext_data)->pkg_cnt
 							  : ((const struct me310_tables *)me->ext_data)->prev_cnt;
+				else if (me->class_id == ME_CTC_MCAST_OPER_PROF && me->ext_data) {
+					const struct me65531_tables *t = (const struct me65531_tables *)me->ext_data;
+					rows = (idx == 7) ? t->dyn_cnt : ((idx == 8) ? t->sta_cnt : t->lost_cnt);
+				}
 				fprintf(fp, "\"<table rows=%zu>\"", rows);
 			} else {
 				uint8_t alen = 0;

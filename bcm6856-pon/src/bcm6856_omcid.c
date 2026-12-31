@@ -360,7 +360,9 @@ static void load_uci_config(struct pon_daemon_config *cfg, const char *uci_path)
 		if (!val[0])
 			continue;
 
-		if (strcmp(key, "vendor_id") == 0) {
+		if (strcmp(key, "mode") == 0) {
+			copy_str_safe(cfg->pon_mode, sizeof(cfg->pon_mode), val);
+		} else if (strcmp(key, "vendor_id") == 0) {
 			copy_str_safe(cfg->vendor_id, sizeof(cfg->vendor_id), val);
 			cfg->vendor_id_explicit = true;
 		} else if (strcmp(key, "serial_number") == 0) {
@@ -406,8 +408,10 @@ static void load_uci_config(struct pon_daemon_config *cfg, const char *uci_path)
 			cfg->vendor_product_code = (uint16_t)strtoul(val, NULL, 0);
 		} else if (strcmp(key, "veip_entity_id") == 0) {
 			unsigned long v = strtoul(val, NULL, 0);
-			if (v > 0 && v <= 0xFFFFu)
+			if (v > 0 && v <= 0xFFFFu) {
 				cfg->veip_entity_id = (uint16_t)v;
+				cfg->veip_entity_id_explicit = true;
+			}
 		} else if (strcmp(key, "disable_enhanced_security") == 0) {
 			cfg->disable_enhanced_security = parse_bool_val(val);
 		} else if (strcmp(key, "auth_mode") == 0) {
@@ -468,6 +472,7 @@ static void reload_full_config(struct pon_daemon_config *cfg, const char *uci_pa
 	omci_config_defaults(cfg);
 	load_factory_identity(cfg);
 	load_uci_config(cfg, uci_path);
+	omci_apply_board_defaults(cfg);
 }
 
 /* ==================== Atomic Status JSON & Redacted MIB Dump ==================== */
@@ -1585,7 +1590,9 @@ static int run_selftest(struct daemon_ctx *d)
 
 	/* Extended 0x0B + ME + Datapath results */
 	bool e_get_ord = false, e_up_eof = false, e_hw280 = false, e_hw268 = false;
-	bool e_me47_79 = false, e_me272 = false, e_me171 = false;
+	bool e_me47_79 = false, e_me272 = false, e_me171 = false, e_me171_norm = false;
+	bool e_me281_12b = false, e_ds_pq_up = false, e_fff9_ffb2_up = false;
+	bool e_pm_widths = false, e_me78_fffb = false, e_p1_profiles = false;
 	bool e_anig_1b = false, e_anig_3b = false, e_anig_ddm = false, e_onug_t = false;
 	bool e_carrier = false, e_pm_mes = false, e_me287 = false, e_dp = false, e_reboot = false;
 
@@ -1613,6 +1620,8 @@ static int run_selftest(struct daemon_ctx *d)
 	cfg = d->omci.cfg;
 	copy_str_safe(cfg.loid, sizeof(cfg.loid), "SELFTEST-LOID");
 	cfg.auth_mode = PON_AUTH_LOID;
+	cfg.carrier = PON_CARRIER_AUTO;
+	cfg.onu_type = PON_ONU_HGU;
 	omci_init(&st, &cfg);
 	st.skip_sysfs_sync = true;
 	omci_encode_serial(cfg.vendor_id, cfg.serial_number, expected_sn);
@@ -1694,27 +1703,45 @@ static int run_selftest(struct daemon_ctx *d)
 		}
 	}
 
-	/* 2.5 Baseline MIB Upload (strictly 2B count, NO result prefix) + Next */
+	/* 2.5 Baseline MIB Upload (strictly 2B count, NO result prefix) + Next
+	 *     Also verifies DS PQ (0x0000 & 0x0020), ME 65529 (0xFFF9), and ME 65458 (0xFFB2) are uploaded! */
 	build_base_req(req, tcid, OMCI_MT_MIB_UPLOAD, ME_ONU_DATA, 0, NULL, 0);
 	if (omci_process_frame(&st, req, OMCI_BASE_FRAME_LEN, resp, sizeof(resp), &rlen) &&
 	    verify_base_wire(resp, rlen, tcid, OMCI_MT_MIB_UPLOAD, ME_ONU_DATA, 0)) {
+		bool seen_ds_pq0 = false, seen_ds_pq_veip = false;
+		bool seen_fff9 = false, seen_ffb2 = false;
 		upload_cnt = pon_get_be16(&resp[8]);
 		if (upload_cnt > 10u) {
 			t_upload = true;
 			for (seq = 0; seq < upload_cnt; seq++) {
+				uint16_t ucls, uinst;
 				tcid++;
 				pon_put_be16(&payload[0], seq);
 				build_base_req(req, tcid, OMCI_MT_MIB_UPLOAD_NEXT,
 					       ME_ONU_DATA, 0, payload, 2);
 				if (!omci_process_frame(&st, req, OMCI_BASE_FRAME_LEN,
-							resp, sizeof(resp), &rlen) ||
-				    pon_get_be16(&resp[8]) == 0 ||
-				    pon_get_be16(&resp[8]) == ME_CTC_LOID_ALT ||
-				    pon_get_be16(&resp[8]) == ME_HW_ONT_IMG_MODE) {
+							resp, sizeof(resp), &rlen)) {
 					t_upload = false;
 					break;
 				}
+				ucls = pon_get_be16(&resp[8]);
+				uinst = pon_get_be16(&resp[10]);
+				if (ucls == 0 || ucls == ME_CTC_LOID_ALT ||
+				    ucls == ME_HW_ONT_IMG_MODE) {
+					t_upload = false;
+					break;
+				}
+				if (ucls == ME_PRIO_Q && uinst == 0x0000u)
+					seen_ds_pq0 = true;
+				if (ucls == ME_PRIO_Q && uinst == 0x0020u)
+					seen_ds_pq_veip = true;
+				if (ucls == ME_CTC_EXT_CAP && uinst == 0x0000u)
+					seen_fff9 = true;
+				if (ucls == ME_CMCC_OPT_TRANS_INFO && uinst == 0x0000u)
+					seen_ffb2 = true;
 			}
+			e_ds_pq_up = seen_ds_pq0 && seen_ds_pq_veip;
+			e_fff9_ffb2_up = seen_fff9 && seen_ffb2;
 		}
 	}
 	tcid++;
@@ -1894,6 +1921,492 @@ static int run_selftest(struct daemon_ctx *d)
 		bool gn = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
 			  resp[10] == OMCI_RES_SUCCESS && pon_get_be16(&resp[8]) == 67u;
 		e_me171 = def3 && add2 && del1 && gn;
+
+		/* P1-1: ME 171 default rule replacement & delete with non-canonical 0xF0000000 bits */
+		{
+			uint8_t nset[2 + 16];
+			/* Replace untagged default using (0xF0000000, 0xF0000000) -> discard (0xC00F0000, 0x000F0000) */
+			pon_put_be16(&nset[0], 0x0400u);
+			pon_put_be32(&nset[2], 0xF0000000u);
+			pon_put_be32(&nset[6], 0xF0000000u);
+			pon_put_be32(&nset[10], 0xC00F0000u);
+			pon_put_be32(&nset[14], 0x000F0000u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_EXT_VLAN_TAG, 1u, nset, sizeof(nset));
+			bool n1 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  resp[10] == OMCI_RES_SUCCESS;
+			pon_put_be16(&payload[0], 0x0400u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_EXT_VLAN_TAG, 1u, payload, 2);
+			/* Must replace in place: table length stays 64B (4 rows), NOT 80B! */
+			bool n2 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  pon_get_be32(&resp[17]) == 64u;
+			pon_put_be16(&payload[0], 0x0400u); pon_put_be16(&payload[2], 0u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET_NEXT, ME_EXT_VLAN_TAG, 1u, payload, 4);
+			bool n3 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  pon_get_be32(&resp[13]) == 0xF8000000u &&
+				  pon_get_be32(&resp[17]) == 0xF8000000u &&
+				  pon_get_be32(&resp[21]) == 0xC00F0000u;
+
+			/* Delete single-tag default using non-canonical (0xF0000000, 0xE0000000) + 0xFF*8 */
+			pon_put_be16(&nset[0], 0x0400u);
+			pon_put_be32(&nset[2], 0xF0000000u);
+			pon_put_be32(&nset[6], 0xE0000000u);
+			memset(&nset[10], 0xFF, 8);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_EXT_VLAN_TAG, 1u, nset, sizeof(nset));
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+			pon_put_be16(&payload[0], 0x0400u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_EXT_VLAN_TAG, 1u, payload, 2);
+			bool n4 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  pon_get_be32(&resp[17]) == 48u;
+
+			/* Replace double-tag default using non-canonical (0xE0000000, 0xE0000000) */
+			pon_put_be16(&nset[0], 0x0400u);
+			pon_put_be32(&nset[2], 0xE0000000u);
+			pon_put_be32(&nset[6], 0xE0000000u);
+			pon_put_be32(&nset[10], 0xC00F0000u);
+			pon_put_be32(&nset[14], 0x000F0000u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_EXT_VLAN_TAG, 1u, nset, sizeof(nset));
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+			pon_put_be16(&payload[0], 0x0400u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_EXT_VLAN_TAG, 1u, payload, 2);
+			bool n5 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  pon_get_be32(&resp[17]) == 48u;
+			e_me171_norm = n1 && n2 && n3 && n4 && n5;
+		}
+	}
+
+	/* 3.6b P0-1: ME 281 Attr 9 (12B IPv4) & Attr 10 (24B IPv6) SET/GET in Baseline 0x0A & Extended 0x0B */
+	{
+		static const uint8_t v4_row1[12] = {
+			0x04, 0x00, 0x00, 0x01, 224, 0, 1, 1, 224, 0, 1, 255
+		};
+		static const uint8_t v4_row2[12] = {
+			0x04, 0x00, 0x00, 0x02, 239, 1, 1, 1, 239, 1, 1, 255
+		};
+		uint8_t v6_row[24];
+		uint8_t setbuf[2 + 24];
+
+		memset(payload, 0, 10);
+		pon_put_be16(&payload[0], 0x0100u); /* GEM CTP ptr */
+		payload[2] = 5u;
+		pon_put_be16(&payload[3], 1u);
+		pon_put_be16(&payload[5], 1u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_CREATE, ME_MC_GEM_IWTP, 0x0010u, payload, 10);
+		if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+		    resp[10] == OMCI_RES_SUCCESS) {
+			/* Baseline 0x0A SET Attr 9 (12B) + Baseline GET (len=12) + Baseline GET_NEXT */
+			memset(setbuf, 0, sizeof(setbuf));
+			pon_put_be16(&setbuf[0], 0x0080u); /* Attr 9 */
+			memcpy(&setbuf[2], v4_row1, 12);
+			build_base_req(req, tcid++, OMCI_MT_SET, ME_MC_GEM_IWTP, 0x0010u, setbuf, 14);
+			bool b_set = omci_process_frame(&st, req, OMCI_BASE_FRAME_LEN, resp, sizeof(resp), &rlen) &&
+				     resp[8] == OMCI_RES_SUCCESS;
+
+			pon_put_be16(&payload[0], 0x0080u);
+			build_base_req(req, tcid++, OMCI_MT_GET, ME_MC_GEM_IWTP, 0x0010u, payload, 2);
+			bool b_get = omci_process_frame(&st, req, OMCI_BASE_FRAME_LEN, resp, sizeof(resp), &rlen) &&
+				     resp[8] == OMCI_RES_SUCCESS && pon_get_be32(&resp[11]) == 12u;
+
+			pon_put_be16(&payload[0], 0x0080u); pon_put_be16(&payload[2], 0u);
+			build_base_req(req, tcid++, OMCI_MT_GET_NEXT, ME_MC_GEM_IWTP, 0x0010u, payload, 4);
+			bool b_gn = omci_process_frame(&st, req, OMCI_BASE_FRAME_LEN, resp, sizeof(resp), &rlen) &&
+				    resp[8] == OMCI_RES_SUCCESS && memcmp(&resp[11], v4_row1, 12) == 0;
+
+			/* Extended 0x0B SET Attr 9 (2 x 12B = 24B) + Extended GET (len=24) + GET_NEXT */
+			pon_put_be16(&setbuf[0], 0x0080u);
+			memcpy(&setbuf[2], v4_row1, 12);
+			memcpy(&setbuf[14], v4_row2, 12);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_MC_GEM_IWTP, 0x0010u, setbuf, 26);
+			bool e_set = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				     resp[10] == OMCI_RES_SUCCESS;
+
+			pon_put_be16(&payload[0], 0x0080u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_MC_GEM_IWTP, 0x0010u, payload, 2);
+			bool e_get = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				     resp[10] == OMCI_RES_SUCCESS && pon_get_be32(&resp[17]) == 24u;
+
+			pon_put_be16(&payload[0], 0x0080u); pon_put_be16(&payload[2], 0u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET_NEXT, ME_MC_GEM_IWTP, 0x0010u, payload, 4);
+			bool e_gn = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				    resp[10] == OMCI_RES_SUCCESS && pon_get_be16(&resp[8]) == 27u &&
+				    memcmp(&resp[13], v4_row1, 12) == 0 &&
+				    memcmp(&resp[25], v4_row2, 12) == 0;
+
+			/* Delete row 2 (zero bytes 4..11) -> len drops back to 12B */
+			pon_put_be16(&setbuf[0], 0x0080u);
+			memcpy(&setbuf[2], v4_row2, 4);
+			memset(&setbuf[6], 0x00, 8);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_MC_GEM_IWTP, 0x0010u, setbuf, 14);
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+			pon_put_be16(&payload[0], 0x0080u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_MC_GEM_IWTP, 0x0010u, payload, 2);
+			bool e_del = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				     pon_get_be32(&resp[17]) == 12u;
+
+			/* Baseline 0x0A SET Attr 10 (24B IPv6) + GET (len=24) */
+			memset(v6_row, 0, sizeof(v6_row));
+			v6_row[0] = 0x04; v6_row[1] = 0x00; v6_row[2] = 0x00; v6_row[3] = 0x01;
+			v6_row[7] = 0x01; v6_row[11] = 0xFF; v6_row[12] = 0xFF; v6_row[13] = 0x0E;
+			pon_put_be16(&setbuf[0], 0x0040u); /* Attr 10 */
+			memcpy(&setbuf[2], v6_row, 24);
+			build_base_req(req, tcid++, OMCI_MT_SET, ME_MC_GEM_IWTP, 0x0010u, setbuf, 26);
+			bool v6_set = omci_process_frame(&st, req, OMCI_BASE_FRAME_LEN, resp, sizeof(resp), &rlen) &&
+				      resp[8] == OMCI_RES_SUCCESS;
+			pon_put_be16(&payload[0], 0x0040u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_MC_GEM_IWTP, 0x0010u, payload, 2);
+			bool v6_get = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				      pon_get_be32(&resp[17]) == 24u;
+
+			/* Clean up */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_DELETE, ME_MC_GEM_IWTP, 0x0010u, NULL, 0);
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+
+			e_me281_12b = b_set && b_get && b_gn && e_set && e_get &&
+				      e_gn && e_del && v6_set && v6_get;
+		}
+	}
+
+	/* 3.6c P0-4 & P1-4: ME 334 (16B ControlBlock + PM MIB Upload), ME 341, ME 312, ME 267, ME 276 */
+	{
+		static const uint8_t cb16[16] = {
+			0x00, 0x01, 0x00, 0x0B, 0x01, 0x01, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x01, 0x00, 0x64, 0x00, 0x00
+		};
+		bool ok334 = false, ok334_up = false, ok341 = false, ok312 = false;
+		bool ok267 = false, ok276 = false;
+
+		/* ME 334 CREATE with 16-byte ControlBlock + GET verification */
+		req_len = build_ext_req(req, tcid++, OMCI_MT_CREATE, ME_PM_ETH_FRAME_EXT, 0x0101u, cb16, 16);
+		if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+		    resp[10] == OMCI_RES_SUCCESS) {
+			pon_put_be16(&payload[0], 0xC000u); /* Attr 1 (1B) + Attr 2 (16B) */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_PM_ETH_FRAME_EXT, 0x0101u, payload, 2);
+			ok334 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				resp[10] == OMCI_RES_SUCCESS &&
+				pon_get_be16(&resp[8]) == 24u && /* 7 + 1 + 16 */
+				memcmp(&resp[18], cb16, 16) == 0;
+
+			/* P1-4: Verify OLT-created ME 334 IS included in MIB Upload (and HW_PM_351 is NOT) */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_MIB_UPLOAD, ME_ONU_DATA, 0, NULL, 0);
+			if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen)) {
+				uint16_t ucnt = pon_get_be16(&resp[10]), ui;
+				bool found334 = false, found351 = false;
+				for (ui = 0; ui < ucnt; ui++) {
+					pon_put_be16(&payload[0], ui);
+					req_len = build_ext_req(req, tcid++, OMCI_MT_MIB_UPLOAD_NEXT,
+								ME_ONU_DATA, 0, payload, 2);
+					if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+					    pon_get_be16(&resp[8]) >= 8u) {
+						uint16_t c = pon_get_be16(&resp[12]);
+						uint16_t in = pon_get_be16(&resp[14]);
+						if (c == ME_PM_ETH_FRAME_EXT && in == 0x0101u)
+							found334 = true;
+						if (c == ME_HW_PM_351)
+							found351 = true;
+					}
+				}
+				ok334_up = found334 && !found351;
+			}
+			req_len = build_ext_req(req, tcid++, OMCI_MT_DELETE, ME_PM_ETH_FRAME_EXT, 0x0101u, NULL, 0);
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+		}
+
+		/* ME 341 GET packing: 1, 2, 4, 4, 8, 8, 4 = 31B total */
+		pon_put_be16(&payload[0], 0x0005u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_CREATE, ME_PM_GEM_CTP, 0x0200u, payload, 2);
+		if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+		    resp[10] == OMCI_RES_SUCCESS) {
+			pon_put_be16(&payload[0], 0xFE00u); /* Attrs 1..7 */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_PM_GEM_CTP, 0x0200u, payload, 2);
+			bool g_all = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				     resp[10] == OMCI_RES_SUCCESS &&
+				     pon_get_be16(&resp[11]) == 0xFE00u &&
+				     pon_get_be16(&resp[8]) == 38u && /* 7 + 31 */
+				     pon_get_be16(&resp[18]) == 0x0005u;
+			/* Baseline GET Attrs 1..6 (1+2+4+4+8=19B fit, Attr 6 8B overflows 25B!) */
+			pon_put_be16(&payload[0], 0xFC00u);
+			build_base_req(req, tcid++, OMCI_MT_GET, ME_PM_GEM_CTP, 0x0200u, payload, 2);
+			bool g_ovf = omci_process_frame(&st, req, OMCI_BASE_FRAME_LEN, resp, sizeof(resp), &rlen) &&
+				     resp[8] == OMCI_RES_ATTR_FAILED &&
+				     pon_get_be16(&resp[9]) == 0xF800u &&
+				     pon_get_be16(&resp[38]) == 0x0400u;
+			/* Non-existent Attr 8 -> opt_mask = 0x0100 */
+			pon_put_be16(&payload[0], 0x0100u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_PM_GEM_CTP, 0x0200u, payload, 2);
+			bool g_a8 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				    resp[10] == OMCI_RES_ATTR_FAILED &&
+				    pon_get_be16(&resp[13]) == 0x0100u;
+			ok341 = g_all && g_ovf && g_a8;
+			req_len = build_ext_req(req, tcid++, OMCI_MT_DELETE, ME_PM_GEM_CTP, 0x0200u, NULL, 0);
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+		}
+
+		/* ME 312 FEC PM: 1, 2, 4, 4, 4, 4, 2 = 21B */
+		pon_put_be16(&payload[0], 0x0002u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_CREATE, ME_PM_FEC, 0x8001u, payload, 2);
+		if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+		    resp[10] == OMCI_RES_SUCCESS) {
+			pon_put_be16(&payload[0], 0xFE00u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_PM_FEC, 0x8001u, payload, 2);
+			ok312 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				resp[10] == OMCI_RES_SUCCESS && pon_get_be16(&resp[8]) == 28u; /* 7 + 21 */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_DELETE, ME_PM_FEC, 0x8001u, NULL, 0);
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+		}
+
+		/* ME 267 GEM Port PM: 1, 2, 4, 4, 5, 5, 5, 4 = 30B */
+		pon_put_be16(&payload[0], 0x0003u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_CREATE, ME_PM_GEM_PORT, 0x0200u, payload, 2);
+		if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+		    resp[10] == OMCI_RES_SUCCESS) {
+			pon_put_be16(&payload[0], 0xFF00u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_PM_GEM_PORT, 0x0200u, payload, 2);
+			ok267 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				resp[10] == OMCI_RES_SUCCESS && pon_get_be16(&resp[8]) == 37u; /* 7 + 30 */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_DELETE, ME_PM_GEM_PORT, 0x0200u, NULL, 0);
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+		}
+
+		/* ME 276 GAL Eth PM: 1, 2, 4 = 7B */
+		pon_put_be16(&payload[0], 0x0004u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_CREATE, ME_PM_GAL_ETH, 0x0200u, payload, 2);
+		if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+		    resp[10] == OMCI_RES_SUCCESS) {
+			pon_put_be16(&payload[0], 0xE000u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_PM_GAL_ETH, 0x0200u, payload, 2);
+			ok276 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				resp[10] == OMCI_RES_SUCCESS && pon_get_be16(&resp[8]) == 14u; /* 7 + 7 */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_DELETE, ME_PM_GAL_ETH, 0x0200u, NULL, 0);
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+		}
+
+		e_pm_widths = ok334 && ok334_up && ok341 && ok312 && ok267 && ok276;
+	}
+
+	/* 3.6d P0-5: ME 78 & ME 65531 (0xFFFB) CREATE / SET / GET / DELETE */
+	{
+		bool ok78 = false, okfffb = false;
+
+		/* ME 78: 5 attrs (1, 2, 1, 1, 2 = 7B) */
+		payload[0] = 2u; /* US mode */
+		pon_put_be16(&payload[1], 0x2064u); /* US TCI */
+		payload[3] = 0u; /* DS mode */
+		payload[4] = 0u; /* Assoc type */
+		pon_put_be16(&payload[5], 0x0101u); /* Assoc ME ptr */
+		req_len = build_ext_req(req, tcid++, OMCI_MT_CREATE, ME_VLAN_TAG_OPER, 0x0101u, payload, 7);
+		if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+		    resp[10] == OMCI_RES_SUCCESS) {
+			pon_put_be16(&payload[0], 0xF800u); /* Attrs 1..5 */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_VLAN_TAG_OPER, 0x0101u, payload, 2);
+			bool g1 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  resp[10] == OMCI_RES_SUCCESS && pon_get_be16(&resp[8]) == 14u &&
+				  resp[17] == 2u && pon_get_be16(&resp[18]) == 0x2064u &&
+				  pon_get_be16(&resp[22]) == 0x0101u;
+			pon_put_be16(&payload[0], 0x4000u); /* SET Attr 2 */
+			pon_put_be16(&payload[2], 0x40C8u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_VLAN_TAG_OPER, 0x0101u, payload, 4);
+			bool s1 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  resp[10] == OMCI_RES_SUCCESS;
+			pon_put_be16(&payload[0], 0x4000u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_VLAN_TAG_OPER, 0x0101u, payload, 2);
+			bool g2 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  pon_get_be16(&resp[17]) == 0x40C8u;
+			req_len = build_ext_req(req, tcid++, OMCI_MT_DELETE, ME_VLAN_TAG_OPER, 0x0101u, NULL, 0);
+			bool d1 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  resp[10] == OMCI_RES_SUCCESS;
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_VLAN_TAG_OPER, 0x0101u, payload, 2);
+			bool d2 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				  resp[10] == OMCI_RES_UNKNOWN_INST;
+			ok78 = g1 && s1 && g2 && d1 && d2;
+		}
+
+		/* ME 65531 (0xFFFB): CREATE + 30B Attr 7/8 ACL SET/GET/GET_NEXT + Attr 9 GET + DELETE */
+		memset(payload, 0, 10);
+		payload[0] = 2u; payload[1] = 0u; payload[2] = 1u;
+		pon_put_be16(&payload[3], 0x0032u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_CREATE, ME_CTC_MCAST_OPER_PROF, 1u, payload, 10);
+		if (omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+		    resp[10] == OMCI_RES_SUCCESS) {
+			uint8_t acl30[2 + 30];
+			memset(acl30, 0, sizeof(acl30));
+			pon_put_be16(&acl30[0], 0x0200u); /* Attr 7 Dynamic ACL */
+			pon_put_be16(&acl30[2], 0x4001u); /* ctrl=1 (set), part=0, key=1 */
+			pon_put_be16(&acl30[4], 1025u);   /* GEM */
+			pon_put_be16(&acl30[6], 55u);     /* VID */
+			acl30[31] = 0xA5u;                /* byte 29 of 30B row */
+			/* Baseline 0x0A SET (30B row fits in 32B content: 2B mask + 30B row!) */
+			build_base_req(req, tcid++, OMCI_MT_SET, ME_CTC_MCAST_OPER_PROF, 1u, acl30, sizeof(acl30));
+			bool fs1 = omci_process_frame(&st, req, OMCI_BASE_FRAME_LEN, resp, sizeof(resp), &rlen) &&
+				   resp[8] == OMCI_RES_SUCCESS;
+
+			pon_put_be16(&payload[0], 0x0200u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CTC_MCAST_OPER_PROF, 1u, payload, 2);
+			bool fg1 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				   resp[10] == OMCI_RES_SUCCESS && pon_get_be32(&resp[17]) == 30u;
+
+			pon_put_be16(&payload[0], 0x0200u); pon_put_be16(&payload[2], 0u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET_NEXT, ME_CTC_MCAST_OPER_PROF, 1u, payload, 4);
+			bool fgn = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				   resp[10] == OMCI_RES_SUCCESS && pon_get_be16(&resp[8]) == 33u &&
+				   memcmp(&resp[13], &acl30[2], 30) == 0;
+
+			/* Attr 8 Static ACL (30B) + Attr 9 Lost Groups */
+			pon_put_be16(&acl30[0], 0x0100u); /* Attr 8 */
+			pon_put_be16(&acl30[2], 0x4002u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_CTC_MCAST_OPER_PROF, 1u, acl30, sizeof(acl30));
+			bool fs2 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				   resp[10] == OMCI_RES_SUCCESS;
+			pon_put_be16(&payload[0], 0x0180u); /* Attr 8 + Attr 9 */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CTC_MCAST_OPER_PROF, 1u, payload, 2);
+			bool fg2 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				   resp[10] == OMCI_RES_SUCCESS &&
+				   pon_get_be32(&resp[17]) == 30u && pon_get_be32(&resp[21]) == 0u;
+
+			/* Delete row 1 from Attr 7 (ctrl=2 -> 0x8001) */
+			memset(acl30, 0, sizeof(acl30));
+			pon_put_be16(&acl30[0], 0x0200u);
+			pon_put_be16(&acl30[2], 0x8001u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_CTC_MCAST_OPER_PROF, 1u, acl30, sizeof(acl30));
+			omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen);
+			pon_put_be16(&payload[0], 0x0200u);
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CTC_MCAST_OPER_PROF, 1u, payload, 2);
+			bool fdel_r = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				      pon_get_be32(&resp[17]) == 0u;
+
+			/* Delete ME 65531 instance */
+			req_len = build_ext_req(req, tcid++, OMCI_MT_DELETE, ME_CTC_MCAST_OPER_PROF, 1u, NULL, 0);
+			bool fd1 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				   resp[10] == OMCI_RES_SUCCESS;
+			req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CTC_MCAST_OPER_PROF, 1u, payload, 2);
+			bool fd2 = omci_process_frame(&st, req, req_len, resp, sizeof(resp), &rlen) &&
+				   resp[10] == OMCI_RES_UNKNOWN_INST;
+			okfffb = fs1 && fg1 && fgn && fs2 && fg2 && fdel_r && fd1 && fd2;
+		}
+		e_me78_fffb = ok78 && okfffb;
+	}
+
+	/* 3.6e P0-3, P1-2, P1-3, P1-4, P1-5, P1-6: Carrier defaults, PON modes, 2.5G UNI, HG5382A3 VEIP */
+	{
+		static struct omci_state pst;
+		struct pon_daemon_config pcfg;
+		bool ok_fff9_def = false, ok_ffb2_get = false, ok_qos = false;
+		bool ok_gpon = false, ok_xgpon = false, ok_xgspon = false;
+		bool ok_eth_25g = false, ok_eth_10g = false;
+		bool ok_hg5382 = false, ok_hwtc = false;
+
+		/* Verify 0xFFF9 fhomci defaults, 0xFFB2 56B GET, ONU2-G Attr 13 = 0x0018, 2.5G eth0 = 0x32, GPON mode */
+		omci_config_defaults(&pcfg);
+		copy_str_safe(pcfg.pon_mode, sizeof(pcfg.pon_mode), "gpon");
+		omci_init(&pst, &pcfg);
+		pst.skip_sysfs_sync = true;
+
+		pon_put_be16(&payload[0], 0xF000u); /* Attrs 1..4 */
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CTC_EXT_CAP, 0, payload, 2);
+		ok_fff9_def = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			      resp[10] == OMCI_RES_SUCCESS &&
+			      memcmp(&resp[17], "CTC\0", 4) == 0 &&
+			      resp[21] == 0x00u && resp[22] == 0x01u && resp[23] == 0x02u;
+
+		pon_put_be16(&payload[0], 0xFF80u); /* Attrs 1..9: 1+1+1+1+2+2+16+16+16 = 56B */
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CMCC_OPT_TRANS_INFO, 0, payload, 2);
+		ok_ffb2_get = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			      resp[10] == OMCI_RES_SUCCESS && pon_get_be16(&resp[8]) == 63u &&
+			      pon_get_be16(&resp[21]) == 1310u && pon_get_be16(&resp[23]) == 1490u;
+
+		pon_put_be16(&payload[0], 0x0008u); /* ONU2-G Attr 13 */
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_ONU2_G, 0, payload, 2);
+		ok_qos = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			 resp[10] == OMCI_RES_SUCCESS && pon_get_be16(&resp[17]) == 0x0018u;
+
+		pon_put_be16(&payload[0], 0xC000u); /* PPTP ETH UNI Attr 1+2 */
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_PPTP_ETH_UNI, 0x0101u, payload, 2);
+		ok_eth_25g = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			     resp[17] == 0x32u && resp[18] == 0x32u;
+
+		/* GPON: Cardholder/CircuitPack 0x0180 = 248 (0xF8), T-CONT 0x8000 = 0x00FF */
+		pon_put_be16(&payload[0], 0x8000u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CARDHOLDER, 0x0180u, payload, 2);
+		bool g_ch = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) && resp[17] == 248u;
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CIRCUIT_PACK, 0x0180u, payload, 2);
+		bool g_cp = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) && resp[17] == 248u;
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_TCONT, 0x8000u, payload, 2);
+		bool g_tc = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			    pon_get_be16(&resp[17]) == 0x00FFu;
+		ok_gpon = g_ch && g_cp && g_tc;
+
+		/* OLT-G vendor="HWTC" adapts ONU-G Attr 4=0 & ONU2-G Attr 3=0x0013 */
+		pon_put_be16(&payload[0], 0x8000u);
+		memcpy(&payload[2], "HWTC", 4);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_SET, ME_OLT_G, 0, payload, 6);
+		omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen);
+		pon_put_be16(&payload[0], 0x1000u); /* ONU-G Attr 4 */
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_ONU_G, 0, payload, 2);
+		bool hw_og = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) && resp[17] == 0x00u;
+		pon_put_be16(&payload[0], 0x2000u); /* ONU2-G Attr 3 */
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_ONU2_G, 0, payload, 2);
+		bool hw_o2g = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			      pon_get_be16(&resp[17]) == 0x0013u;
+		ok_hwtc = hw_og && hw_o2g;
+		omci_destroy(&pst);
+
+		/* XG-PON1: ANI = 237 (0xED), T-CONT = 0xFFFF */
+		omci_config_defaults(&pcfg);
+		copy_str_safe(pcfg.pon_mode, sizeof(pcfg.pon_mode), "xgpon");
+		omci_init(&pst, &pcfg);
+		pst.skip_sysfs_sync = true;
+		pon_put_be16(&payload[0], 0x8000u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CIRCUIT_PACK, 0x0180u, payload, 2);
+		bool xg_cp = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) && resp[17] == 237u;
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_TCONT, 0x8000u, payload, 2);
+		bool xg_tc = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			     pon_get_be16(&resp[17]) == 0xFFFFu;
+		ok_xgpon = xg_cp && xg_tc;
+		omci_destroy(&pst);
+
+		/* XGS-PON + 10G board (NSD-G3000T): ANI = 238 (0xEE), eth0 = 0x31 */
+		omci_config_defaults(&pcfg);
+		copy_str_safe(pcfg.pon_mode, sizeof(pcfg.pon_mode), "xgspon");
+		copy_str_safe(pcfg.equipment_id, sizeof(pcfg.equipment_id), "NSD-G3000T");
+		omci_init(&pst, &pcfg);
+		pst.skip_sysfs_sync = true;
+		pon_put_be16(&payload[0], 0x8000u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_CIRCUIT_PACK, 0x0180u, payload, 2);
+		bool xgs_cp = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) && resp[17] == 238u;
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_TCONT, 0x8000u, payload, 2);
+		bool xgs_tc = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			      pon_get_be16(&resp[17]) == 0xFFFFu;
+		ok_xgspon = xgs_cp && xgs_tc;
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_PPTP_ETH_UNI, 0x0101u, payload, 2);
+		ok_eth_10g = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) && resp[17] == 0x31u;
+		omci_destroy(&pst);
+
+		/* HG5382A3 profile: default VEIP = 0x0701, DS PQ 0x0020 related_port = 0x07010000; explicit UCI wins */
+		omci_config_defaults(&pcfg);
+		copy_str_safe(pcfg.equipment_id, sizeof(pcfg.equipment_id), "HG5382A3");
+		omci_init(&pst, &pcfg);
+		pst.skip_sysfs_sync = true;
+		pon_put_be16(&payload[0], 0x8000u);
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_VEIP, 0x0701u, payload, 2);
+		bool hg_veip = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			       resp[10] == OMCI_RES_SUCCESS && pst.cfg.veip_entity_id == 0x0701u;
+		pon_put_be16(&payload[0], 0x0400u); /* ME 277 Attr 6 related_port */
+		req_len = build_ext_req(req, tcid++, OMCI_MT_GET, ME_PRIO_Q, 0x0020u, payload, 2);
+		bool hg_pq = omci_process_frame(&pst, req, req_len, resp, sizeof(resp), &rlen) &&
+			     resp[10] == OMCI_RES_SUCCESS && pon_get_be32(&resp[17]) == 0x07010000u;
+		omci_destroy(&pst);
+
+		omci_config_defaults(&pcfg);
+		copy_str_safe(pcfg.equipment_id, sizeof(pcfg.equipment_id), "HG5382A3");
+		pcfg.veip_entity_id = 0x0A01u;
+		pcfg.veip_entity_id_explicit = true;
+		omci_init(&pst, &pcfg);
+		pst.skip_sysfs_sync = true;
+		bool hg_ovr = (pst.cfg.veip_entity_id == 0x0A01u);
+		omci_destroy(&pst);
+		ok_hg5382 = hg_veip && hg_pq && hg_ovr;
+
+		e_p1_profiles = ok_fff9_def && ok_ffb2_get && ok_qos && ok_gpon &&
+				ok_xgpon && ok_xgspon && ok_eth_25g && ok_eth_10g &&
+				ok_hg5382 && ok_hwtc;
 	}
 
 	/* 3.7 ME 263 ANI-G MT=18 (1B & Huawei 3B) -> async MT=27 15B 5-TLV + ONU-G [0x55] */
@@ -2148,6 +2661,8 @@ static int run_selftest(struct daemon_ctx *d)
 					   &o_c7_0c, &o_c7_21, &o_churn, &o_dba,
 					   &o_e7, &o_hyb, &o_setok_stall,
 					   &o_fec_aes_llid);
+	bool o_churn10g = oam_selftest_10g_churning();
+	oam_pass = oam_pass && o_churn10g;
 
 	/* 6. Kernel /dev/bcm6856_omci loopback (48B + Extended 0x0B) if present */
 	if (access(d->omci_dev_path, F_OK) == 0 && access(SYSFS_OMCI_LOOPBACK, F_OK) == 0) {
@@ -2231,9 +2746,11 @@ static int run_selftest(struct daemon_ctx *d)
 	bool mock_pass = t_reset && t_onug && t_onu2g && t_upload && t_gem &&
 			 t_loid && t_crc && t_get_ovf && t_tbl_next && t_prio && t_retx;
 	bool ext_pass = e_get_ord && e_up_eof && e_hw280 && e_hw268 &&
-			e_me47_79 && e_me272 && e_me171 && e_anig_1b &&
-			e_anig_3b && e_anig_ddm && e_onug_t && e_carrier &&
-			e_pm_mes && e_me287 && e_dp && e_reboot;
+			e_me47_79 && e_me272 && e_me171 && e_me171_norm &&
+			e_me281_12b && e_ds_pq_up && e_fff9_ffb2_up &&
+			e_pm_widths && e_me78_fffb && e_p1_profiles &&
+			e_anig_1b && e_anig_3b && e_anig_ddm && e_onug_t &&
+			e_carrier && e_pm_mes && e_me287 && e_dp && e_reboot;
 	bool overall = cr.passed && mock_pass && ext_pass && me332_pass && oam_pass &&
 		       (!lb_exec || lb_pass) && (!oam_lb_exec || oam_lb_pass);
 
@@ -2277,6 +2794,13 @@ static int run_selftest(struct daemon_ctx *d)
 	       "    \"me47_auto_me79\": %s,\n"
 	       "    \"me272_gal_eth\": %s,\n"
 	       "    \"me171_table_ops\": %s,\n"
+	       "    \"me171_default_norm\": %s,\n"
+	       "    \"me281_12b_24b\": %s,\n"
+	       "    \"ds_pq_in_upload\": %s,\n"
+	       "    \"fff9_ffb2_in_upload\": %s,\n"
+	       "    \"pm_me_widths_and_upload\": %s,\n"
+	       "    \"me78_and_fffb_crud\": %s,\n"
+	       "    \"p1_board_and_pon_profiles\": %s,\n"
 	       "    \"ani_g_test_1b\": %s,\n"
 	       "    \"ani_g_test_huawei_3b\": %s,\n"
 	       "    \"ani_g_live_ddm_get\": %s,\n"
@@ -2318,7 +2842,8 @@ static int run_selftest(struct daemon_ctx *d)
 	       "    \"huawei_e7_auth\": %s,\n"
 	       "    \"huawei_hybrid_set\": %s,\n"
 	       "    \"ctc_setok_and_loid_stall\": %s,\n"
-	       "    \"fec_aes128_multi_llid\": %s\n"
+	       "    \"fec_aes128_multi_llid\": %s,\n"
+	       "    \"churning_10g_9b\": %s\n"
 	       "  },\n"
 	       "  \"kernel_loopback\": {\n"
 	       "    \"executed\": %s,\n"
@@ -2367,6 +2892,13 @@ static int run_selftest(struct daemon_ctx *d)
 	       e_me47_79 ? "true" : "false",
 	       e_me272 ? "true" : "false",
 	       e_me171 ? "true" : "false",
+	       e_me171_norm ? "true" : "false",
+	       e_me281_12b ? "true" : "false",
+	       e_ds_pq_up ? "true" : "false",
+	       e_fff9_ffb2_up ? "true" : "false",
+	       e_pm_widths ? "true" : "false",
+	       e_me78_fffb ? "true" : "false",
+	       e_p1_profiles ? "true" : "false",
 	       e_anig_1b ? "true" : "false",
 	       e_anig_3b ? "true" : "false",
 	       e_anig_ddm ? "true" : "false",
@@ -2405,6 +2937,7 @@ static int run_selftest(struct daemon_ctx *d)
 	       o_hyb ? "true" : "false",
 	       o_setok_stall ? "true" : "false",
 	       o_fec_aes_llid ? "true" : "false",
+	       o_churn10g ? "true" : "false",
 	       lb_exec ? "true" : "false",
 	       lb_pass ? "true" : "false",
 	       lb_exec ? "false" : "true",
@@ -2907,6 +3440,7 @@ int main(int argc, char **argv)
 		}
 	}
 
+	omci_apply_board_defaults(&cfg);
 	omci_init(&d.omci, &cfg);
 	oam_init(&d.oam, &cfg, &d.omci.ddm);
 	if (!selftest) {

@@ -302,18 +302,37 @@ bcm6856_pon_bob_optical_class(const struct bcm6856_pon_dev *pon)
 	}
 
 	/*
-	 * Authoritative optical wavelength from verified FiberHome `fiberhomebdbob`
-	 * SFF-8472 A0h table (e.g. HG5382A3 GN28L95 / UX3361 / GN25L96 are all
-	 * 1310 nm 2.5G GPON/1G EPON optics even when using a Semtech 28L95 chip!).
+	 * Authoritative optical class for FiberHome `fiberhomebdbob` BOSA:
+	 * derive from the actual BOSA transceiver IC (UX3361/UX3363 and
+	 * GN28L95/96/98 are 10G XG-PON1/10G-EPON Asym 1577/1270 nm optics;
+	 * UX3320/3320C and GN25L95/96/99 are 2.5G GPON/1G EPON 1490/1310 nm),
+	 * never from FiberHome's dummy A0h template wavelength.
 	 */
-	if (pon->bob.cal.fmt == BCM6856_CAL_FMT_FH_BINARY &&
-	    pon->bob.cal.fh_wavelength_nm) {
-		if (pon->bob.cal.fh_wavelength_nm >= 1290U &&
-		    pon->bob.cal.fh_wavelength_nm <= 1330U)
-			return BCM6856_BOB_OPT_2P5G_1490_1310;
-		if (pon->bob.cal.fh_wavelength_nm >= 1250U &&
-		    pon->bob.cal.fh_wavelength_nm <= 1285U)
+	if (pon->bob.cal.fmt == BCM6856_CAL_FMT_FH_BINARY) {
+		u8 cid = pon->bob.fh_active_chip_id ?
+			 pon->bob.fh_active_chip_id : pon->bob.cal.fh_chip_id;
+
+		switch (cid) {
+		case FH_BOB_CHIP_UX3361:
+		case FH_BOB_CHIP_GN28L95:
+		case FH_BOB_CHIP_GN28L96:
+		case FH_BOB_CHIP_GN28L98:
 			return BCM6856_BOB_OPT_10G_ASYM_1577_1270;
+		case FH_BOB_CHIP_UX3320:
+		case FH_BOB_CHIP_UX3320C:
+		case FH_BOB_CHIP_GN25L95:
+		case FH_BOB_CHIP_GN25L96:
+		case FH_BOB_CHIP_GN25L99:
+			return BCM6856_BOB_OPT_2P5G_1490_1310;
+		default:
+			if (pon->bob.cal.fh_wavelength_nm >= 1250U &&
+			    pon->bob.cal.fh_wavelength_nm <= 1285U)
+				return BCM6856_BOB_OPT_10G_ASYM_1577_1270;
+			if (pon->bob.cal.fh_wavelength_nm >= 1290U &&
+			    pon->bob.cal.fh_wavelength_nm <= 1330U)
+				return BCM6856_BOB_OPT_2P5G_1490_1310;
+			break;
+		}
 	}
 
 	chip = pon->factory.bob_chiptype;
@@ -327,12 +346,12 @@ bcm6856_pon_bob_optical_class(const struct bcm6856_pon_dev *pon)
 
 	if (pon_contains_ci(chip, "28L97") || pon_contains_ci(chip, "28L96") ||
 	    pon_contains_ci(chip, "28L95") || pon_contains_ci(chip, "28L") ||
+	    pon_contains_ci(chip, "3361") || pon_contains_ci(chip, "3363") ||
 	    pon_contains_ci(chip, "XXPON") || pon_contains_ci(chip, "XGPON") ||
 	    pon_contains_ci(chip, "NGPON") || pon_contains_ci(chip, "10G"))
 		return BCM6856_BOB_OPT_10G_ASYM_1577_1270;
 
 	if (pon_contains_ci(chip, "25L") || pon_contains_ci(chip, "3320") ||
-	    pon_contains_ci(chip, "3361") || pon_contains_ci(chip, "3363") ||
 	    pon_contains_ci(chip, "7570") || pon_contains_ci(chip, "5177") ||
 	    pon_contains_ci(chip, "GPON") || pon_contains_ci(chip, "EPON") ||
 	    pon_contains_ci(chip, "2G5") || pon_contains_ci(chip, "2.5G") ||
@@ -3807,7 +3826,8 @@ static ssize_t datapath_ctl_store(struct kobject *kobj,
 		if (mode == 3U) {
 			size_t hlen = strlen(hex_str);
 
-			if (nfields < 4 || (hlen != 6 && hlen != 32) ||
+			if (nfields < 4 ||
+			    (hlen != 6 && hlen != 18 && hlen != 32) ||
 			    !pon_is_all_hex(hex_str, hlen) ||
 			    pon_decode_hex_bytes(hex_str, hlen, key)) {
 				ret = -EINVAL;
@@ -4110,6 +4130,7 @@ static ssize_t optical_show(struct kobject *kobj,
 		       "status_reg=0x%02x\n"
 		       "los_gpio=%u\n"
 		       "i2c_rx_los=%u\n"
+		       "tx_fault_gpio=%u\n"
 		       "tx_power_gpio=%u\n"
 		       "laser_oe=%u\n"
 		       "laser_tx_enabled=%u\n"
@@ -4150,6 +4171,7 @@ static ssize_t optical_show(struct kobject *kobj,
 		       b->status_reg,
 		       b->los_gpio ? 1U : 0U,
 		       b->rx_los_i2c ? 1U : 0U,
+		       b->tx_fault_gpio ? 1U : 0U,
 		       b->tx_power_gpio_val ? 1U : 0U,
 		       b->laser_oe ? 1U : 0U,
 		       b->laser_tx_enabled ? 1U : 0U,
@@ -4667,14 +4689,14 @@ static ssize_t mac_status_show(struct kobject *kobj,
 			u32 off;
 
 			n += sysfs_emit_at(buf, n, "epn_lo:");
-			for (off = 0x000U; off < 0x260U && n < PAGE_SIZE - 256; off += 4U) {
+			for (off = 0x000U; off < 0x320U && n < PAGE_SIZE - 512; off += 4U) {
 				u32 v = readl(pon->epon_top + 0x1000U + off);
 
 				if (v)
 					n += sysfs_emit_at(buf, n, " %03x=%x", off, v);
 			}
 			n += sysfs_emit_at(buf, n, "\nepn_hi:");
-			for (off = 0x400U; off < 0x740U && n < PAGE_SIZE - 256; off += 4U) {
+			for (off = 0x400U; off < 0x740U && n < PAGE_SIZE - 512; off += 4U) {
 				u32 v = readl(pon->epon_top + 0x1000U + off);
 
 				if (v)
@@ -4698,21 +4720,69 @@ static ssize_t mac_status_show(struct kobject *kobj,
 				n += sysfs_emit_at(buf, n, "\n");
 			}
 		}
-		{
+		if (pon->soc && pon->soc->soc_id == BCM685XX_PON_SOC_6858) {
 			void __iomem *txw = ioremap(0x80170000ULL, 0x800U);
-			void __iomem *c1 = ioremap(0x82204000ULL, 0x1000U);
+			void __iomem *c1 = ioremap(0x82220000ULL, 0x1000U);
 
 			if (txw) {
-				u32 off;
+				u32 off, a;
+				u32 pd_e0, pd_e1, sts_e0, sts_e1;
 
 				n += sysfs_emit_at(buf, n, "txw_dbg:");
-				for (off = 0x700U; off < 0x790U && n < PAGE_SIZE - 128; off += 4U) {
+				for (off = 0x700U; off < 0x73cU && n < PAGE_SIZE - 256; off += 4U) {
 					u32 v = readl(txw + off);
 
 					if (v)
 						n += sysfs_emit_at(buf, n, " %03x=%x", off, v);
 				}
-				n += sysfs_emit_at(buf, n, "\n");
+				writel(0U, txw + 0x744U);
+				writel(BIT(2), txw + 0x740U);
+				pd_e0 = readl(txw + 0x748U);
+				writel(1U, txw + 0x744U);
+				writel(BIT(2), txw + 0x740U);
+				pd_e1 = readl(txw + 0x748U);
+				writel(0U, txw + 0x744U);
+				writel(BIT(22), txw + 0x740U);
+				sts_e0 = readl(txw + 0x748U);
+				writel(1U, txw + 0x744U);
+				writel(BIT(22), txw + 0x740U);
+				sts_e1 = readl(txw + 0x748U);
+				n += sysfs_emit_at(buf, n,
+						   "\ntxw_fifo: pd_e=%x/%x sts_e=%x/%x sts:",
+						   pd_e0, pd_e1, sts_e0, sts_e1);
+				for (a = 0; a < 4U; a++) {
+					writel(a, txw + 0x744U);
+					writel(BIT(20), txw + 0x740U);
+					n += sysfs_emit_at(buf, n, " %08x",
+							   readl(txw + 0x748U));
+				}
+				n += sysfs_emit_at(buf, n, " pd:");
+				for (a = 0; a < 4U; a++) {
+					writel(a, txw + 0x744U);
+					writel(BIT(0), txw + 0x740U);
+					n += sysfs_emit_at(buf, n, " %08x",
+							   readl(txw + 0x748U));
+				}
+				n += sysfs_emit_at(buf, n, " req:");
+				for (a = 0; a < 4U; a++) {
+					writel(a, txw + 0x744U);
+					writel(BIT(28), txw + 0x740U);
+					n += sysfs_emit_at(buf, n, " %08x",
+							   readl(txw + 0x748U));
+				}
+				n += sysfs_emit_at(buf, n, " dbg:");
+				for (off = 0x750U; off < 0x790U; off += 4U) {
+					u32 v = readl(txw + off);
+
+					if (v)
+						n += sysfs_emit_at(buf, n, " %03x=%x", off, v);
+				}
+				n += sysfs_emit_at(buf, n, "\ntxw_cfg: mac=%x bb1=%x bb2=%x ddr=%x dma=%x sdma=%x epn=%x f2p=%x pd0=%x/%x\n",
+						   readl(txw + 0x000U), readl(txw + 0x004U),
+						   readl(txw + 0x008U), readl(txw + 0x00cU),
+						   readl(txw + 0x020U), readl(txw + 0x024U),
+						   readl(txw + 0x350U), readl(txw + 0x354U),
+						   readl(txw + 0x100U), readl(txw + 0x150U));
 				iounmap(txw);
 			}
 			if (c1) {
@@ -5135,7 +5205,1972 @@ static ssize_t session_omci_ik_show(struct kobject *kobj,
 static struct kobj_attribute attr_session_omci_ik =
 	__ATTR(session_omci_ik, 0400, session_omci_ik_show, NULL);
 
+static u32 g_c1_emit_pc;
+
+static ssize_t tx_probe_store(struct kobject *kobj, struct kobj_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct bcm6856_pon_dev *pon = g_pon_dev;
+	u32 mode = 0;
+	void __iomem *c1_regs, *c1_inst, *c1_pred, *txw;
+	u32 w4, w5, w6, w7, pc, g, b;
+
+	if (!pon || !pon->soc || pon->soc->soc_id != BCM685XX_PON_SOC_6858)
+		return -EOPNOTSUPP;
+	if (kstrtou32(buf, 0, &mode) || mode > 24U)
+		return -EINVAL;
+
+	if (mode == 24U) {
+		static const u8 dummy60[60] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x88, 0x08, 0x00, 0x04,
+		};
+		static const u8 dummy128[128] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x08, 0x00, 0x45, 0x00,
+		};
+		/* Binary-search EXACT trigger of deq=2 between bit6_epon and ae_7b_dump! */
+		static const struct {
+			const char *name;
+			u32 ctl0, spare, xif_ctl, xif_mm, xtx_mm, pmctx_b0, en_gnt, drop_d, tq, plen;
+		} cases[] = {
+			{ "t0_base_b6",   0x60001173U, 1, 0x000050ffU, 0, 0, 0, 1, 0,          0, 60  },
+			{ "t1_add_b3",    0x6000117bU, 1, 0x000050ffU, 0, 0, 0, 1, 0,          0, 60  },
+			{ "t2_clr_b12",   0x60000173U, 1, 0x000050ffU, 0, 0, 0, 1, 0,          0, 60  },
+			{ "t3_spare2",    0x60001173U, 2, 0x000050ffU, 0, 0, 0, 1, 0,          0, 60  },
+			{ "t4_xifmm2",    0x60001173U, 1, 0x000050ffU, 2, 0, 0, 1, 0,          0, 60  },
+			{ "t5_xifp2p",    0x60001173U, 1, 0x000250ffU, 0, 0, 0, 1, 0,          0, 60  },
+			{ "t6_xtxmm2",    0x60001173U, 1, 0x000050ffU, 0, 2, 0, 1, 0,          0, 60  },
+			{ "t7_xif_xtx2",  0x60001173U, 1, 0x000050ffU, 2, 2, 0, 1, 0,          0, 60  },
+			{ "t8_engnt0",    0x60001173U, 1, 0x000050ffU, 2, 2, 0, 0, 0,          0, 60  },
+			{ "t9_ae_full",   0x6000017bU, 2, 0x000250ffU, 2, 2, 1, 0, 0xffffffffU,0, 60  },
+			{ "t10_ae_b6_0",  0x6000013bU, 2, 0x000250ffU, 2, 2, 1, 0, 0xffffffffU,0, 60  },
+			{ "t11_q1_128",   0x60001133U, 1, 0x000050ffU, 0, 0, 0, 3, 0,          1, 128 },
+		};
+		void __iomem *epn = pon ? pon->epon_top : NULL;
+		void __iomem *c1m = ioremap(0x82220000ULL, 0x1000U);
+		u32 a, i, k, sel, orig_rst, orig_ctl;
+
+		txw = ioremap(0x80170000ULL, 0x800U);
+		if (!txw || !epn || !c1m) {
+			if (txw) iounmap(txw);
+			if (c1m) iounmap(c1m);
+			return -ENODEV;
+		}
+		orig_rst = readl(epn + 0x004U);
+		orig_ctl = readl(epn + 0x010U);
+
+		/* Clean cold reset */
+		writel(0U, epn + 0x000U);
+		writel(0U, epn + 0x004U);
+		wmb();
+		msleep(5);
+		writel(orig_ctl, epn + 0x010U);
+		writel(orig_rst, epn + 0x004U);
+		wmb();
+		msleep(20);
+
+		writel(0x00004080U, epn + 0x2800U);
+		msleep(5);
+		writel(0x000050ffU, epn + 0x2800U);
+		writel(10000U, epn + 0x2868U);
+		writel(0x40U, epn + 0x285cU);
+		writel(0x40U, epn + 0x2860U);
+		writel(0x00017ffeU, epn + 0x28c0U);
+		writel(0x00017fffU, epn + 0x293cU);
+		writel(1U, epn + 0x3000U);
+		msleep(5);
+		writel(0x95U, epn + 0x300cU);
+		writel(0x13U, epn + 0x3010U);
+		writel(0x00000002U, epn + 0x3800U);
+		msleep(5);
+		writel(0x00004073U, epn + 0x3800U);
+		writel(0x00190000U, epn + 0x3844U);
+		writel(0xffffffffU, epn + 0x3804U);
+
+		writel(0U, epn + 0x1008U);
+		writel(0U, epn + 0x100cU);
+		writel(0U, epn + 0x1010U);
+		writel(3U, epn + 0x1014U);
+		writel(0xffdf0020U, epn + 0x101cU);
+		writel(100U, epn + 0x1024U);
+		writel(0xffffffffU, epn + 0x1028U);
+		writel(0xffffffffU, epn + 0x102cU);
+		writel(0xffffffffU, epn + 0x1048U);
+		writel(0U, epn + 0x104cU);
+		writel(0xffffffffU, epn + 0x1054U);
+		writel(84U, epn + 0x1058U);
+		writel(0xffffffffU, epn + 0x105cU);
+		writel(20000U, epn + 0x10e4U);
+		writel(10000U, epn + 0x10e8U);
+		writel(0x00620062U, epn + 0x10ecU);
+		writel(1023U, epn + 0x10f4U);
+		writel(1000U, epn + 0x10f8U);
+		writel(64U, epn + 0x10fcU);
+		writel(0x00440044U, epn + 0x1100U);
+		writel(3816U, epn + 0x1104U);
+		writel(2U, epn + 0x1108U);
+		writel(300U, epn + 0x110cU);
+		writel(0U, epn + 0x111cU);
+		writel(0U, epn + 0x1120U);
+		writel(0x62U, epn + 0x1124U);
+		writel(0x400U, epn + 0x1130U);
+		writel(0x140d0d0aU, epn + 0x1138U);
+		for (i = 0; i < 32U; i++) {
+			writel(i < 2U ? 0x00004000U : 0U, epn + 0x1144U + 4U * i);
+			writel(i, epn + 0x11c4U + 4U * i);
+			writel(i < 2U ? (((i * 64U + 63U) << 16) | (i * 64U)) : 0U,
+			       epn + 0x15acU + 4U * i);
+			writel(i < 2U ? 2621U : 0U, epn + 0x1638U + 4U * i);
+		}
+		writel(4U, txw + 0x000U);
+		writel(0U, txw + 0x044U);
+		writel(0U, txw + 0x0b8U);
+		writel(0x12121212U, txw + 0x200U);
+		writel(1U, txw + 0x300U);
+		writel(1U, txw + 0x304U);
+		writel(8U, txw + 0x350U);
+
+		for (i = 0; i < ARRAY_SIZE(cases); i++) {
+			u32 sva, uva, l1s, l1u, l2e, deq, pde, req;
+			u32 pmctx = readl(epn + 0x2958U);
+
+			writel(0U, epn + 0x1008U);
+			writel(0U, epn + 0x104cU);
+			writel(0xffffffffU, epn + 0x1028U);
+			writel(0xffffffffU, epn + 0x102cU);
+			writel(0xffffffffU, epn + 0x1048U);
+			writel(0x7fffU, txw + 0x0b0U);
+			wmb();
+			udelay(10);
+
+			writel(cases[i].ctl0, epn + 0x1000U);
+			writel(0x00060006U, epn + 0x1004U);
+			writel(cases[i].drop_d, epn + 0x100cU);
+			writel(cases[i].spare, epn + 0x16c4U);
+			writel(cases[i].xif_ctl, epn + 0x2800U);
+			writel(cases[i].xif_mm, epn + 0x2954U);
+			writel(cases[i].pmctx_b0 ? (pmctx | 1U) : (pmctx & ~1U),
+			       epn + 0x2958U);
+			writel(cases[i].xtx_mm, epn + 0x3848U);
+			wmb();
+			udelay(10);
+
+			writel(0U, txw + 0x0b0U);
+			writel(0U, epn + 0x1048U);
+			writel(0U, epn + 0x102cU);
+			writel(3U, epn + 0x104cU);
+			udelay(10);
+			writel(0U, epn + 0x1028U);
+			writel(cases[i].en_gnt, epn + 0x1008U);
+			writel(3U, epn + 0x1014U);
+			writeb(0U, c1m + 0x300U);
+			writeb(0U, c1m + 0x308U);
+			writeb(0U, c1m + 0x340U);
+			writeb(0U, c1m + 0x341U);
+			writeb(0U, c1m + 0x370U);
+			writeb(0U, c1m + 0x371U);
+			for (a = 0x700U; a < 0x740U; a += 4U)
+				(void)readl(txw + a);
+			wmb();
+
+			if (cases[i].plen == 128U) {
+				(void)bcm6856_xrdp_pon_xmit_raw(dummy128, sizeof(dummy128),
+								cases[i].tq, cases[i].tq);
+				(void)bcm6856_xrdp_pon_xmit_raw(dummy128, sizeof(dummy128),
+								cases[i].tq, cases[i].tq);
+			} else {
+				(void)bcm6856_xrdp_pon_xmit_raw(dummy60, sizeof(dummy60),
+								cases[i].tq, cases[i].tq);
+				(void)bcm6856_xrdp_pon_xmit_raw(dummy60, sizeof(dummy60),
+								cases[i].tq, cases[i].tq);
+			}
+			msleep(20);
+
+			writel(cases[i].tq | (cases[i].tq << 5), epn + 0x1030U);
+			sva = readl(epn + 0x1034U);
+			uva = readl(epn + 0x1038U);
+			l1s = readl(epn + 0x1524U);
+			l1u = readl(epn + 0x1528U);
+			l2e = readl(epn + 0x162cU);
+			deq = readl(epn + 0x1284U);
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U);  pde = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(27), txw + 0x740U); req = readl(txw + 0x748U);
+
+			pr_info("tx_probe24[%s] pd=%u sts=%u fl=%u pkt=%u B=%u pde=%x req=%x l1=%x/%x acc=%x/%x l2e=%x deq=%x\n",
+				cases[i].name, readl(txw + 0x704U), readl(txw + 0x710U),
+				readl(txw + 0x724U), readl(txw + 0x734U), readl(txw + 0x73cU),
+				pde, req, l1s, l1u, sva, uva, l2e, deq);
+
+			/* Dump ALL non-zero DP[0..31] on t9_ae_full and DP[3] on t11_q1_128! */
+			if (i == 9U || i == 11U) {
+				u32 base_addr = (i == 11U) ? 64U : 0U;
+
+				for (sel = 0; sel < 32U; sel++) {
+					u32 d[8] = { 0 }, any = 0;
+					u32 naddr = (sel == 1U) ? 8U : 4U;
+
+					for (k = 0; k < naddr; k++) {
+						u32 t, addr = (sel == 3U) ? (base_addr + k) : k;
+
+						for (t = 0; t < 100U && (readl(epn + 0x1260U) & BIT(31)); t++)
+							udelay(2);
+						writel(addr, epn + 0x1264U);
+						writel(BIT(31) | (sel << 4), epn + 0x1260U);
+						for (t = 0; t < 100U && (readl(epn + 0x1260U) & BIT(31)); t++)
+							udelay(2);
+						d[k] = readl(epn + 0x1268U);
+						if (d[k])
+							any = 1;
+					}
+					if (any && (i == 9U || sel == 3U))
+						pr_info("tx_probe24[%s] DP[%u]: %08x %08x %08x %08x | %08x %08x %08x %08x\n",
+							cases[i].name, sel,
+							d[0], d[1], d[2], d[3],
+							d[4], d[5], d[6], d[7]);
+				}
+			}
+		}
+
+		/* Part B: Test EPN_L2S_FLUSH_CONFIG on Q1 (currently holding 2x 128B pkts!) and read sva/deq/req! */
+		{
+			u32 sva, uva, deq, req, pde, fl, pkt, ddrB;
+
+			writel(BIT(31) | 1U, epn + 0x125cU);
+			msleep(10);
+			writel(1U, epn + 0x125cU);
+			msleep(10);
+			writel(1U | (1U << 5), epn + 0x1030U);
+			sva = readl(epn + 0x1034U);
+			uva = readl(epn + 0x1038U);
+			deq = readl(epn + 0x1284U);
+			fl = readl(txw + 0x724U);
+			pkt = readl(txw + 0x734U);
+			ddrB = readl(txw + 0x73cU);
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U);  pde = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(27), txw + 0x740U); req = readl(txw + 0x748U);
+			pr_info("tx_probe24[flush_q1] fl=%u pkt=%u B=%u pde=%x req=%x l2e=%x acc=%x/%x deq=%x\n",
+				fl, pkt, ddrB, pde, req, readl(epn + 0x162cU), sva, uva, deq);
+		}
+
+		/* Restore safe non-AE settings */
+		writel(0U, epn + 0x2954U);
+		writel(0U, epn + 0x3848U);
+		writel(0x000050ffU, epn + 0x2800U);
+		writel(0x60001133U, epn + 0x1000U);
+		writel(0x00060006U, epn + 0x1004U);
+		writel(1U, epn + 0x16c4U);
+		writel(8U, txw + 0x350U);
+
+		iounmap(c1m);
+		iounmap(txw);
+		return count;
+	}
+
+	if (mode == 23U) {
+		static const u8 dummy[60] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x88, 0x08, 0x00, 0x04,
+		};
+		static const struct {
+			const char *name;
+			u32 ctl0, ctl1, spare, ae, shp_en, bcap, mpri, wait_ms;
+		} cases[] = {
+			{ "bit6_epon",    0x60001173U, 0x00060006U, 1, 0, 0, 0x4000,  0x100, 30   },
+			{ "ae_7b_dump",   0x6000017bU, 0x00060006U, 2, 1, 0, 0x4000,  0x100, 30   },
+			{ "rstdef_epon",  0x40800033U, 0x00440006U, 1, 0, 0, 0x4000,  0x100, 1500 },
+			{ "rstdef_ae",    0x4080007bU, 0x00440006U, 2, 1, 0, 0x4000,  0x100, 30   },
+			{ "bit7_svabp",   0x600011b3U, 0x00060006U, 1, 0, 0, 0x4000,  0x100, 1500 },
+			{ "bit21_incnz",  0x60201133U, 0x00060006U, 1, 0, 0, 0x4000,  0x100, 1500 },
+			{ "bit23_tek",    0x60801133U, 0x00060006U, 1, 0, 0, 0x4000,  0x100, 1500 },
+			{ "bit26_mpq",    0x64001133U, 0x00060006U, 1, 0, 0, 0x4000,  0x100, 1500 },
+			{ "ctl1_l1l2",    0x60001133U, 0x00060086U, 1, 0, 0, 0x4000,  0x100, 1500 },
+			{ "ctl1_ctcrpt",  0x60001133U, 0x00060026U, 1, 0, 0, 0x4000,  0x100, 1500 },
+			{ "ctl1_idle",    0x60001133U, 0x00860006U, 1, 0, 0, 0x4000,  0x100, 1500 },
+			{ "shp0_bcapmax", 0x60001133U, 0x00060006U, 1, 0, 1, 0xfffff, 0x000, 1500 },
+		};
+		void __iomem *epn = pon ? pon->epon_top : NULL;
+		void __iomem *rxw = ioremap(0x80172000ULL, 0x200U);
+		void __iomem *c1m = ioremap(0x82220000ULL, 0x1000U);
+		u32 a, i, k, off, orig_rst, orig_ctl;
+
+		txw = ioremap(0x80170000ULL, 0x800U);
+		if (!txw || !rxw || !epn || !c1m) {
+			if (txw) iounmap(txw);
+			if (rxw) iounmap(rxw);
+			if (c1m) iounmap(c1m);
+			return -ENODEV;
+		}
+		orig_rst = readl(epn + 0x004U);
+		orig_ctl = readl(epn + 0x010U);
+
+		/* Part 0: Probe RW masks of key mid/hi EPN regs on BCM68580! */
+		{
+			static const u32 offs[] = {
+				0x144, 0x1c4, 0x244, 0x248, 0x24c, 0x308, 0x30c,
+				0x424, 0x428, 0x524, 0x528, 0x52c, 0x5ac, 0x62c,
+				0x630, 0x634, 0x638, 0x6b8, 0x6c4, 0x6ec, 0x6f8,
+				0x700, 0x704, 0x708,
+			};
+			pr_info("tx_probe23[RW]:");
+			for (i = 0; i < ARRAY_SIZE(offs); i++) {
+				u32 o = offs[i];
+				u32 def = readl(epn + 0x1000U + o);
+				u32 rb;
+
+				writel(0xffffffffU, epn + 0x1000U + o);
+				wmb();
+				rb = readl(epn + 0x1000U + o);
+				writel(def, epn + 0x1000U + o);
+				wmb();
+				pr_cont(" %03x=%x(%x)", o, rb, def);
+			}
+			pr_cont("\n");
+		}
+
+		/* Full clean EPON_TOP cold reset -> 10G/10G Sym bringup (laser OFF!) */
+		writel(0U, epn + 0x000U);
+		writel(0U, epn + 0x004U);
+		wmb();
+		msleep(5);
+		writel(orig_ctl, epn + 0x010U);
+		writel(orig_rst, epn + 0x004U);
+		wmb();
+		msleep(20);
+
+		writel(0x00004080U, epn + 0x2800U);
+		msleep(5);
+		writel(0x000050ffU, epn + 0x2800U);
+		writel(10000U, epn + 0x2868U);
+		writel(0x40U, epn + 0x285cU);
+		writel(0x40U, epn + 0x2860U);
+		writel(0x00017ffeU, epn + 0x28c0U);
+		writel(0x00017fffU, epn + 0x293cU);
+		writel(1U, epn + 0x3000U);
+		msleep(5);
+		writel(0x95U, epn + 0x300cU);
+		writel(0x13U, epn + 0x3010U);
+		writel(0x00000002U, epn + 0x3800U);
+		msleep(5);
+		writel(0x00004073U, epn + 0x3800U);
+		writel(0x00190000U, epn + 0x3844U);
+		writel(0xffffffffU, epn + 0x3804U);
+
+		writel(0U, epn + 0x1008U);
+		writel(0U, epn + 0x100cU);
+		writel(0U, epn + 0x1010U);
+		writel(BIT(0), epn + 0x1014U);
+		writel(0xffdf0020U, epn + 0x101cU);
+		writel(0U, epn + 0x1020U);
+		writel(100U, epn + 0x1024U);
+		writel(0xffffffffU, epn + 0x1028U);
+		writel(0xffffffffU, epn + 0x102cU);
+		writel(0xffffffffU, epn + 0x1048U);
+		writel(0U, epn + 0x104cU);
+		writel(0xffffffffU, epn + 0x1054U);
+		writel(84U, epn + 0x1058U);
+		writel(0xffffffffU, epn + 0x105cU);
+		writel(20000U, epn + 0x10e4U);
+		writel(10000U, epn + 0x10e8U);
+		writel(0x00620062U, epn + 0x10ecU);
+		writel(1023U, epn + 0x10f4U);
+		writel(1000U, epn + 0x10f8U);
+		writel(64U, epn + 0x10fcU);
+		writel(0x00440044U, epn + 0x1100U);
+		writel(3816U, epn + 0x1104U);
+		writel(2U, epn + 0x1108U);
+		writel(300U, epn + 0x110cU);
+		writel(0U, epn + 0x111cU);
+		writel(0U, epn + 0x1120U);
+		writel(0x62U, epn + 0x1124U);
+		writel(0x400U, epn + 0x1130U);
+		writel(0x400U, epn + 0x1134U);
+		writel(0x140d0d0aU, epn + 0x1138U);
+		for (i = 0; i < 32U; i++) {
+			writel(i == 0U ? 0x00004000U : 0U, epn + 0x1144U + 4U * i);
+			writel(i, epn + 0x11c4U + 4U * i);
+			writel(i == 0U ? ((63U << 16) | 0U) : 0U, epn + 0x15acU + 4U * i);
+			writel(i == 0U ? 2621U : 0U, epn + 0x1638U + 4U * i);
+		}
+		writel(4U, txw + 0x000U);
+		writel(0U, txw + 0x044U);
+		writel(0U, txw + 0x0b8U);
+		writel(0x12121212U, txw + 0x200U);
+		writel(1U, txw + 0x300U);
+		writel(1U, txw + 0x304U);
+		writel(8U, txw + 0x350U);
+
+		for (i = 0; i < ARRAY_SIZE(cases); i++) {
+			u32 sva, uva, l1s, l1u, l2e, l2stp, deq, utq, dbg0, dbg1;
+			u32 pde, req, xmpcp, xdata, xbc, rxp0, rxp1;
+			u32 pmctx = readl(epn + 0x2958U);
+
+			writel(0U, epn + 0x1008U);
+			writel(0U, epn + 0x104cU);
+			writel(0xffffffffU, epn + 0x1028U);
+			writel(0xffffffffU, epn + 0x102cU);
+			writel(0xffffffffU, epn + 0x1048U);
+			writel(0x7fffU, txw + 0x0b0U);
+			wmb();
+			udelay(10);
+
+			writel(cases[i].ctl0, epn + 0x1000U);
+			writel(cases[i].ctl1, epn + 0x1004U);
+			writel(cases[i].bcap, epn + 0x1144U);
+			writel(cases[i].mpri, epn + 0x124cU);
+			writel(cases[i].spare, epn + 0x16c4U);
+			if (cases[i].shp_en) {
+				writel(0x7fffffffU, epn + 0x1424U);
+				writel(1U, epn + 0x1428U);
+				writel(1U, epn + 0x152cU);
+			} else {
+				writel(0U, epn + 0x1428U);
+				writel(0U, epn + 0x152cU);
+			}
+			if (cases[i].ae) {
+				writel(0xffffffffU, epn + 0x100cU);
+				writel(0x000250ffU, epn + 0x2800U);
+				writel(2U, epn + 0x2954U);
+				writel(pmctx | 1U, epn + 0x2958U);
+				writel(2U, epn + 0x3848U);
+			} else {
+				writel(0U, epn + 0x100cU);
+				writel(0x000050ffU, epn + 0x2800U);
+				writel(0U, epn + 0x2954U);
+				writel(pmctx & ~1U, epn + 0x2958U);
+				writel(0U, epn + 0x3848U);
+			}
+			for (off = 0x05cU; off <= 0x0dcU; off += 8U)
+				writel(0xffffffffU, epn + 0x1000U + off);
+			wmb();
+			udelay(10);
+
+			writel(0U, txw + 0x0b0U);
+			writel(0U, epn + 0x1048U);
+			writel(0U, epn + 0x102cU);
+			writel(BIT(0), epn + 0x104cU);
+			udelay(10);
+			writel(0U, epn + 0x1028U);
+			writel(cases[i].ae ? 0U : BIT(0), epn + 0x1008U);
+			writel(BIT(0), epn + 0x1014U);
+			writeb(0U, c1m + 0x300U);
+			writeb(0U, c1m + 0x340U);
+			writeb(0U, c1m + 0x370U);
+			for (a = 0x700U; a < 0x740U; a += 4U)
+				(void)readl(txw + a);
+			(void)readl(epn + 0x1288U);
+			(void)readl(epn + 0x2894U);
+			(void)readl(epn + 0x288cU);
+			(void)readl(epn + 0x3858U);
+			rxp0 = readl(rxw + 0x100U);
+			wmb();
+
+			(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+			(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+			msleep(cases[i].wait_ms);
+
+			writel(0U, epn + 0x1030U);
+			sva = readl(epn + 0x1034U);
+			uva = readl(epn + 0x1038U);
+			l1s = readl(epn + 0x1524U);
+			l1u = readl(epn + 0x1528U);
+			l2e = readl(epn + 0x162cU);
+			l2stp = readl(epn + 0x1634U);
+			deq = readl(epn + 0x1284U);
+			utq = readl(epn + 0x1288U);
+			dbg0 = readl(epn + 0x1310U);
+			dbg1 = readl(epn + 0x1314U);
+			xmpcp = readl(epn + 0x2894U);
+			xdata = readl(epn + 0x288cU);
+			xbc = readl(epn + 0x3858U);
+			rxp1 = readl(rxw + 0x100U);
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U);  pde = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(27), txw + 0x740U); req = readl(txw + 0x748U);
+
+			pr_info("tx_probe23[%s] pd=%u sts=%u fl=%u pkt=%u B=%u pde=%x req=%x l1=%x/%x acc=%x/%x l2e=%x stp=%x deq=%x utq=%x dbg=%x/%x mint=%x xif=%u/%u bc=%u rxw=%u\n",
+				cases[i].name, readl(txw + 0x704U), readl(txw + 0x710U),
+				readl(txw + 0x724U), readl(txw + 0x734U), readl(txw + 0x73cU),
+				pde, req, l1s, l1u, sva, uva, l2e, l2stp, deq, utq,
+				dbg0, dbg1, readl(epn + 0x105cU), xmpcp, xdata, xbc, rxp1 - rxp0);
+
+			if (i <= 1U) {
+				pr_info("tx_probe23[%s] INTS:", cases[i].name);
+				for (off = 0x05cU; off <= 0x0dcU; off += 8U) {
+					u32 v = readl(epn + 0x1000U + off);
+
+					if (v)
+						pr_cont(" %03x=%x", off, v);
+				}
+				pr_cont(" 6c0=%x\n", readl(epn + 0x16c0U));
+
+				pr_info("tx_probe23[%s] SWRD:", cases[i].name);
+				for (k = 0; k < 32U; k++) {
+					u32 v;
+
+					writel(0U, txw + 0x744U);
+					writel(BIT(k), txw + 0x740U);
+					v = readl(txw + 0x748U);
+					if (v)
+						pr_cont(" b%u=%x", k, v);
+				}
+				pr_cont("\n");
+
+				pr_info("tx_probe23[%s] XIF_NZ:", cases[i].name);
+				for (off = 0x000U; off < 0x180U; off += 4U) {
+					u32 v = readl(epn + 0x2800U + off);
+
+					if (v && (off < 0x0c0U || off >= 0x140U))
+						pr_cont(" %03x=%x", off, v);
+				}
+				pr_cont("\n");
+
+				pr_info("tx_probe23[%s] XTX_NZ:", cases[i].name);
+				for (off = 0x000U; off < 0x064U; off += 4U) {
+					u32 v = readl(epn + 0x3800U + off);
+
+					if (v)
+						pr_cont(" %03x=%x", off, v);
+				}
+				pr_cont("\n");
+			}
+		}
+
+		/* Restore safe non-AE settings */
+		writel(0U, epn + 0x1020U);
+		writel(0U, epn + 0x2954U);
+		writel(0U, epn + 0x3848U);
+		writel(0x000050ffU, epn + 0x2800U);
+		writel(0x60001133U, epn + 0x1000U);
+		writel(0x00060006U, epn + 0x1004U);
+		writel(1U, epn + 0x16c4U);
+		writel(8U, txw + 0x350U);
+
+		iounmap(rxw);
+		iounmap(c1m);
+		iounmap(txw);
+		return count;
+	}
+
+	if (mode == 22U) {
+		static const u8 dummy[60] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x88, 0x08, 0x00, 0x04,
+		};
+		static const struct {
+			const char *name;
+			u32 epncfg, reg020, blim, ctl0, ctl1, spare, ae, en_all, wait_ms;
+		} cases[] = {
+			{ "epn8_disc",     0x8, 0x0,        2621,    0x60001133U, 0x00060006U, 1, 0, 0, 1500 },
+			{ "r020_1_disc",   0x8, 0x1,        2621,    0x60001133U, 0x00060006U, 1, 0, 0, 1500 },
+			{ "r020_ff_disc",  0x8, 0xffffffffU,2621,    0x60001133U, 0x00060006U, 1, 0, 0, 1500 },
+			{ "epncfg_0",      0x0, 0x0,        2621,    0x60001133U, 0x00060006U, 1, 0, 0, 30   },
+			{ "epncfg_4",      0x4, 0x0,        2621,    0x60001133U, 0x00060006U, 1, 0, 0, 30   },
+			{ "epncfg_a",      0xa, 0x0,        2621,    0x60001133U, 0x00060006U, 1, 0, 0, 30   },
+			{ "epncfg_c",      0xc, 0x0,        2621,    0x60001133U, 0x00060006U, 1, 0, 0, 30   },
+			{ "blim_0",        0x8, 0x0,        0,       0x60001133U, 0x00060006U, 1, 0, 0, 30   },
+			{ "blim_max",      0x8, 0x0,        0x3ffffU,0x60001133U, 0x00060006U, 1, 0, 0, 30   },
+			{ "ae_7b_epn8",    0x8, 0x0,        2621,    0x6000017bU, 0x00060006U, 2, 1, 0, 30   },
+			{ "ae_3b_epn8",    0x8, 0x0,        2621,    0x6000013bU, 0x00060006U, 2, 1, 0, 30   },
+			{ "ae_7b_r020ff",  0x8, 0xffffffffU,2621,    0x6000017bU, 0x00060006U, 2, 1, 0, 30   },
+			{ "ae_7b_epna",    0xa, 0x0,        2621,    0x6000017bU, 0x00060006U, 2, 1, 0, 30   },
+			{ "en_all_disc",   0x8, 0x0,        2621,    0x60001133U, 0x00060006U, 1, 0, 1, 1500 },
+		};
+		void __iomem *epn = pon ? pon->epon_top : NULL;
+		void __iomem *c1m = ioremap(0x82220000ULL, 0x1000U);
+		u32 a, i, k, orig_rst, orig_ctl;
+
+		txw = ioremap(0x80170000ULL, 0x800U);
+		if (!txw || !epn || !c1m) {
+			if (txw) iounmap(txw);
+			if (c1m) iounmap(c1m);
+			return -ENODEV;
+		}
+		orig_rst = readl(epn + 0x004U);
+		orig_ctl = readl(epn + 0x010U);
+
+		/* Full clean EPON_TOP cold reset -> 10G/10G Sym bringup (laser OFF!) */
+		writel(0U, epn + 0x000U);
+		writel(0U, epn + 0x004U);
+		wmb();
+		msleep(5);
+		writel(orig_ctl, epn + 0x010U);
+		writel(orig_rst, epn + 0x004U);
+		wmb();
+		msleep(20);
+
+		/* Init XIF + XPCSRX + XPCSTX (laser strictly OFF: ENLSRALWAYS=0) */
+		writel(0x00004080U, epn + 0x2800U);
+		msleep(5);
+		writel(0x000050ffU, epn + 0x2800U);
+		writel(10000U, epn + 0x2868U);
+		writel(0x40U, epn + 0x285cU);
+		writel(0x40U, epn + 0x2860U);
+		writel(0x00017ffeU, epn + 0x28c0U);
+		writel(0x00017fffU, epn + 0x293cU);
+		writel(1U, epn + 0x3000U);
+		msleep(5);
+		writel(0x95U, epn + 0x300cU);
+		writel(0x13U, epn + 0x3010U);
+		writel(0x00000002U, epn + 0x3800U);
+		msleep(5);
+		writel(0x00004073U, epn + 0x3800U);
+		writel(0x00190000U, epn + 0x3844U);
+		writel(0xffffffffU, epn + 0x3804U);
+
+		/* Exact BCM68580-offset EPN init (hold ALL 3 resets high while programming!) */
+		writel(0x60001133U, epn + 0x1000U);
+		writel(0x00060006U, epn + 0x1004U);
+		writel(0U, epn + 0x1008U);          /* ENABLE_GRANTS = 0 */
+		writel(0U, epn + 0x100cU);          /* DROP_DISC_GATES = 0 */
+		writel(0U, epn + 0x1010U);          /* DIS_FCS_CHK = 0 */
+		writel(BIT(0), epn + 0x1014U);      /* PASS_GATES = 1 */
+		writel(0xffdf0020U, epn + 0x101cU); /* DISCOVERY_FILTER = 10G */
+		writel(0U, epn + 0x1020U);          /* 68580 extra reg 0x020 = 0! */
+		writel(100U, epn + 0x1024U);        /* 68580 MINIMUM_GRANT_SETUP = 100! */
+		writel(0xffffffffU, epn + 0x1028U); /* 68580 RESET_GNT_FIFO */
+		writel(0xffffffffU, epn + 0x102cU); /* 68580 RESET_L1_ACCUMULATOR */
+		writel(0xffffffffU, epn + 0x1048U); /* 68580 RESET_L2_RPT_FIFO */
+		writel(0U, epn + 0x104cU);          /* 68580 ENABLE_UPSTREAM = 0 */
+		writel(0xffffffffU, epn + 0x1054U); /* 68580 ENABLE_UPSTREAM_FEC */
+		writel(84U, epn + 0x1058U);         /* 68580 REPORT_BYTE_LENGTH */
+		writel(0xffffffffU, epn + 0x105cU); /* 68580 MAIN_INT_STATUS */
+		writel(20000U, epn + 0x10e4U);      /* MAX_GNT_SIZE */
+		writel(10000U, epn + 0x10e8U);      /* MAX_FRAME_SIZE */
+		writel(0x00620062U, epn + 0x10ecU); /* GRANT_OVR_HD */
+		writel(1023U, epn + 0x10f4U);       /* DN_RD_GNT_MARGIN */
+		writel(1000U, epn + 0x10f8U);       /* GNT_TIME_START_DELTA */
+		writel(64U, epn + 0x10fcU);         /* TIME_STAMP_DIFF */
+		writel(0x00440044U, epn + 0x1100U); /* UP_TIME_STAMP_OFF */
+		writel(3816U, epn + 0x1104U);       /* GNT_INTERVAL */
+		writel(2U, epn + 0x1108U);          /* DN_GNT_MISALIGN_THR */
+		writel(300U, epn + 0x110cU);        /* DN_GNT_MISALIGN_PAUSE */
+		writel(0U, epn + 0x111cU);          /* AES_CFG_0 */
+		writel(0U, epn + 0x1120U);          /* AES_CFG_1 */
+		writel(0x62U, epn + 0x1124U);       /* DISC_GRANT_OVR_HD */
+		writel(0x400U, epn + 0x1130U);      /* DN_DISCOVERY_SIZE */
+		writel(0x400U, epn + 0x1134U);      /* 68580 extra 0x134 */
+		writel(0x140d0d0aU, epn + 0x1138U); /* FEC_IPG_LENGTH */
+		for (i = 0; i < 32U; i++) {
+			writel(i == 0U ? 0x00004000U : 0U, epn + 0x1144U + 4U * i);
+			writel(i, epn + 0x11c4U + 4U * i);
+			writel(i == 0U ? ((63U << 16) | 0U) : 0U, epn + 0x15acU + 4U * i);
+			writel(i == 0U ? 2621U : 0U, epn + 0x1638U + 4U * i);
+		}
+		writel(1U, epn + 0x16c4U);          /* SPARE_CTL */
+		wmb();
+		udelay(10);
+
+		/* Align BBH_TX_WAN common regs */
+		writel(4U, txw + 0x000U);
+		writel(0U, txw + 0x044U);
+		writel(0U, txw + 0x0b8U);
+		writel(0x12121212U, txw + 0x200U);
+		writel(1U, txw + 0x300U);
+		writel(1U, txw + 0x304U);
+
+		for (i = 0; i < ARRAY_SIZE(cases); i++) {
+			u32 sva, uva, l1s, l1u, l2e, deq, utq, s0, s1, s4;
+			u32 xmpcp, xdata, xbc, pde, ste, stsv, req, mactx, bpmf;
+			u32 cnt[16];
+			u32 xif_ctl = 0x000050ffU;
+			u32 pmctx = readl(epn + 0x2958U);
+
+			/* Hold resets */
+			writel(0U, epn + 0x1008U);
+			writel(0U, epn + 0x104cU);
+			writel(0xffffffffU, epn + 0x1028U);
+			writel(0xffffffffU, epn + 0x102cU);
+			writel(0xffffffffU, epn + 0x1048U);
+			writel(0x7fffU, txw + 0x0b0U);
+			wmb();
+			udelay(10);
+
+			writel(cases[i].epncfg, txw + 0x350U);
+			writel(cases[i].reg020, epn + 0x1020U);
+			writel(cases[i].blim, epn + 0x1638U);
+			writel(cases[i].ctl0, epn + 0x1000U);
+			writel(cases[i].ctl1, epn + 0x1004U);
+			writel(cases[i].spare, epn + 0x16c4U);
+			if (cases[i].ae) {
+				writel(0xffffffffU, epn + 0x100cU);
+				writel(xif_ctl | BIT(17), epn + 0x2800U);
+				writel(2U, epn + 0x2954U);
+				writel(pmctx | 1U, epn + 0x2958U);
+				writel(2U, epn + 0x3848U);
+			} else {
+				writel(0U, epn + 0x100cU);
+				writel(xif_ctl, epn + 0x2800U);
+				writel(0U, epn + 0x2954U);
+				writel(pmctx & ~1U, epn + 0x2958U);
+				writel(0U, epn + 0x3848U);
+			}
+			wmb();
+			udelay(10);
+
+			/* Release BBH_TX + EPN L2 -> L1 -> UP -> GNT in exact stock order */
+			writel(0U, txw + 0x0b0U);
+			writel(0U, epn + 0x1048U);
+			writel(0U, epn + 0x102cU);
+			writel(cases[i].en_all ? 0xffffffffU : BIT(0), epn + 0x104cU);
+			udelay(10);
+			writel(0U, epn + 0x1028U);
+			writel(cases[i].ae ? 0U : (cases[i].en_all ? 0xffffffffU : BIT(0)),
+			       epn + 0x1008U);
+			writel(cases[i].en_all ? 0xffffffffU : BIT(0), epn + 0x1014U);
+			writeb(0U, c1m + 0x300U);
+			writeb(0U, c1m + 0x340U);
+			writeb(0U, c1m + 0x370U);
+			for (a = 0x700U; a < 0x740U; a += 4U)
+				(void)readl(txw + a);
+			(void)readl(epn + 0x1288U);
+			(void)readl(epn + 0x2894U);
+			(void)readl(epn + 0x288cU);
+			(void)readl(epn + 0x3858U);
+			wmb();
+
+			(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+			(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+			msleep(cases[i].wait_ms);
+
+			for (a = 0; a < 16U; a++)
+				cnt[a] = readl(txw + 0x700U + 4U * a);
+			writel(0U, epn + 0x1030U); /* 68580 L1_ACCUMULATOR_SEL = 0 */
+			sva = readl(epn + 0x1034U); /* 68580 L1_SVA_BYTES */
+			uva = readl(epn + 0x1038U); /* 68580 L1_UVA_BYTES */
+			l1s = readl(epn + 0x1524U);
+			l1u = readl(epn + 0x1528U);
+			l2e = readl(epn + 0x162cU);
+			deq = readl(epn + 0x1284U);
+			utq = readl(epn + 0x1288U);
+			writel(0U << 16, epn + 0x1318U); s0 = readl(epn + 0x1318U) & 0x7fffU;
+			writel(1U << 16, epn + 0x1318U); s1 = readl(epn + 0x1318U) & 0x7fffU;
+			writel(4U << 16, epn + 0x1318U); s4 = readl(epn + 0x1318U) & 0x7fffU;
+			xmpcp = readl(epn + 0x2894U);
+			xdata = readl(epn + 0x288cU);
+			xbc = readl(epn + 0x3858U);
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U);  pde = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(21), txw + 0x740U); ste = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(20), txw + 0x740U); stsv = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(27), txw + 0x740U); req = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(31), txw + 0x740U); mactx = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(18), txw + 0x740U); bpmf = readl(txw + 0x748U);
+
+			pr_info("tx_probe22[%s] pd=%u/%u/%u sts=%u/%u fl=%u/%u/%u pkt=%u/%u B=%u/%u pde=%x req=%x mtx=%x l1=%x/%x acc=%x/%x l2e=%x ptr=%u/%u/%u deq=%x utq=%x xif=%u/%u bc=%u\n",
+				cases[i].name,
+				cnt[0], cnt[1], cnt[2], cnt[4], cnt[5],
+				cnt[9], cnt[10], cnt[11], cnt[12], cnt[13], cnt[14], cnt[15],
+				pde, req, mactx, l1s, l1u, sva, uva, l2e, s0, s1, s4, deq, utq,
+				xmpcp, xdata, xbc);
+
+			/* On first case & epncfg_4 & epncfg_a, dump TRUE DPORT (BIT(31)!) + L1_ACC sweep */
+			if (i == 0U || i == 4U || i == 5U) {
+				u32 sel, nonzero_acc = 0;
+
+				for (sel = 0; sel < 16U; sel++) {
+					u32 d[4] = { 0 };
+
+					for (k = 0; k < 4U; k++) {
+						u32 t;
+
+						for (t = 0; t < 100U && (readl(epn + 0x1260U) & BIT(31)); t++)
+							udelay(2);
+						writel(k, epn + 0x1264U);
+						writel(BIT(31) | (sel << 4), epn + 0x1260U);
+						for (t = 0; t < 100U && (readl(epn + 0x1260U) & BIT(31)); t++)
+							udelay(2);
+						d[k] = readl(epn + 0x1268U);
+					}
+					if (d[0] || d[1] || d[2] || d[3])
+						pr_info("tx_probe22[%s] DP[%u]: %08x %08x %08x %08x\n",
+							cases[i].name, sel, d[0], d[1], d[2], d[3]);
+				}
+				for (sel = 0; sel < 1024U; sel++) {
+					u32 sv, uv;
+
+					writel(sel, epn + 0x1030U);
+					sv = readl(epn + 0x1034U);
+					uv = readl(epn + 0x1038U);
+					if ((sv || uv) && nonzero_acc < 8U) {
+						pr_info("tx_probe22[%s] ACC[sel=%x]: sva=%x uva=%x\n",
+							cases[i].name, sel, sv, uv);
+						nonzero_acc++;
+					}
+				}
+				pr_info("tx_probe22[%s] EXTRA: ste=%x stsv=%x bpmf=%x 05c=%x 0a8=%x 0d0=%x 0d8=%x upfb=%x pmctx=%x\n",
+					cases[i].name, ste, stsv, bpmf,
+					readl(epn + 0x105cU), readl(epn + 0x10a8U),
+					readl(epn + 0x10d0U), readl(epn + 0x10d8U),
+					readl(epn + 0x1050U), readl(epn + 0x2958U));
+			}
+		}
+
+		/* Restore safe non-AE settings */
+		writel(0U, epn + 0x1020U);
+		writel(0U, epn + 0x2954U);
+		writel(0U, epn + 0x3848U);
+		writel(0x000050ffU, epn + 0x2800U);
+		writel(0x60001133U, epn + 0x1000U);
+		writel(0x00060006U, epn + 0x1004U);
+		writel(1U, epn + 0x16c4U);
+		writel(8U, txw + 0x350U);
+
+		iounmap(c1m);
+		iounmap(txw);
+		return count;
+	}
+
+	if (mode == 21U) {
+		static const u8 dummy[60] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x88, 0x08, 0x00, 0x04,
+		};
+		void __iomem *epn = pon ? pon->epon_top : NULL;
+		void __iomem *c1m = ioremap(0x82220000ULL, 0x1000U);
+		u32 a, off, orig_rst, orig_ctl, i;
+		u32 saved_020[14];
+
+		txw = ioremap(0x80170000ULL, 0x800U);
+		if (!txw || !epn || !c1m) {
+			if (txw) iounmap(txw);
+			if (c1m) iounmap(c1m);
+			return -ENODEV;
+		}
+		orig_rst = readl(epn + 0x004U);
+		orig_ctl = readl(epn + 0x010U);
+
+		/* Part A: Cold-reset EPN + exact RW bitmask probe of 0x020..0x054! */
+		writel(0U, epn + 0x000U); /* clear EPON_TOP+0x000 back to 0! */
+		writel(0U, epn + 0x004U);
+		wmb();
+		msleep(5);
+		writel(0x00000005U, epn + 0x004U);
+		wmb();
+		msleep(5);
+
+		pr_info("tx_probe21[A] EPN_RST_000_05c:");
+		for (off = 0; off < 0x60U; off += 4U) {
+			u32 v = readl(epn + 0x1000U + off);
+
+			if (v)
+				pr_cont(" %03x=%x", off, v);
+		}
+		pr_cont("\n");
+
+		pr_info("tx_probe21[A] EPN_RW_MASK 020..054:");
+		for (i = 0; i < 14U; i++) {
+			u32 roff = 0x20U + i * 4U;
+			u32 rb;
+
+			saved_020[i] = readl(epn + 0x1000U + roff);
+			writel(0xffffffffU, epn + 0x1000U + roff);
+			wmb();
+			rb = readl(epn + 0x1000U + roff);
+			writel(saved_020[i], epn + 0x1000U + roff);
+			wmb();
+			pr_cont(" %03x=%x(def=%x)", roff, rb, saved_020[i]);
+		}
+		pr_cont("\n");
+
+		/* Also probe 0x118..0x144 RW masks & reset defaults */
+		pr_info("tx_probe21[A] EPN_RW_MASK 118..144:");
+		for (off = 0x118U; off <= 0x144U; off += 4U) {
+			u32 def = readl(epn + 0x1000U + off);
+			u32 rb;
+
+			writel(0xffffffffU, epn + 0x1000U + off);
+			wmb();
+			rb = readl(epn + 0x1000U + off);
+			writel(def, epn + 0x1000U + off);
+			wmb();
+			pr_cont(" %03x=%x(def=%x)", off, rb, def);
+		}
+		pr_cont("\n");
+
+		/* Part B: Clean bringup (all reset bits 0x024..0x048 explicitly cleared!) */
+		writel(orig_ctl, epn + 0x010U);
+		writel(orig_rst, epn + 0x004U);
+		wmb();
+		msleep(20);
+		writel(0x00004080U, epn + 0x2800U);
+		msleep(5);
+		writel(0x000050ffU, epn + 0x2800U);
+		writel(10000U, epn + 0x2868U);
+		writel(0x40U, epn + 0x285cU);
+		writel(0x40U, epn + 0x2860U);
+		writel(0x00017ffeU, epn + 0x28c0U);
+		writel(0x00017fffU, epn + 0x293cU);
+		writel(1U, epn + 0x3000U);
+		msleep(5);
+		writel(0x95U, epn + 0x300cU);
+		writel(0x13U, epn + 0x3010U);
+		writel(0x00000002U, epn + 0x3800U);
+		msleep(5);
+		writel(0x00004073U, epn + 0x3800U);
+		writel(0x00190000U, epn + 0x3844U);
+		writel(0xffffffffU, epn + 0x3804U);
+
+		/* EPN core init: hold all possible reset regs high while programming */
+		writel(0x60001133U, epn + 0x1000U);
+		writel(0x00060006U, epn + 0x1004U);
+		writel(0U, epn + 0x1008U);
+		writel(0xffdf0020U, epn + 0x101cU);
+		writel(100U, epn + 0x1020U);
+		writel(0xffffffffU, epn + 0x1024U);
+		writel(0xffffffffU, epn + 0x1028U);
+		writel(0xffffffffU, epn + 0x1048U);
+		writel(0xffffffffU, epn + 0x1054U);
+		writel(84U, epn + 0x1058U);
+		writel(0xffffffffU, epn + 0x105cU);
+		writel(20000U, epn + 0x10e4U);
+		writel(10000U, epn + 0x10e8U);
+		writel(0x00620062U, epn + 0x10ecU);
+		writel(1023U, epn + 0x10f4U);
+		writel(1000U, epn + 0x10f8U);
+		writel(64U, epn + 0x10fcU);
+		writel(0x00440044U, epn + 0x1100U);
+		writel(3816U, epn + 0x1104U);
+		writel(2U, epn + 0x1108U);
+		writel(300U, epn + 0x110cU);
+		writel(0U, epn + 0x111cU);
+		writel(0U, epn + 0x1120U);
+		writel(0x62U, epn + 0x1124U);
+		writel(0x400U, epn + 0x1130U);
+		writel(0x140d0d0aU, epn + 0x1138U);
+		writel(0x00004000U, epn + 0x1144U);
+		writel(0U, epn + 0x11c4U);
+		writel((16U << 16) | 0U, epn + 0x15acU);
+		writel(0U, epn + 0x1638U);
+		writel(1U, epn + 0x16c4U);
+		wmb();
+		udelay(10);
+
+		/* Release ALL reset regs: L2(0x048) -> L1(0x028/0x02c) -> UP(0x04c) -> GNT(0x024/0x028) -> ENGNT */
+		writel(0U, epn + 0x1048U);
+		writel(0U, epn + 0x1028U);
+		writel(0U, epn + 0x102cU);
+		writel(BIT(0), epn + 0x104cU);
+		udelay(10);
+		writel(0U, epn + 0x1024U);
+		writel(BIT(0), epn + 0x1008U);
+		writel(0U, epn + 0x100cU);
+		writel(BIT(0), epn + 0x1014U);
+		wmb();
+
+		/* Clear BBH_TX_WAN clock gating / route + align PDWKUPH/PD_BYTE_TH_EN */
+		writel(0U, txw + 0x044U);
+		writel(0U, txw + 0x0b8U);
+		writel(0x12121212U, txw + 0x200U);
+		writel(1U, txw + 0x300U);
+		writel(1U, txw + 0x304U);
+		writel(0x7fffU, txw + 0x0b0U);
+		wmb();
+		udelay(10);
+		writel(0U, txw + 0x0b0U);
+		writeb(0U, c1m + 0x300U);
+		writeb(0U, c1m + 0x340U);
+		writeb(0U, c1m + 0x370U);
+		for (a = 0x700U; a < 0x740U; a += 4U)
+			(void)readl(txw + a);
+		/* Clear all EPN interrupt status regs */
+		for (off = 0x05cU; off <= 0x0dcU; off += 8U)
+			writel(0xffffffffU, epn + 0x1000U + off);
+		wmb();
+
+		/* Send pkt1 & pkt2, then inspect EVERYTHING! */
+		for (a = 0; a < 2U; a++) {
+			u32 sva0, uva0, sva1, uva1, l1s, l1u, l2e, deq, pde0, ste0, stsv, req0, mactx;
+
+			(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+			msleep(15);
+			writel(0U, epn + 0x102cU);
+			sva0 = readl(epn + 0x1030U);
+			uva0 = readl(epn + 0x1034U);
+			writel(0U, epn + 0x1030U);
+			sva1 = readl(epn + 0x1034U);
+			uva1 = readl(epn + 0x1038U);
+			l1s = readl(epn + 0x1524U);
+			l1u = readl(epn + 0x1528U);
+			l2e = readl(epn + 0x162cU);
+			deq = readl(epn + 0x1284U);
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U);  pde0 = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(21), txw + 0x740U); ste0 = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(20), txw + 0x740U); stsv = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(27), txw + 0x740U); req0 = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(31), txw + 0x740U); mactx = readl(txw + 0x748U);
+			pr_info("tx_probe21[B.pkt%u] ddrpd=%u sts=%u flsh=%u pkt=%u ddrB=%u pde=%x ste=%x stsv=%x req=%x mactx=%x l1s=%x l1u=%x l2e=%x deq=%x acc0=%x/%x acc1=%x/%x\n",
+				a + 1U, readl(txw + 0x704U), readl(txw + 0x710U),
+				readl(txw + 0x724U), readl(txw + 0x734U), readl(txw + 0x73cU),
+				pde0, ste0, stsv, req0, mactx, l1s, l1u, l2e, deq,
+				sva0, uva0, sva1, uva1);
+		}
+
+		/* Dump ALL non-zero EPN ints (0x05c..0x0e0), 0x16c0, and DEBUG_L2S_PTR_SEL (0..7) */
+		pr_info("tx_probe21[B] EPN_INTS:");
+		for (off = 0x05cU; off <= 0x0e0U; off += 4U) {
+			u32 v = readl(epn + 0x1000U + off);
+
+			if (v)
+				pr_cont(" %03x=%x", off, v);
+		}
+		pr_cont(" 6c0=%x\n", readl(epn + 0x16c0U));
+
+		pr_info("tx_probe21[B] L2S_PTR:");
+		for (i = 0; i < 8U; i++) {
+			writel(i << 16, epn + 0x1318U);
+			wmb();
+			pr_cont(" s%u=%04x", i, readl(epn + 0x1318U) & 0x7fffU);
+		}
+		pr_cont("\n");
+
+		/* Probe EPN_DATA_PORT (sel 0..15, addr 0..3) */
+		for (i = 0; i < 16U; i++) {
+			u32 d[4] = { 0 }, k;
+
+			for (k = 0; k < 4U; k++) {
+				u32 t;
+
+				for (t = 0; t < 100U && (readl(epn + 0x1260U) & BIT(31)); t++)
+					udelay(2);
+				writel(k, epn + 0x1264U);
+				writel((i << 4), epn + 0x1260U);
+				for (t = 0; t < 100U && (readl(epn + 0x1260U) & BIT(31)); t++)
+					udelay(2);
+				d[k] = readl(epn + 0x1268U);
+			}
+			if (d[0] || d[1] || d[2] || d[3])
+				pr_info("tx_probe21[B] DPORT[%u]: %08x %08x %08x %08x\n",
+					i, d[0], d[1], d[2], d[3]);
+		}
+
+		/* Part C: Sweep EPNCFG, CONTROL_0/1, MULTI_PRI, SHP, MACTYPE with nognt (laser OFF!) */
+		{
+			static const struct {
+				const char *name;
+				u32 mac, epncfg, ctl0, ctl1, mpri, shp_en, forced_rpt, top0;
+			} cases[] = {
+				{ "base_epn0",      4, 0x0, 0x60001133U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "epncfg_2_cmpw",  4, 0x2, 0x60001133U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "epncfg_4_full",  4, 0x4, 0x60001133U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "epncfg_a_cmpc",  4, 0xa, 0x60001133U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "epncfg_e_all",   4, 0xe, 0x60001133U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "epncfg_f_all",   4, 0xf, 0x60001133U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "rptsel_0",       4, 0x8, 0x60001033U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "rptsel_2",       4, 0x8, 0x60001233U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "rptsel_3",       4, 0x8, 0x60001333U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "ctl0_bit7_23",   4, 0x8, 0x608011b3U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "ctl1_ctcrpt1",   4, 0x8, 0x60001133U, 0x00060026U, 0x100, 0, 0, 0 },
+				{ "ctl1_idle_str",  4, 0x8, 0x60001133U, 0x00860086U, 0x100, 0, 0, 0 },
+				{ "mpri_000",       4, 0x8, 0x60001133U, 0x00060006U, 0x000, 0, 0, 0 },
+				{ "mpri_101",       4, 0x8, 0x60001133U, 0x00060006U, 0x101, 0, 0, 0 },
+				{ "shp0_en",        4, 0x8, 0x60001133U, 0x00060006U, 0x100, 1, 0, 0 },
+				{ "forced_rpt",     4, 0x8, 0x60001133U, 0x00060006U, 0x100, 0, 1, 0 },
+				{ "mac3_epn0",      3, 0x0, 0x60001133U, 0x00060006U, 0x100, 0, 0, 0 },
+				{ "top0_7f",        4, 0x8, 0x60001133U, 0x00060006U, 0x100, 0, 0, 0x7f },
+			};
+
+			writel(2U, epn + 0x2954U); /* XIF nognt */
+			writel(2U, epn + 0x3848U); /* XPCSTX nognt */
+
+			for (i = 0; i < ARRAY_SIZE(cases); i++) {
+				u32 sva0, uva0, l1s, l1u, l2e, deq, flsh, pkt, ddrB, xmpcp, xdata, xbc, pde0;
+
+				writel(cases[i].top0, epn + 0x000U);
+				writel(cases[i].mac, txw + 0x000U);
+				writel(cases[i].epncfg, txw + 0x350U);
+				writel(cases[i].ctl0, epn + 0x1000U);
+				writel(cases[i].ctl1, epn + 0x1004U);
+				writel(cases[i].mpri, epn + 0x124cU);
+				writel(cases[i].forced_rpt, epn + 0x1254U);
+				if (cases[i].shp_en) {
+					writel(0x7fffffffU, epn + 0x1424U);
+					writel(1U, epn + 0x1428U);
+					writel(1U, epn + 0x152cU);
+				} else {
+					writel(0U, epn + 0x1428U);
+					writel(0U, epn + 0x152cU);
+				}
+				/* Reset L1/L2 & BBH_TX cleanly */
+				writel(BIT(0), epn + 0x1048U);
+				writel(BIT(0), epn + 0x1028U);
+				writel(0x7fffU, txw + 0x0b0U);
+				wmb();
+				udelay(10);
+				writel(0U, txw + 0x0b0U);
+				writel(0U, epn + 0x1048U);
+				writel(0U, epn + 0x1028U);
+				writeb(0U, c1m + 0x300U);
+				writeb(0U, c1m + 0x340U);
+				writeb(0U, c1m + 0x370U);
+				for (a = 0x700U; a < 0x740U; a += 4U)
+					(void)readl(txw + a);
+				wmb();
+
+				(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+				(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+				msleep(20);
+
+				writel(0U, epn + 0x102cU);
+				sva0 = readl(epn + 0x1030U);
+				uva0 = readl(epn + 0x1034U);
+				l1s = readl(epn + 0x1524U);
+				l1u = readl(epn + 0x1528U);
+				l2e = readl(epn + 0x162cU);
+				deq = readl(epn + 0x1284U);
+				flsh = readl(txw + 0x724U);
+				pkt = readl(txw + 0x734U);
+				ddrB = readl(txw + 0x73cU);
+				xmpcp = readl(epn + 0x2894U);
+				xdata = readl(epn + 0x288cU);
+				xbc = readl(epn + 0x3858U);
+				writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U); pde0 = readl(txw + 0x748U);
+				pr_info("tx_probe21[C:%s] ddrpd=%u sts=%u flsh=%u pkt=%u ddrB=%u pde=%x l1=%x/%x l2e=%x acc=%x/%x deq=%x xif=%u/%u bc=%u\n",
+					cases[i].name, readl(txw + 0x704U), readl(txw + 0x710U),
+					flsh, pkt, ddrB, pde0, l1s, l1u, l2e, sva0, uva0, deq, xmpcp, xdata, xbc);
+			}
+			writel(0U, epn + 0x2954U);
+			writel(0U, epn + 0x3848U);
+			writel(0U, epn + 0x000U);
+			writel(4U, txw + 0x000U);
+			writel(8U, txw + 0x350U);
+		}
+
+		iounmap(c1m);
+		iounmap(txw);
+		return count;
+	}
+
+	if (mode == 20U) {
+		static const u8 dummy[60] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x88, 0x08, 0x00, 0x04,
+		};
+		void __iomem *epn = pon ? pon->epon_top : NULL;
+		void __iomem *wt = pon ? pon->wan_top : NULL;
+		void __iomem *c1m = ioremap(0x82220000ULL, 0x1000U);
+		u32 a, off, orig_rst, orig_ctl;
+
+		txw = ioremap(0x80170000ULL, 0x800U);
+		if (!txw || !epn || !c1m || !wt) {
+			if (txw) iounmap(txw);
+			if (c1m) iounmap(c1m);
+			return -ENODEV;
+		}
+
+		/* Part A: Cold-reset EPN defaults (0x000..0x780) & WAN_TOP dump */
+		orig_rst = readl(epn + 0x004U);
+		orig_ctl = readl(epn + 0x010U);
+		pr_info("tx_probe20 WAN_TOP: 02c=%x 030=%x 040=%x 044=%x 048=%x 04c=%x 050=%x 06c=%x 094=%x 09c=%x 0b0=%x\n",
+			readl(wt + 0x02cU), readl(wt + 0x030U),
+			readl(wt + 0x040U), readl(wt + 0x044U),
+			readl(wt + 0x048U), readl(wt + 0x04cU),
+			readl(wt + 0x050U), readl(wt + 0x06cU),
+			readl(wt + 0x094U), readl(wt + 0x09cU),
+			readl(wt + 0x0b0U));
+
+		writel(0U, epn + 0x004U);
+		wmb();
+		msleep(5);
+		writel(0x00000005U, epn + 0x004U); /* EPN + NCO only */
+		wmb();
+		msleep(5);
+		pr_info("tx_probe20 EPN_RST_LO:");
+		for (off = 0; off < 0x320U; off += 4U) {
+			u32 v = readl(epn + 0x1000U + off);
+
+			if (v)
+				pr_cont(" %03x=%x", off, v);
+		}
+		pr_cont("\n");
+		pr_info("tx_probe20 EPN_RST_HI:");
+		for (off = 0x320U; off < 0x780U; off += 4U) {
+			u32 v = readl(epn + 0x1000U + off);
+
+			if (v)
+				pr_cont(" %03x=%x", off, v);
+		}
+		pr_cont("\n");
+
+		/* Part B: Exact bcmepon.ko L1/L2 init order! */
+		writel(orig_ctl, epn + 0x010U);
+		writel(orig_rst, epn + 0x004U);
+		wmb();
+		msleep(20);
+
+		/* Re-init XIF + XPCSRX + XPCSTX after top reset */
+		writel(0x00004080U, epn + 0x2800U);
+		msleep(5);
+		writel(0x000050ffU, epn + 0x2800U);
+		writel(10000U, epn + 0x2868U);
+		writel(0x40U, epn + 0x285cU);
+		writel(0x40U, epn + 0x2860U);
+		writel(0x00017ffeU, epn + 0x28c0U);
+		writel(0x00017fffU, epn + 0x293cU);
+		writel(1U, epn + 0x3000U);
+		msleep(5);
+		writel(0x95U, epn + 0x300cU);
+		writel(0x13U, epn + 0x3010U);
+		writel(0x00000002U, epn + 0x3800U);
+		msleep(5);
+		writel(0x00004073U, epn + 0x3800U);
+		writel(0x00190000U, epn + 0x3844U);
+		writel(0xffffffffU, epn + 0x3804U);
+
+		/* EPN core config (HOLD L1/L2/GNT IN RESET FIRST!) */
+		writel(0x60001133U, epn + 0x1000U);
+		writel(20000U, epn + 0x10e4U);
+		writel(10000U, epn + 0x10e8U);
+		writel(64U, epn + 0x10fcU);
+		writel(0xffffffffU, epn + 0x105cU);
+		writel(1000U, epn + 0x10f8U);
+		writel(1023U, epn + 0x10f4U);
+		writel(2U, epn + 0x1108U);
+		writel(300U, epn + 0x110cU);
+		writel(3816U, epn + 0x1104U);
+		writel(84U, epn + 0x1058U);
+		writel(100U, epn + 0x1024U);
+		writel(1U, epn + 0x16c4U);
+		writel(0xffffffffU, epn + 0x1028U); /* RESET_GNT_FIFO */
+		writel(0xffffffffU, epn + 0x102cU); /* RESET_L1_ACCUM */
+		writel(0xffffffffU, epn + 0x1048U); /* RESET_L2_RPT_FIFO */
+		writel(0U, epn + 0x1008U); /* ENABLE_GRANTS=0 */
+		writel(0x00060006U, epn + 0x1004U); /* CONTROL_1 */
+		writel(0x140d0d0aU, epn + 0x1138U); /* FEC_IPG_LENGTH */
+		writel(0xffffffffU, epn + 0x1054U); /* ENABLE_US_FEC */
+		writel(0xffdf0020U, epn + 0x101cU); /* DISCOVERY_FILTER */
+		writel(0x00440044U, epn + 0x1100U); /* UP_TIME_STAMP_OFF */
+		writel(0x00620062U, epn + 0x10ecU); /* GRANT_OVR_HD */
+		writel(0x62U, epn + 0x1124U); /* DISC_GRANT_OVR_HD? */
+		writel(0x400U, epn + 0x1130U); /* DN_DISCOVERY_SIZE! */
+
+		/* Program L2 queue & BURST_CAP WHILE L1/L2 ARE IN RESET! */
+		writel(0U, epn + 0x11c4U); /* QUEUE_LLID_MAP_0 = 0 */
+		writel(0x00004000U, epn + 0x1144U); /* BURST_CAP_0 */
+		writel((16U << 16) | 0U, epn + 0x15acU); /* TX_L2S_QUE_CONFIG_0 */
+		writel(0U, epn + 0x1638U); /* TX_CTC_BURST_LIMIT_0 */
+		wmb();
+		udelay(10);
+
+		/* Release L2 -> L1 -> ENABLE_UPSTREAM -> GNT -> ENABLE_GRANTS */
+		writel(0U, epn + 0x1048U); /* Clear L2 reset */
+		writel(0U, epn + 0x102cU); /* Clear L1 reset */
+		writel(BIT(0), epn + 0x104cU); /* ENABLE_UPSTREAM */
+		udelay(10);
+		writel(0U, epn + 0x1028U); /* Clear GNT reset */
+		writel(BIT(0), epn + 0x1008U); /* ENABLE_GRANTS */
+		writel(0U, epn + 0x100cU); /* DROP_DISC_GATES=0 */
+		writel(BIT(0), epn + 0x1014U); /* PASS_GATES=1 */
+		wmb();
+
+		/* Cleanly reset BBH_TX_WAN + C1_WAN[0] */
+		writel(0x7fffU, txw + 0x0b0U);
+		wmb();
+		udelay(10);
+		writel(0U, txw + 0x0b0U);
+		writeb(0U, c1m + 0x300U);
+		writeb(0U, c1m + 0x340U);
+		writeb(0U, c1m + 0x370U);
+		for (a = 0x700U; a < 0x740U; a += 4U)
+			(void)readl(txw + a);
+
+		/* Inject pkt1 & pkt2 and inspect EVERY L1/L2/BBH_TX state! */
+		for (a = 0; a < 2U; a++) {
+			u32 l1s, l1u, l2e, l2f, l2s, d0, d1, deq, sva, uva, pde0, req0;
+
+			(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+			msleep(20);
+			writel(0U, epn + 0x1030U);
+			sva = readl(epn + 0x1034U);
+			uva = readl(epn + 0x1038U);
+			l1s = readl(epn + 0x1524U);
+			l1u = readl(epn + 0x1528U);
+			l2e = readl(epn + 0x162cU);
+			l2f = readl(epn + 0x1630U);
+			l2s = readl(epn + 0x1634U);
+			deq = readl(epn + 0x1284U);
+			d0  = readl(epn + 0x1310U);
+			d1  = readl(epn + 0x1314U);
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U); pde0 = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(27), txw + 0x740U); req0 = readl(txw + 0x748U);
+			pr_info("tx_probe20[pkt%u] ddrpd=%u sts=%u flsh=%u pkt=%u ddrB=%u pde=%x req=%x l1s=%x l1u=%x l2e=%x/%x/%x deq=%x dbg=%x/%x acc=%x/%x upfb=%x\n",
+				a + 1U, readl(txw + 0x704U), readl(txw + 0x710U),
+				readl(txw + 0x724U), readl(txw + 0x734U), readl(txw + 0x73cU),
+				pde0, req0, l1s, l1u, l2e, l2f, l2s, deq, d0, d1,
+				sva, uva, readl(epn + 0x1050U));
+		}
+
+		/* Part C: Wait 1.5s across real Discovery GATEs */
+		(void)readl(epn + 0x1288U);
+		msleep(1500);
+		{
+			u32 utq = readl(epn + 0x1288U);
+			u32 pde0;
+
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U); pde0 = readl(txw + 0x748U);
+			pr_info("tx_probe20[disc] flsh=%u len=%u pkt=%u ddrB=%u pde=%x l1u=%x l2e=%x deq=%x utq=%x mint=%x xif_mpcp=%u xif_data=%u xif_idle=%u xtx_ist=%x xtx_bc=%u\n",
+				readl(txw + 0x724U), readl(txw + 0x728U),
+				readl(txw + 0x734U), readl(txw + 0x73cU),
+				pde0, readl(epn + 0x1528U), readl(epn + 0x162cU),
+				readl(epn + 0x1284U), utq, readl(epn + 0x105cU),
+				readl(epn + 0x2894U), readl(epn + 0x288cU),
+				readl(epn + 0x28acU), readl(epn + 0x3804U),
+				readl(epn + 0x3858U));
+		}
+
+		/* Part D: Test nognt with laser OFF + PRVDISABLESVAQUESTATUSBP toggle */
+		writel(0x600011b3U, epn + 0x1000U); /* +BIT(7) */
+		writel(2U, epn + 0x2954U);
+		writel(2U, epn + 0x3848U);
+		wmb();
+		msleep(100);
+		{
+			u32 pde0;
+
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U); pde0 = readl(txw + 0x748U);
+			pr_info("tx_probe20[nognt] flsh=%u pkt=%u ddrB=%u pde=%x l1u=%x l2e=%x deq=%x xif_mpcp=%u xif_data=%u xif_idle=%u xtx_ist=%x xtx_bc=%u\n",
+				readl(txw + 0x724U), readl(txw + 0x734U), readl(txw + 0x73cU),
+				pde0, readl(epn + 0x1528U), readl(epn + 0x162cU),
+				readl(epn + 0x1284U), readl(epn + 0x2894U),
+				readl(epn + 0x288cU), readl(epn + 0x28acU),
+				readl(epn + 0x3804U), readl(epn + 0x3858U));
+		}
+		writel(0U, epn + 0x2954U);
+		writel(0U, epn + 0x3848U);
+		iounmap(c1m);
+		iounmap(txw);
+		return count;
+	}
+
+	if (mode == 19U) {
+		static const u8 dummy[60] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x88, 0x08, 0x00, 0x04,
+		};
+		void __iomem *epn = pon ? pon->epon_top : NULL;
+		void __iomem *c1m = ioremap(0x82220000ULL, 0x1000U);
+		u32 a, off;
+
+		txw = ioremap(0x80170000ULL, 0x800U);
+		if (!txw || !epn || !c1m) {
+			if (txw) iounmap(txw);
+			if (c1m) iounmap(c1m);
+			return -ENODEV;
+		}
+
+		/* 1. Dump ALL non-zero XIF (0x2800..0x2980) & XPCSTX (0x3800..0x3860) */
+		pr_info("tx_probe19 XIF_NZ:");
+		for (off = 0; off < 0x180U; off += 4U) {
+			u32 v = readl(epn + 0x2800U + off);
+
+			if (v && (off < 0xc0U || off >= 0x140U))
+				pr_cont(" %03x=%x", off, v);
+		}
+		pr_cont("\n");
+		pr_info("tx_probe19 XTX_NZ: 000=%x 004=%x 044=%x 048=%x 04c=%x 050=%x 054=%x 058=%x\n",
+			readl(epn + 0x3800U), readl(epn + 0x3804U),
+			readl(epn + 0x3844U), readl(epn + 0x3848U),
+			readl(epn + 0x384cU), readl(epn + 0x3850U),
+			readl(epn + 0x3854U), readl(epn + 0x3858U));
+
+		/* Reset BBH_TX_WAN + C1_WAN[0] cleanly */
+		writel(0x7fffU, txw + 0x0b0U);
+		wmb();
+		udelay(10);
+		writel(0U, txw + 0x0b0U);
+		writeb(0U, c1m + 0x300U);
+		writeb(0U, c1m + 0x340U);
+		writeb(0U, c1m + 0x370U);
+		for (a = 0x700U; a < 0x740U; a += 4U)
+			(void)readl(txw + a);
+
+		/* 2. Check L1/L2 state after pkt #1 and pkt #2 (WITHOUT BIT(3)) */
+		for (a = 0; a < 2U; a++) {
+			u32 l1s, l1u, l2e, l2f, l2s, d0, d1, deq, sva0, uva0, sva1, uva1, pde0;
+
+			(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+			msleep(20);
+			/* Probe L1 accumulator at both unshifted (0x2c..0x34) and +4 (0x30..0x38) */
+			writel(0U, epn + 0x102cU);
+			sva0 = readl(epn + 0x1030U);
+			uva0 = readl(epn + 0x1034U);
+			writel(0U, epn + 0x1030U);
+			sva1 = readl(epn + 0x1034U);
+			uva1 = readl(epn + 0x1038U);
+			l1s = readl(epn + 0x1524U);
+			l1u = readl(epn + 0x1528U);
+			l2e = readl(epn + 0x162cU);
+			l2f = readl(epn + 0x1630U);
+			l2s = readl(epn + 0x1634U);
+			deq = readl(epn + 0x1284U);
+			d0  = readl(epn + 0x1310U);
+			d1  = readl(epn + 0x1314U);
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U); pde0 = readl(txw + 0x748U);
+			pr_info("tx_probe19[pkt%u] ddrpd=%u sts=%u flsh=%u pkt=%u pde=%x l1s=%x l1u=%x l2e=%x/%x/%x deq=%x dbg=%x/%x acc0=%x/%x acc1=%x/%x\n",
+				a + 1U, readl(txw + 0x704U), readl(txw + 0x710U),
+				readl(txw + 0x724U), readl(txw + 0x734U),
+				pde0, l1s, l1u, l2e, l2f, l2s, deq, d0, d1,
+				sva0, uva0, sva1, uva1);
+		}
+
+		/* 3. Enlarge DN_DISCOVERY_SIZE (0x12c -> 0x400) & wait 1.5s for real Discovery GATE! */
+		writel(0x400U, epn + 0x112cU);
+		wmb();
+		(void)readl(epn + 0x1288U);
+		msleep(1500);
+		{
+			u32 utq = readl(epn + 0x1288U);
+			u32 l1u = readl(epn + 0x1528U);
+			u32 l2e = readl(epn + 0x162cU);
+			u32 deq = readl(epn + 0x1284U);
+			u32 pde0;
+
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U); pde0 = readl(txw + 0x748U);
+			pr_info("tx_probe19[disc_400] flsh=%u len=%u pkt=%u ddrB=%u pde=%x l1u=%x l2e=%x deq=%x utq=%x xif_mpcp=%u xif_data=%u xif_idle=%u xtx_bc=%u\n",
+				readl(txw + 0x724U), readl(txw + 0x728U),
+				readl(txw + 0x734U), readl(txw + 0x73cU),
+				pde0, l1u, l2e, deq, utq,
+				readl(epn + 0x2894U), readl(epn + 0x288cU),
+				readl(epn + 0x28acU), readl(epn + 0x3858U));
+		}
+
+		/* 4. Try ALSO enlarging 0x1130 -> 0x400 and DISC_GRANT_OVR_HD 0x1120 -> 0x20, wait 1.5s */
+		writel(0x20U, epn + 0x1120U);
+		writel(0x400U, epn + 0x1130U);
+		wmb();
+		(void)readl(epn + 0x1288U);
+		msleep(1500);
+		{
+			u32 utq = readl(epn + 0x1288U);
+			u32 l1u = readl(epn + 0x1528U);
+			u32 l2e = readl(epn + 0x162cU);
+			u32 deq = readl(epn + 0x1284U);
+			u32 pde0;
+
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U); pde0 = readl(txw + 0x748U);
+			pr_info("tx_probe19[disc_130] flsh=%u len=%u pkt=%u ddrB=%u pde=%x l1u=%x l2e=%x deq=%x utq=%x xif_mpcp=%u xif_data=%u xif_idle=%u xtx_bc=%u\n",
+				readl(txw + 0x724U), readl(txw + 0x728U),
+				readl(txw + 0x734U), readl(txw + 0x73cU),
+				pde0, l1u, l2e, deq, utq,
+				readl(epn + 0x2894U), readl(epn + 0x288cU),
+				readl(epn + 0x28acU), readl(epn + 0x3858U));
+		}
+
+		/* 5. Test XIF/XPCSTX NO-GRANT mode (AE TX test, laser OFF!) to prove EPN->BBH_TX->XIF path! */
+		writel(2U, epn + 0x2954U); /* XIF_MAC_MODE = CFGENNOGNTXMT */
+		writel(2U, epn + 0x3848U); /* XPCSTX_TX_MAC_MODE = CFGENNOGNTXMT125 */
+		wmb();
+		msleep(100);
+		{
+			u32 l1u = readl(epn + 0x1528U);
+			u32 l2e = readl(epn + 0x162cU);
+			u32 deq = readl(epn + 0x1284U);
+			u32 pde0;
+
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U); pde0 = readl(txw + 0x748U);
+			pr_info("tx_probe19[nognt] flsh=%u len=%u pkt=%u ddrB=%u pde=%x l1u=%x l2e=%x deq=%x xif_mpcp=%u xif_data=%u xif_idle=%u xtx_ist=%x xtx_bc=%u\n",
+				readl(txw + 0x724U), readl(txw + 0x728U),
+				readl(txw + 0x734U), readl(txw + 0x73cU),
+				pde0, l1u, l2e, deq,
+				readl(epn + 0x2894U), readl(epn + 0x288cU),
+				readl(epn + 0x28acU), readl(epn + 0x3804U),
+				readl(epn + 0x3858U));
+		}
+		writel(0U, epn + 0x2954U);
+		writel(0U, epn + 0x3848U);
+		iounmap(c1m);
+		iounmap(txw);
+		return count;
+	}
+
+	if (mode == 18U) {
+		static const u8 dummy[60] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x88, 0x08, 0x00, 0x04,
+		};
+		static const u32 delays_ms[] = { 5, 45, 150, 400, 600, 600, 600 };
+		void __iomem *epn = pon ? pon->epon_top : NULL;
+		void __iomem *c1m = ioremap(0x82220000ULL, 0x1000U);
+		int pass, k;
+		u32 a, orig_rst;
+
+		txw = ioremap(0x80170000ULL, 0x800U);
+		if (!txw || !epn || !c1m) {
+			if (txw) iounmap(txw);
+			if (c1m) iounmap(c1m);
+			return -ENODEV;
+		}
+		orig_rst = readl(epn + 0x004U);
+		pr_info("tx_probe18: orig EPON_TOP_RESET(+0x004)=0x%08x CTL(+0x010)=0x%08x\n",
+			orig_rst, readl(epn + 0x010U));
+
+		/* Pass 0: clean send + 2.4s timeline (NO 0x125c flush!)
+		 * Pass 1: same with EPON_TOP_RESET (+0x004) |= BIT(3) (CLKPRG)
+		 * Pass 2: TRUE EPON_TOP_RESET (+0x004) = 0 isolation!
+		 */
+		for (pass = 0; pass < 3; pass++) {
+			u32 cur_rst;
+
+			writel(0x7fffU, txw + 0x0b0U);
+			wmb();
+			udelay(10);
+			writel(0U, txw + 0x0b0U);
+			writeb(0U, c1m + 0x300U);
+			writeb(0U, c1m + 0x340U);
+			writeb(0U, c1m + 0x370U);
+			for (a = 0x700U; a < 0x740U; a += 4U)
+				(void)readl(txw + a);
+
+			if (pass == 1) {
+				writel(orig_rst | BIT(3), epn + 0x004U);
+				wmb();
+				msleep(5);
+			} else if (pass == 2) {
+				writel(0U, epn + 0x004U);
+				wmb();
+				udelay(50);
+			}
+			cur_rst = readl(epn + 0x004U);
+			pr_info("tx_probe18[P%d] start rst=0x%08x l2e=%x\n",
+				pass, cur_rst,
+				(cur_rst & BIT(0)) ? readl(epn + 0x162cU) : 0xdeadU);
+
+			(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+
+			for (k = 0; k < (pass == 2 ? 2 : (int)ARRAY_SIZE(delays_ms)); k++) {
+				u32 c4, c10, c24, c28, c34, c3c, pde0, ste0, req0, bpmf;
+				u32 l2e = 0xdeadU, utq = 0, mint = 0;
+
+				msleep(delays_ms[k]);
+				c4  = readl(txw + 0x704U);
+				c10 = readl(txw + 0x710U);
+				c24 = readl(txw + 0x724U);
+				c28 = readl(txw + 0x728U);
+				c34 = readl(txw + 0x734U);
+				c3c = readl(txw + 0x73cU);
+				writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U);  pde0 = readl(txw + 0x748U);
+				writel(0U, txw + 0x744U); writel(BIT(21), txw + 0x740U); ste0 = readl(txw + 0x748U);
+				writel(0U, txw + 0x744U); writel(BIT(27), txw + 0x740U); req0 = readl(txw + 0x748U);
+				writel(0U, txw + 0x744U); writel(BIT(16), txw + 0x740U); bpmf = readl(txw + 0x748U);
+				if (cur_rst & BIT(0)) {
+					l2e = readl(epn + 0x162cU);
+					utq = readl(epn + 0x1288U);
+					mint = readl(epn + 0x105cU);
+				}
+				pr_info("tx_probe18[P%d.%d] ddrpd=%u sts=%u flsh=%u len=%u pkt=%u ddrB=%u pde=%x ste=%x req=%08x bpmf=%08x l2e=%x utq=%x mint=%x seq=%u/%u\n",
+					pass, k, c4, c10, c24, c28, c34, c3c, pde0, ste0,
+					req0, bpmf, l2e, utq, mint,
+					readb(c1m + 0x300U), readb(c1m + 0x340U));
+			}
+			if (pass == 2) {
+				writel(orig_rst, epn + 0x004U);
+				wmb();
+			}
+		}
+		iounmap(c1m);
+		iounmap(txw);
+		return count;
+	}
+
+	if (mode == 17U) {
+		static const u8 dummy[60] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x88, 0x08, 0x00, 0x04,
+		};
+		void __iomem *epn = pon ? pon->epon_top : NULL;
+		void __iomem *c1m = ioremap(0x82220000ULL, 0x1000U);
+		int st;
+		static const char * const names[] = {
+			"A:base_utx1",
+			"B:utx0_then_utx1",
+			"C:ctc_blim_3ffff",
+			"D:l2s_swap_003f",
+			"E:ctl0_no_drop",
+			"F:ctl0_bit7_bp",
+			"G:ctl0_bit23_tek",
+			"H:spare_ctl_3",
+			"I:mpri_0",
+			"J:up0_gnt0_utx1",
+			"K:024_zero_020_64",
+			"L:l2s_000f0000",
+			"M:epn_c1_40006",
+			"N:top_rst_ff",
+		};
+
+		txw = ioremap(0x80170000ULL, 0x800U);
+		if (!txw || !epn || !c1m) {
+			if (txw) iounmap(txw);
+			if (c1m) iounmap(c1m);
+			return -ENODEV;
+		}
+		for (st = 0; st < (int)ARRAY_SIZE(names); st++) {
+			u32 a, c4, c8, c10, c24, c28, c34, pde0, ste0, sts0, sts1, req0, req1, bpmf;
+			u32 l2e, mint, rptp;
+			u8 seq, hcnt;
+
+			/* Restore clean baseline before each subtest */
+			writel(0x60001133U, epn + 0x1000U);
+			writel(0x00060006U, epn + 0x1004U);
+			writel(1U, epn + 0x1008U);
+			writel(1U, epn + 0x104cU);
+			writel(0x003f0000U, epn + 0x15acU);
+			writel(0U, epn + 0x1638U);
+			writel(1U, epn + 0x16c4U);
+			writel(0x100U, epn + 0x124cU);
+			/* Reset BBH_TX_WAN FIFOs & C1_WAN[0] seq/hcnt */
+			writel(0x7fffU, txw + 0x0b0U);
+			wmb();
+			udelay(10);
+			writel(0U, txw + 0x0b0U);
+			writeb(0U, c1m + 0x300U);
+			writeb(0U, c1m + 0x340U);
+			writeb(0U, c1m + 0x370U);
+			for (a = 0x700U; a < 0x740U; a += 4U)
+				(void)readl(txw + a);
+			/* Flush EPN L2S Q0 */
+			writel(BIT(31), epn + 0x125cU);
+			udelay(50);
+			writel(0U, epn + 0x125cU);
+			writel(0xffffffffU, epn + 0x105cU);
+			writel(0xffffffffU, epn + 0x10a8U);
+
+			if (st == 1) writel(0x60001113U, epn + 0x1000U);
+			else if (st == 2) writel(0x0003ffffU, epn + 0x1638U);
+			else if (st == 3) writel(0x0000003fU, epn + 0x15acU);
+			else if (st == 4) writel(0x60000133U, epn + 0x1000U);
+			else if (st == 5) writel(0x600011b3U, epn + 0x1000U);
+			else if (st == 6) writel(0x60801133U, epn + 0x1000U);
+			else if (st == 7) writel(3U, epn + 0x16c4U);
+			else if (st == 8) writel(0U, epn + 0x124cU);
+			else if (st == 9) {
+				writel(0U, epn + 0x1008U);
+				writel(0U, epn + 0x104cU);
+			} else if (st == 10) {
+				writel(0x64U, epn + 0x1020U);
+				writel(0U, epn + 0x1024U);
+			} else if (st == 11) {
+				writel(0x000f0000U, epn + 0x15acU);
+			} else if (st == 12) {
+				writel(0x00040006U, epn + 0x1004U);
+			} else if (st == 13) {
+				writel(0x0000007fU, epn + 0x000U);
+			}
+			wmb();
+			udelay(50);
+
+			(void)bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+			msleep(15);
+
+			c4  = readl(txw + 0x704U);
+			c8  = readl(txw + 0x708U);
+			c10 = readl(txw + 0x710U);
+			c24 = readl(txw + 0x724U);
+			c28 = readl(txw + 0x728U);
+			c34 = readl(txw + 0x734U);
+			writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U);  pde0 = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(21), txw + 0x740U); ste0 = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(19), txw + 0x740U); sts0 = readl(txw + 0x748U);
+			writel(1U, txw + 0x744U); writel(BIT(19), txw + 0x740U); sts1 = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(27), txw + 0x740U); req0 = readl(txw + 0x748U);
+			writel(1U, txw + 0x744U); writel(BIT(27), txw + 0x740U); req1 = readl(txw + 0x748U);
+			writel(0U, txw + 0x744U); writel(BIT(16), txw + 0x740U); bpmf = readl(txw + 0x748U);
+			l2e = readl(epn + 0x162cU);
+			mint = readl(epn + 0x105cU);
+			rptp = readl(epn + 0x10a8U);
+			seq = readb(c1m + 0x300U);
+			hcnt = readb(c1m + 0x340U);
+			pr_info("tx_probe17[%s] ddrpd=%u pdd=%u sts=%u flsh=%u len=%u pkt=%u pde=%x ste=%x sts0=%08x/%08x req=%08x/%08x bpmf=%08x l2e=%x mint=%x rpt=%x seq=%u/%u\n",
+				names[st], c4, c8, c10, c24, c28, c34, pde0, ste0,
+				sts0, sts1, req0, req1, bpmf, l2e, mint, rptp, seq, hcnt);
+
+			if (st == 1) {
+				/* Now flip UTXEN 0->1 WITHOUT sending any new packet! */
+				writel(0x60001133U, epn + 0x1000U);
+				wmb();
+				msleep(15);
+				c4  = readl(txw + 0x704U);
+				c10 = readl(txw + 0x710U);
+				c24 = readl(txw + 0x724U);
+				c34 = readl(txw + 0x734U);
+				writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U);  pde0 = readl(txw + 0x748U);
+				writel(0U, txw + 0x744U); writel(BIT(21), txw + 0x740U); ste0 = readl(txw + 0x748U);
+				l2e = readl(epn + 0x162cU);
+				seq = readb(c1m + 0x300U);
+				hcnt = readb(c1m + 0x340U);
+				pr_info("tx_probe17[B_after_utx1] ddrpd=%u sts=%u flsh=%u pkt=%u pde=%x ste=%x l2e=%x seq=%u/%u\n",
+					c4, c10, c24, c34, pde0, ste0, l2e, seq, hcnt);
+			}
+		}
+		iounmap(c1m);
+		iounmap(txw);
+		return count;
+	}
+
+	if (mode >= 12U && mode <= 16U) {
+		static const u8 dummy[60] = {
+			0x01, 0x80, 0xc2, 0x00, 0x00, 0x01,
+			0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+			0x88, 0x08, 0x00, 0x04,
+		};
+		void __iomem *txl = ioremap(0x82d10000ULL, 0x800U);
+		u32 saved_rst = 0, a, c0, c4, c8, c10, c24, c28, c34, pde0, pde1;
+		u32 pd[4] = { 0 }, lpd[4] = { 0 };
+		int xret;
+
+		txw = ioremap(0x80170000ULL, 0x800U);
+		if (!txw) {
+			if (txl) iounmap(txl);
+			return -ENOMEM;
+		}
+		if (txl) {
+			for (a = 0; a < 4U; a++) {
+				writel(a, txl + 0x744U);
+				writel(BIT(0), txl + 0x740U);
+				lpd[a] = readl(txl + 0x748U);
+			}
+			pr_info("tx_probe[%u] LAN4 cfg: mac=%x bb1=%x bb2=%x ddr=%x dma=%x sdma=%x sbpm=%x tml0=%x dfifo=%x arb=%x bbr=%x clk=%x pd=%08x %08x %08x %08x\n",
+				mode,
+				readl(txl + 0x000U), readl(txl + 0x004U),
+				readl(txl + 0x008U), readl(txl + 0x00cU),
+				readl(txl + 0x020U), readl(txl + 0x024U),
+				readl(txl + 0x028U), readl(txl + 0x02cU),
+				readl(txl + 0x03cU), readl(txl + 0x040U),
+				readl(txl + 0x044U), readl(txl + 0x0b8U),
+				lpd[0], lpd[1], lpd[2], lpd[3]);
+			iounmap(txl);
+		}
+		pr_info("tx_probe[%u] WAN pre: mac=%x bb1=%x bb2=%x ddr=%x dma=%x sdma=%x sbpm=%x tml0=%x dfifo=%x arb=%x bbr=%x clk=%x epn=%x\n",
+			mode,
+			readl(txw + 0x000U), readl(txw + 0x004U),
+			readl(txw + 0x008U), readl(txw + 0x00cU),
+			readl(txw + 0x020U), readl(txw + 0x024U),
+			readl(txw + 0x028U), readl(txw + 0x02cU),
+			readl(txw + 0x03cU), readl(txw + 0x040U),
+			readl(txw + 0x044U), readl(txw + 0x0b8U),
+			readl(txw + 0x350U));
+
+		/* Drain clear-on-read counters */
+		for (a = 0x700U; a < 0x740U; a += 4U)
+			(void)readl(txw + a);
+
+		if (mode == 12U || mode == 13U) {
+			/* Hold EPON_TOP completely in reset (EPN dead!) */
+			if (pon && pon->epon_top) {
+				saved_rst = readl(pon->epon_top + 0x000U);
+				writel(0U, pon->epon_top + 0x000U);
+				wmb();
+				udelay(50);
+			}
+			writel(mode == 13U ? 1U : 4U, txw + 0x000U);
+		} else if (mode == 14U) {
+			/* EPN alive, MACTYPE=1 (GPON) */
+			writel(1U, txw + 0x000U);
+		} else if (mode == 15U) {
+			/* EPN alive, MACTYPE=4, align BBROUTE/CLKGATE/SBPMCFG/DFIFO */
+			writel(4U, txw + 0x000U);
+			writel(0U, txw + 0x044U);
+			writel(0U, txw + 0x0b8U);
+			writel(0x00000c00U, txw + 0x028U);
+			writel(0x1805fcbfU, txw + 0x03cU);
+		} else if (mode == 16U) {
+			/* EPN alive, MACTYPE=4, flush L2S Q0 + clear UTXEN=0 */
+			u32 pre_e = 0, post_e = 0, c0v = 0;
+
+			writel(4U, txw + 0x000U);
+			if (pon && pon->epon_top && pon->mac.mac_regs_safe) {
+				pre_e = readl(pon->epon_top + 0x162cU);
+				writel(BIT(31) | 0U, pon->epon_top + 0x125cU);
+				udelay(100);
+				writel(0U, pon->epon_top + 0x125cU);
+				post_e = readl(pon->epon_top + 0x162cU);
+				c0v = readl(pon->epon_top + 0x1000U);
+				writel(c0v & ~(u32)BIT(5), pon->epon_top + 0x1000U);
+				pr_info("tx_probe[16] EPN l2s_empty: pre=%x post=%x ctl0=%x->%x\n",
+					pre_e, post_e, c0v, c0v & ~(u32)BIT(5));
+			}
+		}
+		wmb();
+		xret = bcm6856_xrdp_pon_xmit_raw(dummy, sizeof(dummy), 0, 0);
+		msleep(20);
+
+		c0  = readl(txw + 0x700U);
+		c4  = readl(txw + 0x704U);
+		c8  = readl(txw + 0x708U);
+		c10 = readl(txw + 0x710U);
+		c24 = readl(txw + 0x724U);
+		c28 = readl(txw + 0x728U);
+		c34 = readl(txw + 0x734U);
+		writel(0U, txw + 0x744U); writel(BIT(2), txw + 0x740U);
+		pde0 = readl(txw + 0x748U);
+		writel(1U, txw + 0x744U); writel(BIT(2), txw + 0x740U);
+		pde1 = readl(txw + 0x748U);
+		for (a = 0; a < 4U; a++) {
+			writel(a, txw + 0x744U);
+			writel(BIT(0), txw + 0x740U);
+			pd[a] = readl(txw + 0x748U);
+		}
+		pr_info("tx_probe[%u] RES: xret=%d srampd=%u ddrpd=%u pddrop=%u sts=%u flush=%u lenerr=%u ddrpkt=%u pd_e=%x/%x pd=%08x %08x %08x %08x\n",
+			mode, xret, c0, c4, c8, c10, c24, c28, c34, pde0, pde1,
+			pd[0], pd[1], pd[2], pd[3]);
+
+		if ((mode == 12U || mode == 13U) && pon && pon->epon_top && saved_rst) {
+			writel(saved_rst, pon->epon_top + 0x000U);
+			wmb();
+		}
+		if (mode == 16U && pon && pon->epon_top && pon->mac.mac_regs_safe) {
+			writel(0x60001133U, pon->epon_top + 0x1000U);
+			wmb();
+		}
+		writel(4U, txw + 0x000U);
+		iounmap(txw);
+		return count;
+	}
+
+	/* Default (mode 0): current compiled rnr_worker.S */
+	w4 = 0x83a78000U; /* mov r26, r15 */
+	w5 = 0x82fb8000U; /* mov r15, r23 (W1[31:28]=0) */
+	w6 = 0xcc0421c1U; /* bb_msg r0, r8(0x2f), r14, b14=0, b13=1, cmd=0x01 */
+	w7 = 0x82fd0000U; /* mov r15, r26 (restores W1[31]=1) */
+
+	if (mode == 1U) {
+		/* Keep 0x2f (r14=0, r15=len), clear W1[31:28]=0 on 0x2e */
+		w7 = 0xfc000000U; /* nop */
+	} else if (mode == 2U || mode == 6U || mode == 11U) {
+		/* Skip 0x2f completely, send ONLY 0x2e with W0=0, W1=len */
+		w6 = 0xfc000000U; /* nop */
+		w7 = 0xfc000000U; /* nop */
+	} else if (mode == 3U) {
+		/* Stock fw_binary_3 0x2f W0=0x88000000 + W1=len, then 0x2e W0=0 W1=len */
+		w4 = 0xb0e8800cU; /* movi.hi.z r14, 0x8800 */
+		w5 = 0x82fb8000U; /* mov r15, r23 */
+		w6 = 0xcc0421c1U; /* bb_msg 0x2f b14=0, b13=1 */
+		w7 = 0xb0e00004U; /* movi r14, 0x0000 */
+	} else if (mode == 4U) {
+		/* 32-bit 0x2f (b14=0, b13=0, r15=len), then 0x2e W0=0 W1=len */
+		w6 = 0xcc0401e1U; /* bb_msg r0, r8(0x2f), r15, b14=0, b13=0, cmd=0x01 */
+		w7 = 0xfc000000U; /* nop */
+	} else if (mode == 5U) {
+		/* Stock W0=0x80000000 on 0x2f + 0x2e W0=0 W1=len */
+		w4 = 0xb0e8000cU; /* movi.hi.z r14, 0x8000 */
+		w5 = 0x82fb8000U; /* mov r15, r23 */
+		w6 = 0xcc0421c1U; /* bb_msg 0x2f b14=0, b13=1 */
+		w7 = 0xb0e00004U; /* movi r14, 0x0000 */
+	} else if (mode == 7U) {
+		/* Skip 0x2f, send ONLY 0x2e with W0=0, W1=0x80000000|len (fw_binary_3 0x0349) */
+		w6 = 0xfc000000U; /* nop */
+		/* w7 keeps mov r15, r26 (W1[31]=1) */
+	} else if (mode == 8U) {
+		/* Skip 0x2f, send ONLY 0x2e with W0=0x80000000 (valid=1), W1=len */
+		w4 = 0xb0e8000cU; /* movi.hi.z r14, 0x8000 */
+		w5 = 0x82fb8000U; /* mov r15, r23 */
+		w6 = 0xfc000000U; /* nop */
+		w7 = 0xfc000000U; /* nop */
+	} else if (mode == 9U) {
+		/* Skip 0x2f, send ONLY 0x2e with W0=0x80000000, W1=0x80000000|len */
+		w4 = 0xb0e8000cU; /* movi.hi.z r14, 0x8000 */
+		w5 = 0xfc000000U; /* nop (keep r15 = 0x80000000|len) */
+		w6 = 0xfc000000U; /* nop */
+		w7 = 0xfc000000U; /* nop */
+	} else if (mode == 10U) {
+		/* Keep 0x2f + 0x2e with W0=0, W1=len, and test MACTYPE=3 (1G EPON) */
+		w7 = 0xfc000000U; /* nop */
+	}
+
+	if (pon && pon->epon_top && pon->mac.mac_regs_safe) {
+		if (mode == 6U) {
+			writel(0U, pon->epon_top + 0x1008U); /* EPN_ENABLE_GRANTS=0 */
+			writel(0U, pon->epon_top + 0x104cU); /* EPN_ENABLE_UPSTREAM=0 */
+		} else {
+			writel(1U, pon->epon_top + 0x1008U);
+			writel(1U, pon->epon_top + 0x104cU);
+		}
+	}
+	txw = ioremap(0x80170000ULL, 0x800U);
+	if (txw) {
+		if (mode == 10U) {
+			writel(3U, txw + 0x000U); /* MACTYPE=3 (EPON 1G) */
+			writel(8U, txw + 0x350U); /* EPNCFG=ADDCRC */
+		} else if (mode == 11U) {
+			writel(4U, txw + 0x000U); /* MACTYPE=4 (XEPON) */
+			writel(0xcU, txw + 0x350U); /* EPNCFG=CONSIDERFULL|ADDCRC */
+		} else {
+			writel(4U, txw + 0x000U);
+			writel(8U, txw + 0x350U);
+		}
+		iounmap(txw);
+	}
+
+	c1_regs = ioremap(0x82281000ULL, 0x100U);
+	c1_inst = ioremap(0x82230000ULL, 0x8000U);
+	c1_pred = ioremap(0x8223c000ULL, 0x1000U);
+	if (!c1_regs || !c1_inst || !c1_pred) {
+		if (c1_regs) iounmap(c1_regs);
+		if (c1_inst) iounmap(c1_inst);
+		if (c1_pred) iounmap(c1_pred);
+		return -ENOMEM;
+	}
+	writel(0x01ffe700U, c1_regs);
+	wmb();
+	udelay(20);
+
+	if (!g_c1_emit_pc) {
+		for (pc = 0x0280U; pc < 0x0480U; pc++) {
+			u32 cur = be32_to_cpu((__force __be32)readl(c1_inst + pc * 4U));
+			u32 p2 = be32_to_cpu((__force __be32)readl(c1_inst + (pc - 2U) * 4U));
+
+			if (cur == 0xccc541c1U && p2 == 0xcc0421c1U) {
+				g_c1_emit_pc = pc;
+				break;
+			}
+		}
+	}
+	if (!g_c1_emit_pc) {
+		u32 s = be32_to_cpu((__force __be32)readl(c1_inst + 0x0348U * 4U));
+
+		writel(0x01ffe701U, c1_regs);
+		wmb();
+		pr_err("tx_probe: pattern not found (0x0348=0x%08x)\n", s);
+		iounmap(c1_regs);
+		iounmap(c1_inst);
+		iounmap(c1_pred);
+		return -EFAULT;
+	}
+	pc = g_c1_emit_pc;
+	writel((__force u32)cpu_to_be32(w4), c1_inst + (pc - 4U) * 4U);
+	writel((__force u32)cpu_to_be32(w5), c1_inst + (pc - 3U) * 4U);
+	writel((__force u32)cpu_to_be32(w6), c1_inst + (pc - 2U) * 4U);
+	writel((__force u32)cpu_to_be32(w7), c1_inst + (pc - 1U) * 4U);
+	for (g = (pc - 4U) >> 4; g <= (pc - 1U) >> 4; g++) {
+		u32 pred16 = 0;
+
+		for (b = 0; b < 16U; b++) {
+			u32 insn = be32_to_cpu((__force __be32)readl(c1_inst + ((g << 4) + b) * 4U));
+
+			if ((insn & 0xe0000000U) && (hweight32(insn) & 1U))
+				pred16 |= BIT(b);
+		}
+		writel((__force u32)cpu_to_be32(pred16), c1_pred + g * 4U);
+	}
+	wmb();
+	writel(0x01ffe701U, c1_regs);
+	wmb();
+	pr_info("tx_probe: mode=%u patched pc=0x%04x\n", mode, pc);
+	iounmap(c1_regs);
+	iounmap(c1_inst);
+	iounmap(c1_pred);
+	return count;
+}
+static struct kobj_attribute attr_tx_probe = __ATTR_WO(tx_probe);
+
 static struct attribute *bcm6856_pon_attrs[] = {
+	&attr_tx_probe.attr,
 	&attr_enabled.attr,
 	&attr_mode.attr,
 	&attr_active_mode.attr,
@@ -5556,58 +7591,73 @@ static int bcm6856_pon_probe(struct platform_device *pdev)
 	pon->mac.laser_inhibit_mask = PON_LASER_INH_USER_DIS;
 	strscpy(pon->mac.last_hw_lpbk_detail, "not_run",
 		sizeof(pon->mac.last_hw_lpbk_detail));
-	if (of_machine_is_compatible("fiberhome,hg5382a3")) {
-		strscpy(pon->default_vendor_id, "FHTT", sizeof(pon->default_vendor_id));
-		strscpy(pon->default_equip_id, "HG5382A3", sizeof(pon->default_equip_id));
-	} else {
-		strscpy(pon->default_vendor_id, soc->default_vendor_id,
-			sizeof(pon->default_vendor_id));
-		strscpy(pon->default_equip_id, soc->default_equip_id,
-			sizeof(pon->default_equip_id));
-	}
-	strscpy(pon->vendor_id, pon->default_vendor_id, sizeof(pon->vendor_id));
-	strscpy(pon->equipment_id, pon->default_equip_id, sizeof(pon->equipment_id));
-	strscpy(pon->oam_model, pon->default_equip_id, sizeof(pon->oam_model));
-	strscpy(pon->laser_interlock_reason, "boot_safe_off",
-		sizeof(pon->laser_interlock_reason));
+	{
+		bool is_hg5382a3 = of_machine_is_compatible("fiberhome,hg5382a3");
 
-	pon->lbe_pin = BCM6856_PIN_LBE_DEFAULT;
-	pon->lbe_func = BCM6856_PIN_LBE_FUNC_DEF;
-	pon->rogue_pin = BCM6856_PIN_ROGUE_DEFAULT;
-	pon->rogue_func = BCM6856_PIN_ROGUE_FUNC_DEF;
-	if (soc->soc_id == BCM685XX_PON_SOC_6856) {
-		pon->has_lbe_pin = true;
-		pon->has_rogue_pin = true;
-	}
-	if (!of_property_read_u32(np, "brcm,lbe-pin", &pon->lbe_pin))
-		pon->has_lbe_pin = true;
-	of_property_read_u32(np, "brcm,lbe-func", &pon->lbe_func);
-	if (of_property_read_bool(np, "brcm,lbe-active-low")) {
-		pon->lbe_active_low = true;
-		pon->has_dt_lbe_pol = true;
-	} else if (of_property_read_bool(np, "brcm,lbe-active-high")) {
-		pon->lbe_active_low = false;
-		pon->has_dt_lbe_pol = true;
-	}
-	pon->los_gpio_is_sd = soc->los_gpio_is_sd;
-	if (of_property_read_bool(np, "brcm,los-gpio-is-sd")) {
-		pon->los_gpio_is_sd = true;
-		pon->has_dt_los_pol = true;
-	} else if (of_property_read_bool(np, "brcm,los-gpio-is-los")) {
-		pon->los_gpio_is_sd = false;
-		pon->has_dt_los_pol = true;
-	}
-	pon->i2c_rx_los_is_sd = false;
-	if (of_property_read_bool(np, "brcm,i2c-rx-los-is-sd")) {
-		pon->i2c_rx_los_is_sd = true;
-		pon->has_dt_i2c_los_pol = true;
-	} else if (of_property_read_bool(np, "brcm,i2c-rx-los-is-los")) {
+		if (is_hg5382a3) {
+			strscpy(pon->default_vendor_id, "FHTT",
+				sizeof(pon->default_vendor_id));
+			strscpy(pon->default_equip_id, "HG5382A3",
+				sizeof(pon->default_equip_id));
+		} else {
+			strscpy(pon->default_vendor_id, soc->default_vendor_id,
+				sizeof(pon->default_vendor_id));
+			strscpy(pon->default_equip_id, soc->default_equip_id,
+				sizeof(pon->default_equip_id));
+		}
+		strscpy(pon->vendor_id, pon->default_vendor_id,
+			sizeof(pon->vendor_id));
+		strscpy(pon->equipment_id, pon->default_equip_id,
+			sizeof(pon->equipment_id));
+		strscpy(pon->oam_model, pon->default_equip_id,
+			sizeof(pon->oam_model));
+		strscpy(pon->laser_interlock_reason, "boot_safe_off",
+			sizeof(pon->laser_interlock_reason));
+
+		pon->lbe_pin = BCM6856_PIN_LBE_DEFAULT;
+		pon->lbe_func = BCM6856_PIN_LBE_FUNC_DEF;
+		pon->rogue_pin = BCM6856_PIN_ROGUE_DEFAULT;
+		pon->rogue_func = BCM6856_PIN_ROGUE_FUNC_DEF;
+		if (soc->soc_id == BCM685XX_PON_SOC_6856) {
+			pon->has_lbe_pin = true;
+			/* HG5382A3 leaves OEM IN_ROUGUE_DE = -1 (disconnected) */
+			if (!is_hg5382a3)
+				pon->has_rogue_pin = true;
+		}
+		if (!of_property_read_u32(np, "brcm,lbe-pin", &pon->lbe_pin))
+			pon->has_lbe_pin = true;
+		of_property_read_u32(np, "brcm,lbe-func", &pon->lbe_func);
+		if (of_property_read_bool(np, "brcm,lbe-active-low")) {
+			pon->lbe_active_low = true;
+			pon->has_dt_lbe_pol = true;
+		} else if (of_property_read_bool(np, "brcm,lbe-active-high")) {
+			pon->lbe_active_low = false;
+			pon->has_dt_lbe_pol = true;
+		}
+		pon->los_gpio_is_sd = soc->los_gpio_is_sd;
+		if (of_property_read_bool(np, "brcm,los-gpio-is-sd")) {
+			pon->los_gpio_is_sd = true;
+			pon->has_dt_los_pol = true;
+		} else if (of_property_read_bool(np, "brcm,los-gpio-is-los")) {
+			pon->los_gpio_is_sd = false;
+			pon->has_dt_los_pol = true;
+		}
 		pon->i2c_rx_los_is_sd = false;
-		pon->has_dt_i2c_los_pol = true;
+		if (of_property_read_bool(np, "brcm,i2c-rx-los-is-sd")) {
+			pon->i2c_rx_los_is_sd = true;
+			pon->has_dt_i2c_los_pol = true;
+		} else if (of_property_read_bool(np, "brcm,i2c-rx-los-is-los")) {
+			pon->i2c_rx_los_is_sd = false;
+			pon->has_dt_i2c_los_pol = true;
+		}
+		if (!is_hg5382a3) {
+			if (!of_property_read_u32(np, "brcm,rogue-pin",
+						  &pon->rogue_pin))
+				pon->has_rogue_pin = true;
+			of_property_read_u32(np, "brcm,rogue-func",
+					     &pon->rogue_func);
+		}
 	}
-	if (!of_property_read_u32(np, "brcm,rogue-pin", &pon->rogue_pin))
-		pon->has_rogue_pin = true;
-	of_property_read_u32(np, "brcm,rogue-func", &pon->rogue_func);
 
 	/* 1. Load factory NVMEM identity FIRST (cleanly defers if ubi_factory pending) */
 	ret = bcm6856_pon_load_factory_nvmem(pon);

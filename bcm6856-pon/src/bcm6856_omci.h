@@ -83,6 +83,7 @@
 #define ME_MAC_BRIDGE_PORT_TBL	50u
 #define ME_PM_BRIDGE		51u
 #define ME_PM_BRIDGE_PORT	52u
+#define ME_VLAN_TAG_OPER	78u
 #define ME_MAC_BP_PREASSIGN	79u
 #define ME_VLAN_FILTER		84u
 #define ME_PM_ETH_2		89u
@@ -103,6 +104,7 @@
 #define ME_GAL_ETH_PROFILE	272u
 #define ME_THRESH_DATA_1	273u
 #define ME_THRESH_DATA_2	274u
+#define ME_PM_GAL_ETH		276u
 #define ME_PRIO_Q		277u
 #define ME_TRAF_SCHED		278u
 #define ME_TRAF_DESC		280u
@@ -135,8 +137,10 @@
 #define ME_HW_PRIV_FF32		0xFF32u /* 65330 */
 #define ME_HW_PRIV_FF42		0xFF42u /* 65346 */
 #define ME_CUC_EXT_CAP		0xFFB1u /* 65457 */
+#define ME_CMCC_OPT_TRANS_INFO	0xFFB2u /* 65458 */
 #define ME_CTC_EXT_CAP		0xFFF9u /* 65529 */
 #define ME_CTC_LOID_ALT		0xFFFAu /* 65530 */
+#define ME_CTC_MCAST_OPER_PROF	0xFFFBu /* 65531 */
 
 /* Capacity limits */
 #define OMCI_MAX_ME_DATA	128u
@@ -193,7 +197,15 @@ enum pon_oam_sn_fmt {
 	PON_OAM_SN_HUAWEI54
 };
 
+enum pon_omci_mode {
+	PON_OMCI_MODE_UNKNOWN = 0,
+	PON_OMCI_MODE_GPON,
+	PON_OMCI_MODE_XGPON,
+	PON_OMCI_MODE_XGSPON
+};
+
 struct pon_daemon_config {
+	char pon_mode[16];
 	char vendor_id[8];
 	bool vendor_id_explicit;
 	char serial_number[24];
@@ -214,6 +226,7 @@ struct pon_daemon_config {
 	bool omci_extended;
 	uint16_t vendor_product_code;
 	uint16_t veip_entity_id;
+	bool veip_entity_id_explicit;
 	bool disable_enhanced_security;
 	uint8_t oam_auth_info[10];
 	bool has_oam_auth_info;
@@ -289,6 +302,10 @@ struct omci_optical_ddm {
 	uint8_t tx_dark_retries;
 	uint8_t los;
 	uint8_t tx_fault;
+	char trx_type[24];
+	char trx_vendor[24];
+	char trx_part[24];
+	char trx_sn[24];
 };
 
 /* Resolved OMCI datapath summary */
@@ -389,6 +406,11 @@ struct omci_state {
 	uint8_t active_framing; /* OMCI_DEV_BASELINE or OMCI_DEV_EXTENDED */
 	bool base_44b;		/* true when responding to 44B XG-PON1 Baseline 0x0A */
 	bool is_ngpon_mode;	/* true when active kernel PON mode is XG-PON1 or XGS-PON */
+	enum pon_omci_mode detected_pon_mode;
+	char fac_bob_chiptype[32];
+	char fac_bob_fcsn[32];
+	char fac_supported_modes[64];
+	bool fac_loaded;
 	uint32_t kernel_key_epoch;
 	uint8_t reg_omci_ik[16];
 	bool reg_omci_ik_valid;
@@ -434,6 +456,7 @@ struct omci_state {
 
 /* Lifecycle & configuration */
 void omci_config_defaults(struct pon_daemon_config *cfg);
+void omci_apply_board_defaults(struct pon_daemon_config *cfg);
 void omci_parse_psk(struct pon_daemon_config *cfg);
 void omci_encode_serial(const char *vendor, const char *serial, uint8_t out[8]);
 void omci_effective_vendor(const struct pon_daemon_config *cfg, char out[5]);

@@ -279,6 +279,12 @@ static const u8 epon_mpcp_dst_mac[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x01 };
 /* Wall-clock deadline for 2-second 10G RX RS-FEC auto-toggle */
 static unsigned long g_epon_fec_toggle_jiffies;
 
+/* Per-LLID active encryption masks (P2-1; cleared on init/stop) */
+static u32 g_epon_lif_ds_enc_mask;
+static u32 g_epon_lif_us_enc_mask;
+static u32 g_epon_xif_ds_enc_mask;
+static u32 g_epon_xif_us_enc_mask;
+
 /* =========================================================================
  * 2. Sub-Block Reset Safety Gates & Non-Contiguous Register Offset Helpers
  * ========================================================================= */
@@ -487,31 +493,41 @@ static void epon_xif_set_tx_fec(struct bcm6856_pon_dev *pon, bool enable)
 static void epon_set_idle_overhead(struct bcm6856_pon_dev *pon, u16 sync_tq,
 				   bool is_non_disc)
 {
-	u32 on_tq = max_t(u32, sync_tq, 32U);
+	/*
+	 * Matches stock PonMgrSetIdleTime() + EponSetIdleTime():
+	 *   - on_total = laser_on(32) + sync_tq (e.g. 64 TQ for sync_tq=32)
+	 *   - off_tq   = laser_off(32)
+	 *   - transport_tq = 13 TQ for 10G US, 58 TQ for 1G US
+	 *   - EPN_UP_TIME_STAMP_OFF = ((on_total + 4) << 16) | (on_total + 4)
+	 *   - ovr = on_total + off_tq + (is_10g_us ? 2 : 0)
+	 *   - Discovery: DISC_GRANT_OVR_HD = ovr, DN_DISCOVERY_SIZE = ovr + transport_tq
+	 *   - Normal:    GRANT_OVR_HD = (ovr << 16) | ovr
+	 */
+	u32 on_total = (32U + (u32)sync_tq) & 0xffffU;
 	u32 off_tq = 32U;
-	u32 transport_tq = epon_is_10g_sym(pon) ? 58U : 13U;
-	u32 up_ts_hi = (transport_tq + 4U) & 0xffffU;
-	u32 up_ts_lo = (on_tq + off_tq + transport_tq + 16U) & 0xffffU;
+	u32 transport_tq = epon_is_10g_sym(pon) ? 13U : 58U;
+	u32 up_ts = (on_total + 4U) & 0xffffU;
+	u32 ovr = (on_total + off_tq + (epon_is_10g_sym(pon) ? 2U : 0U)) & 0xffffU;
 
 	if (epon_is_10g_sym(pon) &&
 	    epon_subblock_ready(pon, epon_rst_xif_bit(pon))) {
-		writel(on_tq & 0xffffU,
+		writel(on_total,
 		       pon->epon_top + (is_non_disc ? XIF_GNT_OVERHEAD :
 						      XIF_DISCOVER_OVERHEAD));
 	}
 
 	if (epon_subblock_ready(pon, EPON_RST_EPN_N)) {
-		writel((up_ts_hi << 16) | up_ts_lo,
+		writel((up_ts << 16) | up_ts,
 		       pon->epon_top + epn_reg_mid(pon, EPN_UP_TIME_STAMP_OFF));
 		if (is_non_disc) {
-			writel(((off_tq & 0xffffU) << 16) | (on_tq & 0xffffU),
+			writel((ovr << 16) | ovr,
 			       pon->epon_top +
 			       epn_reg_mid(pon, EPN_GRANT_OVR_HD));
 		} else {
-			writel(on_tq & 0xffffU,
+			writel(ovr,
 			       pon->epon_top +
 			       epn_reg_mid(pon, EPN_DISC_GRANT_OVR_HD));
-			writel((on_tq + off_tq) & 0xffffU,
+			writel((ovr + transport_tq) & 0xffffU,
 			       pon->epon_top +
 			       epn_reg_mid(pon, EPN_DN_DISCOVERY_SIZE));
 		}
@@ -608,7 +624,7 @@ static int epon_send_register_req(struct bcm6856_pon_dev *pon, u8 llid_idx,
 	put_unaligned_be16(MPCP_OPCODE_REGISTER_REQ, frame + 14);
 	put_unaligned_be32(pon->mac.local_mpcp_tq, frame + 16);
 	frame[20] = flags; /* 1=REGISTER, 2=DEREGISTER */
-	frame[21] = 0x04U; /* pending_grants = 4 */
+	frame[21] = 0x10U; /* pending_grants = 16 (matches stock bcmepon.ko) */
 	/*
 	 * IEEE 802.3av Table 77-1:
 	 *   0x0022 = 10G/10G Symmetric (bit 1: 10G capable, bit 5: 10G attempt)
@@ -741,10 +757,23 @@ static void epon_init_epn_mac(struct bcm6856_pon_dev *pon, bool is_10g,
 	writel(0U, pon->epon_top + epn_reg_mid(pon, EPN_AES_CFG_0));
 	writel(0U, pon->epon_top + epn_aes_cfg_1_off(pon));
 
-	/* Default grant overhead for laser_on=32 TQ, laser_off=32 TQ */
-	writel((48U << 16) | 40U,
-	       pon->epon_top + epn_reg_mid(pon, EPN_GRANT_OVR_HD));
-	writel(40U, pon->epon_top + epn_reg_mid(pon, EPN_DISC_GRANT_OVR_HD));
+	/*
+	 * Filter hardware Discovery GATEs by upstream rate (stock
+	 * EponFilterDiscoveryGates): mask = ~val & 0xffff, match = val:
+	 *   10G/10G Sym -> 0xffdf0020 (accept 10G US windows 0x002x only)
+	 *   10G/1G Asym -> 0xffef0010 (accept 1G US windows 0x001x only)
+	 *   1G-EPON     -> 0xffff0000 (accept all 1G Discovery GATEs)
+	 */
+	{
+		u32 df_val = is_10g ? (is_10g_sym ? 0x0020U : 0x0010U) : 0x0000U;
+
+		writel(((~df_val & 0xffffU) << 16) | df_val,
+		       pon->epon_top + EPN_DISCOVERY_FILTER);
+	}
+
+	/* Default grant overhead for sync_tq=32, laser_on=32, laser_off=32 */
+	epon_set_idle_overhead(pon, 32U, false);
+	epon_set_idle_overhead(pon, 32U, true);
 
 	/*
 	 * Reset & release queues; enable Link 0 grants + upstream + PASS_GATES
@@ -987,6 +1016,10 @@ int bcm6856_pon_epon_init(struct bcm6856_pon_dev *pon,
 
 	pon->mac.us_fec_active = is_10g_sym;
 	pon->mac.epon_us_fec_mask = is_10g_sym ? 0xffffffffU : 0U;
+	g_epon_lif_ds_enc_mask = 0U;
+	g_epon_lif_us_enc_mask = 0U;
+	g_epon_xif_ds_enc_mask = 0U;
+	g_epon_xif_us_enc_mask = 0U;
 	pon->mac.ds_fec_active = is_10g;
 	pon->mac.loopback_active = false;
 	pon->mac.rx_frame_sync = false;
@@ -1057,6 +1090,11 @@ void bcm6856_pon_epon_stop(struct bcm6856_pon_dev *pon)
 		WRITE_ONCE(pon->mac.llid_registered[i], false);
 		pon->mac.llid_val[i] = 0;
 	}
+
+	g_epon_lif_ds_enc_mask = 0U;
+	g_epon_lif_us_enc_mask = 0U;
+	g_epon_xif_ds_enc_mask = 0U;
+	g_epon_xif_us_enc_mask = 0U;
 
 	WRITE_ONCE(pon->mac.mac_regs_safe, false);
 	pon->mac.hw_active = false;
@@ -1643,7 +1681,7 @@ int bcm6856_pon_epon_deregister(struct bcm6856_pon_dev *pon, u8 llid_idx,
 
 static int epon_lif_write_key(struct bcm6856_pon_dev *pon, u8 llid_idx,
 			      u8 key_idx, u8 mode, const u8 key[16],
-			      bool upstream_only)
+			      bool upstream)
 {
 	u32 sec, cmd = 0, w, ram_sel, addr;
 	u32 words[8] = { 0 };
@@ -1652,70 +1690,166 @@ static int epon_lif_write_key(struct bcm6856_pon_dev *pon, u8 llid_idx,
 	if (!epon_subblock_ready(pon, EPON_RST_LIF_N))
 		return -ENODEV;
 
+	if (mode == 0U) {
+		/*
+		 * P0-2 / P2-1: Clear per-LLID key slot(s) (DATA[0..7]=0) first.
+		 * Only turn off global LIF_SEC_ENDN/ENUP when no other LLID
+		 * remains encrypted in this direction (preserving the other
+		 * direction's enable/scheme bits — P0-4).
+		 */
+		ram_sel = upstream ? 3U : 1U;
+		for (w = 0; w < (upstream ? 1U : 2U); w++) {
+			ret = readl_poll_timeout_atomic(
+				pon->epon_top + LIF_DATA_PORT_CMD, cmd,
+				!(cmd & BIT(31)), 5, 1000);
+			if (ret)
+				return ret;
+
+			for (addr = 0; addr < 8U; addr++)
+				writel(0U,
+				       pon->epon_top + LIF_DATA_PORT_DATA(addr));
+
+			addr = upstream ? (u32)llid_idx :
+					  (((u32)llid_idx << 1) | w);
+			writel((ram_sel << 24) | (1U << 16) | addr,
+			       pon->epon_top + LIF_DATA_PORT_CMD);
+			ret = readl_poll_timeout_atomic(
+				pon->epon_top + LIF_DATA_PORT_CMD, cmd,
+				!(cmd & BIT(31)), 5, 1000);
+			if (ret)
+				return ret;
+		}
+
+		if (upstream) {
+			g_epon_lif_us_enc_mask &= ~BIT(llid_idx);
+			if (!g_epon_lif_us_enc_mask) {
+				sec = readl(pon->epon_top + LIF_SEC_CONTROL);
+				sec &= ~(LIF_SEC_ENUP | GENMASK(8, 7));
+				sec |= LIF_SEC_UPRSTN_PRE | LIF_SEC_DNRSTN_PRE |
+				       LIF_SEC_DIS_MPCP_ENC |
+				       LIF_SEC_DIS_OAM_ENC;
+				writel(sec, pon->epon_top + LIF_SEC_CONTROL);
+			}
+		} else {
+			g_epon_lif_ds_enc_mask &= ~BIT(llid_idx);
+			if (!g_epon_lif_ds_enc_mask) {
+				sec = readl(pon->epon_top + LIF_SEC_CONTROL);
+				sec &= ~(LIF_SEC_ENDN | GENMASK(6, 4) |
+					 LIF_SEC_TRIPLE_CHURN);
+				sec |= LIF_SEC_UPRSTN_PRE | LIF_SEC_DNRSTN_PRE |
+				       LIF_SEC_DIS_MPCP_ENC |
+				       LIF_SEC_DIS_OAM_ENC | (6U << 4);
+				writel(sec, pon->epon_top + LIF_SEC_CONTROL);
+			}
+		}
+		return 0;
+	}
+
+	/*
+	 * P0-4: Modify ONLY the target direction's enable & scheme fields in
+	 * LIF_SEC_CONTROL, preserving the opposite direction's bits:
+	 *   DS [6:4] SECDNENCRYPTSCHEME: 0=AES, 4=Alt AES, 3=Churn, 5=802.1AE
+	 *   US [8:7] SECUPENCRYPTSCHEME: 0=AES, 3=802.1AE (stock .rodata+0x23d30)
+	 */
 	sec = readl(pon->epon_top + LIF_SEC_CONTROL);
-	sec &= ~(GENMASK(8, 4) | LIF_SEC_ENDN | LIF_SEC_ENUP |
-		 LIF_SEC_TRIPLE_CHURN);
 	sec |= LIF_SEC_UPRSTN_PRE | LIF_SEC_DNRSTN_PRE |
 	       LIF_SEC_DIS_MPCP_ENC | LIF_SEC_DIS_OAM_ENC;
 
 	switch (mode) {
-	case 0: /* Disabled */
-		sec |= (6U << 4);
-		writel(sec, pon->epon_top + LIF_SEC_CONTROL);
-		return 0;
 	case 1: /* IEEE/Teknovus AES-128 */
-		sec |= (upstream_only ? LIF_SEC_ENUP : LIF_SEC_ENDN) |
-		       (0U << 4);
+		if (upstream) {
+			sec &= ~GENMASK(8, 7);
+			sec |= LIF_SEC_ENUP | (0U << 7);
+		} else {
+			sec &= ~(GENMASK(6, 4) | LIF_SEC_TRIPLE_CHURN);
+			sec |= LIF_SEC_ENDN | (0U << 4);
+		}
+		/* P0-3: DATA[0]=key[12..15] .. DATA[3]=key[0..3] (LifKeySet @ 0x64438) */
 		for (w = 0; w < 4U; w++)
-			words[w] = get_unaligned_be32(key + w * 4U);
+			words[w] = get_unaligned_be32(key + (3U - w) * 4U);
+		/* P0-2: BIT(9) key-valid on DS & US (LifKeySet @ 0x64480 / 0x64524) */
+		words[7] = upstream ?
+			   (0x00000200U | (((u32)key_idx & 1U) << 8)) :
+			   0x00000200U;
 		break;
 	case 2: /* Alt 1G AES-128 (CTC/DPOE) */
-		sec |= (upstream_only ? LIF_SEC_ENUP : LIF_SEC_ENDN) |
-		       (4U << 4);
+		if (upstream) {
+			sec &= ~GENMASK(8, 7);
+			sec |= LIF_SEC_ENUP | (0U << 7);
+		} else {
+			sec &= ~(GENMASK(6, 4) | LIF_SEC_TRIPLE_CHURN);
+			sec |= LIF_SEC_ENDN | (4U << 4);
+		}
 		for (w = 0; w < 4U; w++)
-			words[w] = get_unaligned_be32(key + w * 4U);
+			words[w] = get_unaligned_be32(key + (3U - w) * 4U);
+		words[7] = upstream ?
+			   (0x00000200U | (((u32)key_idx & 1U) << 8)) :
+			   0x00000200U;
 		break;
-	case 3: /* CTC Triple Churning (24-bit key, DS only) */
-		if (upstream_only)
+	case 3: /* CTC Triple Churning (24-bit key, DS only; LifKeySet @ 0x644c4) */
+		if (upstream)
 			return 0;
+		sec &= ~GENMASK(6, 4);
 		sec |= LIF_SEC_ENDN | LIF_SEC_TRIPLE_CHURN | (3U << 4);
-		words[0] = (u32)key[0];
-		words[1] = (u32)key[1];
-		words[2] = (u32)key[2];
+		/*
+		 * P0-5: Exact 1G LIF 3-byte churning expansion verified from
+		 * Broadcom LifKeySet @ 0x644c4..0x64520 (cyclic byte rotation
+		 * across DATA[0..2] + low 16 bits in DATA[3]; DATA[7]=0).
+		 */
+		words[0] = ((u32)key[0] << 16) | ((u32)key[1] << 8) | (u32)key[2];
+		words[1] = ((u32)key[2] << 16) | ((u32)key[0] << 8) | (u32)key[1];
+		words[2] = ((u32)key[1] << 16) | ((u32)key[2] << 8) | (u32)key[0];
+		words[3] = ((u32)key[1] << 8) | (u32)key[2];
+		words[7] = 0U;
 		break;
 	case 4: /* IEEE 802.1AE MACsec */
-		sec |= (upstream_only ? LIF_SEC_ENUP : LIF_SEC_ENDN) |
-		       (5U << 4) | (3U << 7);
+		if (upstream) {
+			sec &= ~GENMASK(8, 7);
+			sec |= LIF_SEC_ENUP | (3U << 7);
+		} else {
+			sec &= ~(GENMASK(6, 4) | LIF_SEC_TRIPLE_CHURN);
+			sec |= LIF_SEC_ENDN | (5U << 4);
+		}
 		for (w = 0; w < 4U; w++)
-			words[w] = get_unaligned_be32(key + w * 4U);
+			words[w] = get_unaligned_be32(key + (3U - w) * 4U);
+		words[6] = 1U; /* initial PN=1 (LifKeySet @ 0x64550) */
+		words[7] = upstream ?
+			   (0x00000200U | (((u32)key_idx & 1U) << 8)) :
+			   0x00000200U;
 		break;
 	default:
 		return -EINVAL;
 	}
 
-	if (upstream_only)
-		words[7] = 0x200U | (((u32)key_idx & 1U) << 8);
-
 	writel(sec, pon->epon_top + LIF_SEC_CONTROL);
 
 	ret = readl_poll_timeout_atomic(pon->epon_top + LIF_DATA_PORT_CMD, cmd,
 					!(cmd & BIT(31)), 5, 1000);
-	if (ret)
+	if (ret) {
+		memzero_explicit(words, sizeof(words));
 		return ret;
+	}
 
 	for (w = 0; w < 8U; w++)
 		writel(words[w], pon->epon_top + LIF_DATA_PORT_DATA(w));
 	memzero_explicit(words, sizeof(words));
 
 	/* RAM_SELECT=1 (DS, 64 slots) or 3 (US, 32 slots), OP_CODE=1 (write) */
-	ram_sel = upstream_only ? 3U : 1U;
-	addr = upstream_only ? (u32)llid_idx :
-			       (((u32)llid_idx << 1) | ((u32)key_idx & 1U));
+	ram_sel = upstream ? 3U : 1U;
+	addr = upstream ? (u32)llid_idx :
+			  (((u32)llid_idx << 1) | ((u32)key_idx & 1U));
 	cmd = (ram_sel << 24) | (1U << 16) | addr;
 	writel(cmd, pon->epon_top + LIF_DATA_PORT_CMD);
 
-	return readl_poll_timeout_atomic(pon->epon_top + LIF_DATA_PORT_CMD,
-					 cmd, !(cmd & BIT(31)), 5, 1000);
+	ret = readl_poll_timeout_atomic(pon->epon_top + LIF_DATA_PORT_CMD,
+					cmd, !(cmd & BIT(31)), 5, 1000);
+	if (!ret) {
+		if (upstream)
+			g_epon_lif_us_enc_mask |= BIT(llid_idx);
+		else
+			g_epon_lif_ds_enc_mask |= BIT(llid_idx);
+	}
+	return ret;
 }
 
 static int epon_xif_write_key(struct bcm6856_pon_dev *pon, u8 llid_idx,
@@ -1729,6 +1863,57 @@ static int epon_xif_write_key(struct bcm6856_pon_dev *pon, u8 llid_idx,
 	if (!epon_subblock_ready(pon, epon_rst_xif_bit(pon)))
 		return -ENODEV;
 
+	if (mode == 0U) {
+		/*
+		 * P0-2 / P2-1: Clear per-LLID key slot(s) (DATA[0..7]=0) first.
+		 * Only disable global XIF_CTL_RX/TX_ENC_EN when no other LLID
+		 * remains encrypted in this direction.
+		 */
+		port_sel = upstream ? 2U : 0U;
+		for (w = 0; w < (upstream ? 1U : 2U); w++) {
+			ret = readl_poll_timeout_atomic(
+				pon->epon_top + XIF_PORT_CMD, cmd,
+				!(cmd & BIT(31)), 5, 1000);
+			if (ret)
+				return ret;
+
+			for (addr = 0; addr < 8U; addr++)
+				writel(0U,
+				       pon->epon_top + XIF_PORT_DATA(addr));
+
+			addr = upstream ? (u32)llid_idx :
+					  (((u32)llid_idx << 1) | w);
+			writel((port_sel << 24) | (1U << 16) | addr,
+			       pon->epon_top + XIF_PORT_CMD);
+			ret = readl_poll_timeout_atomic(
+				pon->epon_top + XIF_PORT_CMD, cmd,
+				!(cmd & BIT(31)), 5, 1000);
+			if (ret)
+				return ret;
+		}
+
+		if (upstream) {
+			g_epon_xif_us_enc_mask &= ~BIT(llid_idx);
+			if (!g_epon_xif_us_enc_mask) {
+				ctl = readl(pon->epon_top + XIF_CTL);
+				ctl &= ~(GENMASK(25, 24) | XIF_CTL_TX_ENC_EN);
+				ctl |= XIF_CTL_DIS_TX_MPCP_ENC |
+				       XIF_CTL_DIS_TX_OAM_ENC;
+				writel(ctl, pon->epon_top + XIF_CTL);
+			}
+		} else {
+			g_epon_xif_ds_enc_mask &= ~BIT(llid_idx);
+			if (!g_epon_xif_ds_enc_mask) {
+				ctl = readl(pon->epon_top + XIF_CTL);
+				ctl &= ~(GENMASK(29, 28) | XIF_CTL_RX_ENC_EN);
+				ctl |= XIF_CTL_DIS_TX_MPCP_ENC |
+				       XIF_CTL_DIS_TX_OAM_ENC;
+				writel(ctl, pon->epon_top + XIF_CTL);
+			}
+		}
+		return 0;
+	}
+
 	ctl = readl(pon->epon_top + XIF_CTL);
 	if (upstream)
 		ctl &= ~(GENMASK(25, 24) | XIF_CTL_TX_ENC_EN);
@@ -1737,43 +1922,55 @@ static int epon_xif_write_key(struct bcm6856_pon_dev *pon, u8 llid_idx,
 	ctl |= XIF_CTL_DIS_TX_MPCP_ENC | XIF_CTL_DIS_TX_OAM_ENC;
 
 	switch (mode) {
-	case 0:
-		writel(ctl, pon->epon_top + XIF_CTL);
-		return 0;
 	case 1:
 	case 2:
 		ctl |= upstream ? (XIF_CTL_TX_ENC_EN | (0U << 24)) :
 				  (XIF_CTL_RX_ENC_EN | (0U << 28));
+		/* P0-3: DATA[0]=key[12..15] .. DATA[3]=key[0..3] (XifKeySet @ 0x675a4) */
 		for (w = 0; w < 4U; w++)
-			words[w] = get_unaligned_be32(key + w * 4U);
+			words[w] = get_unaligned_be32(key + (3U - w) * 4U);
+		/* P0-2: DS=BIT(0) (XifKeySet @ 0x675e8), US=BIT(9)|(idx<<8) (@ 0x67668) */
+		words[7] = upstream ?
+			   (0x00000200U | (((u32)key_idx & 1U) << 8)) :
+			   0x00000001U;
 		break;
 	case 3:
 		if (upstream)
 			return 0; /* Triple Churning is downstream-only */
 		ctl |= XIF_CTL_RX_ENC_EN | (3U << 28);
-		words[0] = (u32)key[0];
-		words[1] = (u32)key[1];
-		words[2] = (u32)key[2];
+		/*
+		 * P0-5 / P0-2: 10G XIF CTC 3.0 9-byte (3x24-bit) Triple Churning
+		 * packing verified against Broadcom libeponsdk.so + XifKeySet @ 0x67630:
+		 *   DATA[0]=key[0..2], DATA[1]=key[3..5], DATA[2]=key[6..8],
+		 *   DATA[7]=((key_idx & 1) << 8) | BIT(0) (@ 0x67654).
+		 */
+		words[0] = ((u32)key[0] << 16) | ((u32)key[1] << 8) | (u32)key[2];
+		words[1] = ((u32)key[3] << 16) | ((u32)key[4] << 8) | (u32)key[5];
+		words[2] = ((u32)key[6] << 16) | ((u32)key[7] << 8) | (u32)key[8];
+		words[7] = (((u32)key_idx & 1U) << 8) | 0x00000001U;
 		break;
 	case 4:
 		ctl |= upstream ? (XIF_CTL_TX_ENC_EN | (2U << 24)) :
 				  (XIF_CTL_RX_ENC_EN | (2U << 28));
 		for (w = 0; w < 4U; w++)
-			words[w] = get_unaligned_be32(key + w * 4U);
+			words[w] = get_unaligned_be32(key + (3U - w) * 4U);
+		words[6] = 1U; /* initial PN=1 (XifKeySet @ 0x67694) */
+		words[7] = upstream ?
+			   (0x00000200U | (((u32)key_idx & 1U) << 8)) :
+			   0x00000001U;
 		break;
 	default:
 		return -EINVAL;
 	}
 
-	if (upstream)
-		words[7] = 0x200U | (((u32)key_idx & 1U) << 8);
-
 	writel(ctl, pon->epon_top + XIF_CTL);
 
 	ret = readl_poll_timeout_atomic(pon->epon_top + XIF_PORT_CMD, cmd,
 					!(cmd & BIT(31)), 5, 1000);
-	if (ret)
+	if (ret) {
+		memzero_explicit(words, sizeof(words));
 		return ret;
+	}
 
 	for (w = 0; w < 8U; w++)
 		writel(words[w], pon->epon_top + XIF_PORT_DATA(w));
@@ -1786,8 +1983,15 @@ static int epon_xif_write_key(struct bcm6856_pon_dev *pon, u8 llid_idx,
 	cmd = (port_sel << 24) | (1U << 16) | addr;
 	writel(cmd, pon->epon_top + XIF_PORT_CMD);
 
-	return readl_poll_timeout_atomic(pon->epon_top + XIF_PORT_CMD, cmd,
-					 !(cmd & BIT(31)), 5, 1000);
+	ret = readl_poll_timeout_atomic(pon->epon_top + XIF_PORT_CMD, cmd,
+					!(cmd & BIT(31)), 5, 1000);
+	if (!ret) {
+		if (upstream)
+			g_epon_xif_us_enc_mask |= BIT(llid_idx);
+		else
+			g_epon_xif_ds_enc_mask |= BIT(llid_idx);
+	}
+	return ret;
 }
 
 int bcm6856_pon_epon_set_key(struct bcm6856_pon_dev *pon, u8 llid_idx,
@@ -1816,17 +2020,23 @@ int bcm6856_pon_epon_set_key(struct bcm6856_pon_dev *pon, u8 llid_idx,
 	} else {
 		ret = epon_lif_write_key(pon, llid_idx, key_idx, mode, key,
 					 false);
-		if (!ret && mode != 3U && mode != 0U)
+		if (!ret && mode != 3U)
 			ret = epon_lif_write_key(pon, llid_idx, key_idx, mode,
 						 key, true);
 	}
 
-	if (!ret && epon_subblock_ready(pon, EPON_RST_EPN_N)) {
+	/*
+	 * P1-3: Write EPN_AES_CFG_0/1 (stock EponSetAesTx @ 0x66b10) ONLY for
+	 * 10G-US (epon_is_10g_sym) non-DS-only encryption: code 2 for both
+	 * AES-128 & 802.1AE, and 0 on disable (mode == 0).
+	 */
+	if (!ret && epon_is_10g_sym(pon) && mode != 3U &&
+	    epon_subblock_ready(pon, EPON_RST_EPN_N)) {
 		u32 reg = (llid_idx < 16U) ?
 			  epn_reg_mid(pon, EPN_AES_CFG_0) :
 			  epn_aes_cfg_1_off(pon);
 		u32 shift = (u32)(llid_idx & 15U) * 2U;
-		u32 enc_bits = (mode == 4U) ? 2U : (mode == 1U || mode == 2U) ? 1U : 0U;
+		u32 enc_bits = (mode == 0U) ? 0U : 2U;
 		u32 val;
 
 		val = readl(pon->epon_top + reg);
@@ -1891,19 +2101,43 @@ int bcm6856_pon_epon_set_us_fec(struct bcm6856_pon_dev *pon, u8 llid_idx,
 int bcm6856_pon_epon_set_dba(struct bcm6856_pon_dev *pon, u8 llid_idx,
 			     u8 qsets, u16 thresh)
 {
-	u32 cap_tq;
+	u32 cap_tq, grants, bit;
 
 	if (!pon || llid_idx >= BCM6856_MAX_LLIDS)
 		return -EINVAL;
 	if (!epon_regs_safe(pon) || !epon_subblock_ready(pon, EPON_RST_EPN_N))
 		return -ENODEV;
 
-	/* Convert CTC queue-set threshold (TQ) safely into EPN BURST_CAP [0x0400..0x3ffff] */
+	/*
+	 * P1-2: Match stock PonMgrSetBurstCap() / EponSetBurstCap() /
+	 * OntDirBurstCapSet():
+	 *   - Floor: 0x0400 TQ (1024 TQ)
+	 *   - 10G US (epon_is_10g_sym): scale x10, clamp to 20-bit HW max (0xfffff)
+	 *   - 1G US: clamp to 0x2198 (8600 TQ) single-LLID / 0x2080 (8320 TQ) multi-LLID
+	 *   - Bracket EPN_BURST_CAP update with grant pause/resume interlock
+	 */
 	cap_tq = max_t(u32, (u32)thresh * max_t(u32, (u32)qsets, 1U), 0x0400U);
-	if (cap_tq > 0x3ffffU)
-		cap_tq = 0x3ffffU;
+	if (epon_is_10g_sym(pon)) {
+		cap_tq *= 10U;
+		if (cap_tq > 0x000fffffU)
+			cap_tq = 0x000fffffU;
+	} else {
+		u32 max_1g = (pon->llid_count > 1U) ? 0x2080U : 0x2198U;
 
+		if (cap_tq > max_1g)
+			cap_tq = max_1g;
+	}
+
+	bit = BIT(llid_idx);
+	grants = readl(pon->epon_top + EPN_ENABLE_GRANTS);
+	if (grants & bit) {
+		writel(grants & ~bit, pon->epon_top + EPN_ENABLE_GRANTS);
+		udelay(2);
+	}
 	writel(cap_tq, pon->epon_top + epn_burst_cap_off(pon, llid_idx));
+	if (grants & bit)
+		writel(grants, pon->epon_top + EPN_ENABLE_GRANTS);
+
 	return 0;
 }
 

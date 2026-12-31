@@ -128,9 +128,13 @@ static int bob_i2c_read(struct bcm6856_pon_dev *pon, u8 reg, u8 *buf, size_t len
 static void sfp_copy_ascii_field(char *dst, size_t dst_sz,
 				 const u8 *src, size_t len)
 {
-	size_t i, out = 0;
+	size_t i = 0, out = 0;
 
-	for (i = 0; i < len && out + 1 < dst_sz; i++) {
+	/* Skip leading NUL padding (e.g. FiberHome A0h vendor "\0ux3363\0\0") */
+	while (i < len && src[i] == 0x00)
+		i++;
+
+	for (; i < len && out + 1 < dst_sz; i++) {
 		if (src[i] == 0x00 || src[i] == 0xff)
 			break;
 		dst[out++] = isprint(src[i]) ? (char)src[i] : ' ';
@@ -395,11 +399,16 @@ static int parse_fh_bob_cal_blob(const u8 *raw, size_t raw_len,
 				     FH_BOB_VERSION_LEN);
 		memcpy(cal->fh_payload, pay, FH_BOB_PAYLOAD_SIZE);
 
+		/*
+		 * FiberHome `fiberhomebdbob` calibration tables ship a generic
+		 * boilerplate SFF-8472 A0h block (often hardcoded 1310 nm / "GPON"
+		 * even on 10G XG-PON/10G-EPON UX3361/UX3363 & GN28L95/96/98 parts,
+		 * and OEM `i2c_debug initopt` never writes A0h). Derive the true
+		 * optical TX wavelength authoritatively from the BOSA chip ID.
+		 */
 		wl_nm = ((u16)pay[FH_BOB_PAY_A0 + 0x3c] << 8) |
 			pay[FH_BOB_PAY_A0 + 0x3d];
-		if ((pay[FH_BOB_PAY_A0] == 0x02 || pay[FH_BOB_PAY_A0] == 0x03) &&
-		    wl_nm >= 1200U && wl_nm <= 1650U) {
-			cal->fh_wavelength_nm = wl_nm;
+		if (pay[FH_BOB_PAY_A0] == 0x02 || pay[FH_BOB_PAY_A0] == 0x03) {
 			sfp_copy_ascii_field(cal->fh_vendor,
 					     sizeof(cal->fh_vendor),
 					     pay + FH_BOB_PAY_A0 + 0x14, 16);
@@ -407,9 +416,30 @@ static int parse_fh_bob_cal_blob(const u8 *raw, size_t raw_len,
 					     sizeof(cal->fh_part),
 					     pay + FH_BOB_PAY_A0 + 0x28, 16);
 		} else {
-			cal->fh_wavelength_nm = 0;
 			cal->fh_vendor[0] = '\0';
 			cal->fh_part[0] = '\0';
+		}
+
+		switch (chip_id) {
+		case FH_BOB_CHIP_UX3361:
+		case FH_BOB_CHIP_GN28L95:
+		case FH_BOB_CHIP_GN28L96:
+		case FH_BOB_CHIP_GN28L98:
+			cal->fh_wavelength_nm = 1270U;
+			break;
+		case FH_BOB_CHIP_UX3320:
+		case FH_BOB_CHIP_UX3320C:
+		case FH_BOB_CHIP_GN25L95:
+		case FH_BOB_CHIP_GN25L96:
+		case FH_BOB_CHIP_GN25L99:
+			cal->fh_wavelength_nm = 1310U;
+			break;
+		default:
+			cal->fh_wavelength_nm =
+				((pay[FH_BOB_PAY_A0] == 0x02 ||
+				  pay[FH_BOB_PAY_A0] == 0x03) &&
+				 wl_nm >= 1200U && wl_nm <= 1650U) ? wl_nm : 0U;
+			break;
 		}
 	}
 
@@ -715,6 +745,28 @@ int bcm6856_pon_bob_load_nvmem_cal(struct bcm6856_pon_dev *pon)
  *   3. MISC_3.laser_oe = 0 + FORCE_LBE_CONTROL = 0x1 (active-high) / 0x3 (active-low)
  * ------------------------------------------------------------------------- */
 
+static inline void bob_set_tx_power_gpio(struct bcm6856_pon_dev *pon,
+					 bool enable)
+{
+	if (pon->tx_power_gpio)
+		gpiod_set_value_cansleep(pon->tx_power_gpio,
+					 (enable ^ pon->tx_power_invert_quirk) ?
+					 1 : 0);
+	pon->bob.tx_power_gpio_val = enable;
+}
+
+static inline bool bob_get_tx_power_gpio(struct bcm6856_pon_dev *pon)
+{
+	int raw;
+
+	if (!pon->tx_power_gpio)
+		return false;
+	raw = gpiod_get_value_cansleep(pon->tx_power_gpio);
+	if (raw < 0)
+		return false;
+	return (!!raw) ^ pon->tx_power_invert_quirk;
+}
+
 void bcm6856_pon_bob_force_laser_off(struct bcm6856_pon_dev *pon)
 {
 	u8 v = 0;
@@ -731,10 +783,8 @@ void bcm6856_pon_bob_force_laser_off(struct bcm6856_pon_dev *pon)
 	if (pon->serdes.dig_lpbk || pon->mac.loopback_active)
 		pon->mac.laser_inhibit_mask |= PON_LASER_INH_LOOPBACK;
 
-	/* 1. Hardware TX power/enable GPIO = 0 (TX disabled) immediately */
-	if (pon->tx_power_gpio)
-		gpiod_set_value_cansleep(pon->tx_power_gpio, 0);
-	pon->bob.tx_power_gpio_val = false;
+	/* 1. Hardware TX power/enable GPIO = OFF (TX disabled) immediately */
+	bob_set_tx_power_gpio(pon, false);
 
 	/* 2. I2C Soft TX Disable (A2h[0x6E] |= 0x40); GN28L97B also sets Page 0x80 Rogue Inhibit */
 	if (pon->bob.adap) {
@@ -834,10 +884,17 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 		bob->los_gpio = true;
 	}
 
-	if (pon->tx_power_gpio)
-		bob->tx_power_gpio_val = !!gpiod_get_value_cansleep(pon->tx_power_gpio);
-	else
-		bob->tx_power_gpio_val = false;
+	bob->tx_power_gpio_val = bob_get_tx_power_gpio(pon);
+
+	if (pon->tx_fault_gpio) {
+		bob->tx_fault_gpio = gpiod_get_value_cansleep(pon->tx_fault_gpio) > 0;
+		if (bob->tx_fault_gpio) {
+			bob->tx_fault = true;
+			pon->mac.laser_inhibit_mask |= PON_LASER_INH_FAULT_ROGUE;
+		}
+	} else {
+		bob->tx_fault_gpio = false;
+	}
 
 	bob->laser_oe = bcm6856_pon_serdes_get_laser_oe(pon);
 
@@ -940,7 +997,8 @@ int bcm6856_pon_bob_poll_ddm(struct bcm6856_pon_dev *pon)
 			     buf[GN28L97B_REG_WARN_1 - GN28L97B_REG_DDM_START];
 
 	bob->soft_tx_disable = !!(bob->status_reg & GN28L97B_STATUS_SOFT_TX_DIS);
-	bob->tx_fault = !!(bob->status_reg & GN28L97B_STATUS_TX_FAULT);
+	bob->tx_fault = !!(bob->status_reg & GN28L97B_STATUS_TX_FAULT) ||
+			bob->tx_fault_gpio;
 	{
 		bool raw_i2c_los = !!(bob->status_reg & GN28L97B_STATUS_RX_LOS);
 
@@ -1245,8 +1303,7 @@ int bcm6856_pon_bob_set_tx_allow(struct bcm6856_pon_dev *pon, bool allow)
 			goto fail_off;
 	}
 
-	if (pon->tx_power_gpio)
-		gpiod_set_value_cansleep(pon->tx_power_gpio, 1);
+	bob_set_tx_power_gpio(pon, true);
 
 	pon->laser_tx_allow = true;
 	(void)bcm6856_pon_bob_poll_ddm(pon);
@@ -1850,7 +1907,7 @@ static int fh_bob_program_gn28l95(struct bcm6856_pon_dev *pon)
 static int fh_bob_program_gn25l96(struct bcm6856_pon_dev *pon)
 {
 	const u8 *pay = pon->bob.cal.fh_payload;
-	int ret;
+	int pass, ret;
 
 	/* 1. Program LUT Pages 0x04, 0x05, 0x06 */
 	ret = fh_bob_write_bytes(pon, 0x04, 0x80, 0xff,
@@ -1866,51 +1923,62 @@ static int fh_bob_program_gn25l96(struct bcm6856_pon_dev *pon)
 	if (ret)
 		return ret;
 
-	/* 2. Lower A2h (0x00..0x5F, 0x6F..0x7A) & Page 0x00 upper (0x80..0xFF) */
-	ret = fh_bob_write_bytes(pon, 0x00, 0x00, 0x5f,
-				 pay + FH_BOB_PAY_A2_LOWER, 200U);
-	if (ret)
-		return ret;
-	ret = fh_bob_write_bytes(pon, 0x00, 0x6f, 0x7a,
-				 pay + FH_BOB_PAY_A2_LOWER + 0x6f, 200U);
-	if (ret)
-		return ret;
-	ret = fh_bob_write_bytes(pon, 0x00, 0x80, 0xff,
-				 pay + FH_BOB_PAY_A2_P00, 200U);
-	if (ret)
-		return ret;
+	/*
+	 * 2. OEM double-pass write loop for Page 0x00 + Page 0x02 + commit
+	 *    (0x90 = 0x6A, 0xC2 = 0x03), keeping Soft TX Disable asserted.
+	 */
+	for (pass = 0; pass < 2; pass++) {
+		ret = fh_bob_write_bytes(pon, 0x00, 0x00, 0x5f,
+					 pay + FH_BOB_PAY_A2_LOWER, 200U);
+		if (ret)
+			return ret;
+		ret = fh_bob_write_bytes(pon, 0x00, 0x6f, 0x7a,
+					 pay + FH_BOB_PAY_A2_LOWER + 0x6f, 200U);
+		if (ret)
+			return ret;
+		ret = fh_bob_write_bytes(pon, 0x00, 0x80, 0xff,
+					 pay + FH_BOB_PAY_A2_P00, 200U);
+		if (ret)
+			return ret;
 
-	/* 3. Page 0x02 control regs (skipping commit regs 0x90 & 0xC2) */
-	ret = fh_bob_write_bytes(pon, 0x02, 0x80, 0x8f,
-				 pay + FH_BOB_PAY_LUT0, 200U);
-	if (ret)
-		return ret;
-	ret = fh_bob_write_bytes(pon, 0x02, 0x91, 0xc1,
-				 pay + FH_BOB_PAY_LUT0 + (0x91 - 0x80), 200U);
-	if (ret)
-		return ret;
-	ret = fh_bob_write_bytes(pon, 0x02, 0xc3, 0xff,
-				 pay + FH_BOB_PAY_LUT0 + (0xc3 - 0x80), 200U);
-	if (ret)
-		return ret;
+		/* Page 0x02 control regs (skipping commit regs 0x90 & 0xC2) */
+		ret = fh_bob_write_bytes(pon, 0x02, 0x80, 0x8f,
+					 pay + FH_BOB_PAY_LUT0, 200U);
+		if (ret)
+			return ret;
+		ret = fh_bob_write_bytes(pon, 0x02, 0x91, 0xc1,
+					 pay + FH_BOB_PAY_LUT0 + (0x91 - 0x80),
+					 200U);
+		if (ret)
+			return ret;
+		ret = fh_bob_write_bytes(pon, 0x02, 0xc3, 0xff,
+					 pay + FH_BOB_PAY_LUT0 + (0xc3 - 0x80),
+					 200U);
+		if (ret)
+			return ret;
 
-	ret = fh_bob_write_eye_safe_soft_tx_dis(pon);
-	if (ret)
-		return ret;
+		ret = fh_bob_write_eye_safe_soft_tx_dis(pon);
+		if (ret)
+			return ret;
 
-	/* 4. Commit via Page 0x02[0x90] = 0x6A and Page 0x02[0xC2] = 0x03 */
-	ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x02);
-	if (ret)
-		return ret;
-	ret = bob_i2c_write_u8(pon, 0x90, GN28L97B_P81_COMMIT_VAL);
-	if (ret)
-		return ret;
-	ret = bob_i2c_write_u8(pon, 0xc2, 0x03);
-	if (ret)
-		return ret;
-	msleep(50);
+		/* Commit via Page 0x02[0x90] = 0x6A and Page 0x02[0xC2] = 0x03 */
+		ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x02);
+		if (ret)
+			return ret;
+		ret = bob_i2c_write_u8(pon, 0x90, GN28L97B_P81_COMMIT_VAL);
+		if (ret)
+			return ret;
+		ret = bob_i2c_write_u8(pon, 0xc2, 0x03);
+		if (ret)
+			return ret;
+		msleep(50);
 
-	return fh_bob_write_eye_safe_soft_tx_dis(pon);
+		ret = fh_bob_write_eye_safe_soft_tx_dis(pon);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
 }
 
 static int fh_bob_program_gn28l96_98(struct bcm6856_pon_dev *pon, u8 chip_id)
@@ -1956,22 +2024,40 @@ static int fh_bob_program_gn28l96_98(struct bcm6856_pon_dev *pon, u8 chip_id)
 				 pay + FH_BOB_PAY_A2_LOWER + 0x6f, 200U);
 	if (ret)
 		return ret;
+	if (chip_id == FH_BOB_CHIP_GN28L96) {
+		ret = fh_bob_write_bytes(pon, 0x00, 0xf8, 0xfd,
+					 pay + FH_BOB_PAY_A2_P00 + 0x78, 200U);
+		if (ret)
+			return ret;
+	}
 
-	/* 4. Program Page 0x81 (skipping commit/status window 0x88..0x8D) */
-	ret = fh_bob_write_bytes(pon, 0x81, 0x80, 0x87,
-				 pay + FH_BOB_PAY_LUT1, 200U);
-	if (ret)
-		return ret;
-	ret = fh_bob_write_bytes(pon, 0x81, 0x8e, 0xff,
-				 pay + FH_BOB_PAY_LUT1 + (0x8e - 0x80), 200U);
-	if (ret)
-		return ret;
+	/*
+	 * 4. Program Page 0x81:
+	 *    - GN28L98 writes all of 0x80..0xFF (including 0x88..0x8D).
+	 *    - GN28L96 skips commit/status window 0x88..0x8D until step 5.
+	 */
+	if (chip_id == FH_BOB_CHIP_GN28L98) {
+		ret = fh_bob_write_bytes(pon, 0x81, 0x80, 0xff,
+					 pay + FH_BOB_PAY_LUT1, 200U);
+		if (ret)
+			return ret;
+	} else {
+		ret = fh_bob_write_bytes(pon, 0x81, 0x80, 0x87,
+					 pay + FH_BOB_PAY_LUT1, 200U);
+		if (ret)
+			return ret;
+		ret = fh_bob_write_bytes(pon, 0x81, 0x8e, 0xff,
+					 pay + FH_BOB_PAY_LUT1 + (0x8e - 0x80),
+					 200U);
+		if (ret)
+			return ret;
+	}
 
 	ret = fh_bob_write_eye_safe_soft_tx_dis(pon);
 	if (ret)
 		return ret;
 
-	/* 5. Commit via Page 0x81[0x88] = 0x6A */
+	/* 5. Commit GN28L96 via Page 0x81[0x88] = 0x6A, then Page 0x81[0x8D] = 0x00 */
 	if (chip_id == FH_BOB_CHIP_GN28L96) {
 		ret = bob_i2c_write_u8(pon, GN28L97B_REG_PAGE_SEL, 0x81);
 		if (ret)
@@ -1981,6 +2067,10 @@ static int fh_bob_program_gn28l96_98(struct bcm6856_pon_dev *pon, u8 chip_id)
 		if (ret)
 			return ret;
 		msleep(50);
+		ret = bob_i2c_write_u8(pon, GN28L97B_P81_REG_PREP, 0x00);
+		if (ret)
+			return ret;
+		msleep(10);
 	}
 
 	return fh_bob_write_eye_safe_soft_tx_dis(pon);
@@ -2117,14 +2207,45 @@ int bcm6856_pon_bob_init(struct bcm6856_pon_dev *pon)
 			if (ret)
 				return ret;
 		}
+		if (!bob_resolve_dt_gpio_pin(pon->dev->of_node, "tx-fault-gpios",
+					     &gpio_pin)) {
+			ret = bob_set_pinmux(pon, gpio_pin,
+					     BCM6856_PINMUX_FUNC_GPIO);
+			if (ret)
+				return ret;
+		}
 	}
 
-	/* Acquire hardware GPIOs: tx-power ALWAYS starts GPIOD_OUT_LOW (TX disabled)! */
+	/*
+	 * Acquire hardware GPIOs: request tx-power with GPIOD_ASIS so we can
+	 * apply the HG5382A3 legacy-DTB polarity quirk before driving the pin,
+	 * guaranteeing zero momentary TX-enable glitch on both old & new DTBs.
+	 */
 	pon->tx_power_gpio = devm_gpiod_get_optional(pon->dev, "tx-power",
-						     GPIOD_OUT_LOW);
+						     GPIOD_ASIS);
 	if (IS_ERR(pon->tx_power_gpio))
 		return dev_err_probe(pon->dev, PTR_ERR(pon->tx_power_gpio),
 				     "failed to acquire tx-power-gpios\n");
+	if (pon->tx_power_gpio) {
+		if (of_machine_is_compatible("fiberhome,hg5382a3") &&
+		    !gpiod_is_active_low(pon->tx_power_gpio)) {
+			pon->tx_power_invert_quirk = true;
+			dev_info(pon->dev,
+				 "HG5382A3 legacy DTS active-high tx-power-gpios detected; applying active-low TX_DIS polarity quirk\n");
+		}
+		ret = gpiod_direction_output(pon->tx_power_gpio,
+					     pon->tx_power_invert_quirk ? 1 : 0);
+		if (ret)
+			return dev_err_probe(pon->dev, ret,
+					     "failed to configure tx-power-gpios output\n");
+		pon->bob.tx_power_gpio_val = false;
+	}
+
+	pon->tx_fault_gpio = devm_gpiod_get_optional(pon->dev, "tx-fault",
+						     GPIOD_IN);
+	if (IS_ERR(pon->tx_fault_gpio))
+		return dev_err_probe(pon->dev, PTR_ERR(pon->tx_fault_gpio),
+				     "failed to acquire tx-fault-gpios\n");
 
 	pon->los_gpio = devm_gpiod_get_optional(pon->dev, "los", GPIOD_IN);
 	if (IS_ERR(pon->los_gpio))

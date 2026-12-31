@@ -320,9 +320,35 @@ function uci_str(sec, key, defval) {
 	return '' + sec[key];
 }
 
+function is_hg5382a3_board(equip_hint) {
+	let compat = fs.readfile('/proc/device-tree/compatible');
+	if (compat && index(compat, 'fiberhome,hg5382a3') >= 0)
+		return true;
+	let board = read_str('/tmp/sysinfo/board_name') || '';
+	if (index(lc(board), 'hg5382a3') >= 0)
+		return true;
+	if (equip_hint && uc(trim('' + equip_hint)) == 'HG5382A3')
+		return true;
+	if (is_dir(SYS_PON)) {
+		let raw = read_str(SYS_PON + '/factory_identity');
+		if (raw) {
+			let kv = parse_kv(raw);
+			if (kv.equipment_id && uc(trim('' + kv.equipment_id)) == 'HG5382A3')
+				return true;
+		}
+	}
+	return false;
+}
+
+function default_veip_entity_id(equip_hint) {
+	return is_hg5382a3_board(equip_hint) ? '0x0701' : '0x0a01';
+}
+
 function read_uci_pon() {
 	let cur = uci.cursor();
 	let sec = cur.get_all('pon', 'pon') || {};
+	let equip_uci = uci_str(sec, 'equipment_id', '');
+	let def_veip = default_veip_entity_id(equip_uci);
 	return {
 		enabled: uci_str(sec, 'enabled', '1'),
 		mode: uci_str(sec, 'mode', 'auto') || 'auto',
@@ -345,7 +371,7 @@ function read_uci_pon() {
 		/* Identity fields stay empty when unset so factory NVMEM / board defaults win */
 		vendor_id: uci_str(sec, 'vendor_id', ''),
 		oam_model: uci_str(sec, 'oam_model', ''),
-		equipment_id: uci_str(sec, 'equipment_id', ''),
+		equipment_id: equip_uci,
 		hardware_version: uci_str(sec, 'hardware_version', ''),
 		software_version: uci_str(sec, 'software_version', ''),
 		software_version_1: uci_str(sec, 'software_version_1', ''),
@@ -353,7 +379,7 @@ function read_uci_pon() {
 		omcc_version: normalize_omcc_version(uci_str(sec, 'omcc_version', '')),
 		omci_extended: uci_str(sec, 'omci_extended', '1'),
 		disable_enhanced_security: uci_str(sec, 'disable_enhanced_security', '0'),
-		veip_entity_id: uci_str(sec, 'veip_entity_id', '0x0a01') || '0x0a01',
+		veip_entity_id: uci_str(sec, 'veip_entity_id', def_veip) || def_veip,
 		vendor_product_code: uci_str(sec, 'vendor_product_code', '0x0000') || '0x0000',
 		huawei_compat: uci_str(sec, 'huawei_compat', '0'),
 		epon_sn_format: uci_str(sec, 'epon_sn_format', 'auto') || 'auto',
@@ -734,6 +760,7 @@ export function factory_identity(cfg_in) {
 		software_version: BOARD_DEFAULTS.software_version,
 		operator_id: BOARD_DEFAULTS.operator_id,
 		omcc_version: BOARD_DEFAULTS.omcc_version,
+		veip_entity_id: default_veip_entity_id(eff_equip),
 		modes: caps.supported_modes
 	};
 
@@ -828,7 +855,7 @@ export function omci_status(cfg_in) {
 			olt_vendor: '',
 			carrier_profile: cfg.carrier || 'auto',
 			onu_type: cfg.onu_type || 'hgu',
-			veip_entity_id: cfg.veip_entity_id || '0x0a01',
+			veip_entity_id: cfg.veip_entity_id || default_veip_entity_id(cfg.equipment_id),
 			service_ready: false,
 			ext_vlan_rules: 0,
 			mcast_vlans: [],
@@ -1757,14 +1784,19 @@ export function diagnose() {
 	/* L2: PON MAC / PLOAM / MPCP */
 	let l2_status = 'PASS';
 	let l2_code = 'mac_registered';
-	let l2_hint = sprintf('PON MAC registered (%s, ONU-ID=%s, laser TX active).',
-		st.onu_state, st.onu_id != null ? ('' + st.onu_id) : '--');
+	let llid_mask_str = (st.mac && st.mac.llid_registered_mask) ? ('' + st.mac.llid_registered_mask) : '0x00000000';
+	let epon_st_name = (st.kernel_status && st.kernel_status.state_name) ? st.kernel_status.state_name :
+		(onu_st_up == 'E3' ? 'Registered' : (onu_st_up == 'E2' ? 'Registering' : 'Wait_Discovery'));
+	let l2_hint = is_epon
+		? sprintf('EPON MAC registered (MPCP Registered, LLID mask=%s, laser TX active).', llid_mask_str)
+		: sprintf('PON MAC registered (%s, ONU-ID=%s, laser TX active).',
+			st.onu_state, st.onu_id != null ? ('' + st.onu_id) : '--');
 	let tx_ok_reason = (st.tx_block_reason == 'ok' || st.tx_block_reason == 'armed_ok' || st.tx_block_reason == 'none');
 	if (!st.enabled) {
 		l2_status = 'FAIL';
 		l2_code = 'pon_disabled';
 		l2_hint = 'Optical PON is administratively disabled in UCI configuration.';
-	} else if (st.o7_emergency_stop || onu_st_up == 'O7') {
+	} else if (!is_epon && (st.o7_emergency_stop || onu_st_up == 'O7')) {
 		l2_status = 'FAIL';
 		l2_code = 'o7_emergency_stop';
 		l2_hint = 'OLT placed ONU into O7 Emergency Stop (Disable_SN). Verify SN, Vendor ID, and OLT authorization.';
@@ -1779,29 +1811,37 @@ export function diagnose() {
 	} else if (!(st.link_up || st.registered || onu_st_up == 'O5' || onu_st_up == 'E3')) {
 		l2_status = 'FAIL';
 		l2_code = 'mac_not_registered';
-		l2_hint = sprintf('PON MAC in state %s (awaiting O5/E3; deactivate_reason=%s).',
-			st.onu_state, st.ploam_deactivate_reason || 'none');
+		l2_hint = is_epon
+			? sprintf('EPON MAC unregistered (%s; awaiting MPCP Discovery/Gate from OLT).', epon_st_name)
+			: sprintf('PON MAC in state %s (awaiting O5; deactivate_reason=%s).',
+				st.onu_state, st.ploam_deactivate_reason || 'none');
 	} else if (!st.tdma_ready) {
 		l2_status = 'WARN';
 		l2_code = 'tdma_not_ready';
 		l2_hint = 'TDMA upstream grant timing is not ready.';
-	} else if ((ploam.mpcp_dereg_cnt || 0) > 0 || (ploam.mpcp_timeout_streak || 0) > 0) {
+	} else if (is_epon && ((ploam.mpcp_dereg_cnt || 0) > 0 || (ploam.mpcp_timeout_streak || 0) > 0)) {
 		l2_status = 'WARN';
 		l2_code = 'mpcp_dereg_observed';
 		l2_hint = sprintf('EPON MPCP deregistrations=%d, timeout_streak=%d.',
 			ploam.mpcp_dereg_cnt || 0, ploam.mpcp_timeout_streak || 0);
-	} else if (st.ploam_deactivate_reason && st.ploam_deactivate_reason != 'none') {
+	} else if (!is_epon && st.ploam_deactivate_reason && st.ploam_deactivate_reason != 'none' && st.ploam_deactivate_reason != '0x0000') {
 		l2_status = 'WARN';
 		l2_code = 'ploam_deactivated_recently';
 		l2_hint = 'Recent PLOAM deactivation recorded: ' + st.ploam_deactivate_reason;
 	}
 	let l2 = {
 		layer: 'L2',
-		name: 'PON MAC / PLOAM / MPCP',
+		name: is_epon ? 'EPON MAC / MPCP' : 'PON MAC / PLOAM',
 		status: l2_status,
 		code: l2_code,
 		hint: l2_hint,
-		metrics: {
+		metrics: is_epon ? {
+			mpcp_state: epon_st_name,
+			llid_registered_mask: llid_mask_str,
+			tdma_ready: st.tdma_ready,
+			laser_tx_enabled: st.laser_tx_enabled,
+			tx_block_reason: st.tx_block_reason
+		} : {
 			onu_state: st.onu_state,
 			onu_id: st.onu_id,
 			o7_emergency_stop: st.o7_emergency_stop,
@@ -1847,7 +1887,7 @@ export function diagnose() {
 		l3_status = 'FAIL';
 		l3_code = 'oam_auth_rejected';
 		l3_hint = 'EPON CTC OAM authentication rejected: ' + oam.auth_state;
-	} else if ((omci.crc_errors || 0) > 0) {
+	} else if (!is_epon && (omci.crc_errors || 0) > 0) {
 		l3_status = 'WARN';
 		l3_code = 'omci_crc_errors';
 		l3_hint = sprintf('OMCI CRC32 errors detected (%d frames dropped).', omci.crc_errors);
@@ -1862,7 +1902,7 @@ export function diagnose() {
 	}
 	let l3 = {
 		layer: 'L3',
-		name: 'Protocol Control (OMCI / CTC OAM)',
+		name: is_epon ? 'Protocol Control (EPON OAM)' : 'Protocol Control (OMCI)',
 		status: l3_status,
 		code: l3_code,
 		hint: l3_hint,
@@ -1889,17 +1929,21 @@ export function diagnose() {
 
 	let l4_status = 'PASS';
 	let l4_code = 'datapath_ok';
-	let l4_hint = sprintf('Service data-path ready (T-CONT=%d, GEM=%d, ExtVLAN=%d, OAM VLAN=%d, Mcast=%d).',
-		alloc_cnt, gem_cnt, ext_vlan_cnt, oam_vlan_cnt, mcast_cnt);
-	if (!st.service_ready && gem_cnt == 0 && oam_vlan_cnt == 0) {
+	let l4_hint = is_epon
+		? sprintf('EPON data-path ready (OAM VLAN=%d, Mcast=%d).', oam_vlan_cnt, mcast_cnt)
+		: sprintf('Service data-path ready (T-CONT=%d, GEM=%d, ExtVLAN=%d, Mcast=%d).',
+			alloc_cnt, gem_cnt, ext_vlan_cnt, mcast_cnt);
+	if (!st.service_ready && (is_epon ? (oam_vlan_cnt == 0) : (gem_cnt == 0))) {
 		l4_status = 'FAIL';
 		l4_code = 'datapath_unprovisioned';
-		l4_hint = 'OLT has not provisioned GEM/T-CONT or EPON VLAN service rules yet (service_ready=0).';
+		l4_hint = is_epon
+			? 'OLT has not provisioned EPON OAM VLAN service rules yet (service_ready=0).'
+			: 'OLT has not provisioned GEM/T-CONT or OMCI VLAN service rules yet (service_ready=0).';
 	} else if (!st.service_ready) {
 		l4_status = 'WARN';
 		l4_code = 'service_not_ready';
 		l4_hint = 'Partial service entities present, waiting for service_ready=1.';
-	} else if ((st.deferred_alloc_count || 0) > 0) {
+	} else if (!is_epon && (st.deferred_alloc_count || 0) > 0) {
 		l4_status = 'WARN';
 		l4_code = 'deferred_allocs_pending';
 		l4_hint = sprintf('%d deferred Alloc-ID(s) waiting for O5 activation.', st.deferred_alloc_count);
@@ -1910,7 +1954,7 @@ export function diagnose() {
 	}
 	let l4 = {
 		layer: 'L4',
-		name: 'Data-Path (T-CONT / GEM / VLAN)',
+		name: is_epon ? 'Data-Path (LLID / VLAN)' : 'Data-Path (T-CONT / GEM / VLAN)',
 		status: l4_status,
 		code: l4_code,
 		hint: l4_hint,

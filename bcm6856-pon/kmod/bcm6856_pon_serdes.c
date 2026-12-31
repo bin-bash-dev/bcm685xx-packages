@@ -111,6 +111,22 @@
 #define EPON_XPCSRX_UNCODED_CNT		(EPON_XPCSRX_OFF + 0x0dcU)
 #define EPON_XPCSRX_FEC_CNT		(EPON_XPCSRX_OFF + 0x0e0U)
 
+/* BCM68580 WAN_TOP_MISC_0 / MISC_3 EPON bit positions */
+#define BCM6858_WAN_MISC_0_EPON_TX_FIFO_OFF_MASK	GENMASK(13, 11)
+#define BCM6858_WAN_MISC_3_EPON_RX_WIDTH_2G		BIT(24)
+
+static inline void serdes_write_misc0_locked(struct bcm6856_pon_dev *pon,
+					     u32 val)
+{
+	if (pon->soc && pon->soc->soc_id == BCM685XX_PON_SOC_6858) {
+		u32 keep = readl(pon->wan_top + WAN_TOP_MISC_0) &
+			   BCM6858_WAN_MISC_0_EPON_TX_FIFO_OFF_MASK;
+
+		val = (val & ~BCM6858_WAN_MISC_0_EPON_TX_FIFO_OFF_MASK) | keep;
+	}
+	writel(val, pon->wan_top + WAN_TOP_MISC_0);
+}
+
 struct eagle_pmi_op {
 	u16 lane;
 	u16 reg;
@@ -268,7 +284,7 @@ static inline bool serdes_misc3_is_gpon_ngpon(u32 misc3)
 static void serdes_set_laser_oe_locked(struct bcm6856_pon_dev *pon, bool enable)
 {
 	u32 force_off = serdes_force_lbe_off_val(pon);
-	u32 v;
+	u32 v, m2;
 	bool allow;
 
 	allow = enable &&
@@ -280,6 +296,7 @@ static void serdes_set_laser_oe_locked(struct bcm6856_pon_dev *pon, bool enable)
 		!pon->stopping;
 
 	v = readl(pon->wan_top + WAN_TOP_MISC_3);
+	m2 = readl(pon->wan_top + WAN_TOP_MISC_2);
 	if (pon->lbe_active_low && serdes_misc3_is_gpon_ngpon(v))
 		v |= WAN_MISC_3_LASER_INVERT;
 	else
@@ -287,10 +304,13 @@ static void serdes_set_laser_oe_locked(struct bcm6856_pon_dev *pon, bool enable)
 
 	if (allow) {
 		/*
-		 * Safe release order (ponmac_spec_serdes.md §6.3):
-		 *   1. Hand burst LBE control to PON MAC (FORCE_LBE = 0x0)
-		 *   2. Enable LBE output stage (MISC_3.laser_oe = 1)
+		 * Safe release order (stock wantop_control & ponmac_spec_serdes.md §6.3):
+		 *   1. Un-squelch Eagle PMD CML TX pad (MISC_2.PMD_TX_DISABLE = 0)
+		 *   2. Hand burst LBE control to PON MAC (FORCE_LBE = 0x0)
+		 *   3. Enable LBE output stage (MISC_3.laser_oe = 1)
 		 */
+		m2 &= ~WAN_MISC_2_PMD_TX_DISABLE;
+		writel(m2, pon->wan_top + WAN_TOP_MISC_2);
 		writel(0U, pon->wan_top + WAN_TOP_FORCE_LBE_CTRL);
 		v |= WAN_MISC_3_LASER_OE;
 		writel(v, pon->wan_top + WAN_TOP_MISC_3);
@@ -299,14 +319,21 @@ static void serdes_set_laser_oe_locked(struct bcm6856_pon_dev *pon, bool enable)
 		 * Safe disable order:
 		 *   1. Disable LBE output stage (MISC_3.laser_oe = 0)
 		 *   2. Force LBE pin strictly INACTIVE (0x1 active-high / 0x3 active-low)
+		 *   3. Assert MISC_2.PMD_TX_DISABLE (BIT(9)) to squelch CML TX pad
+		 *      (dig_lpbk 0xd0d2[0] loops back inside digital datapath before the
+		 *      analog CML pad, so PMD_TX_DISABLE=1 keeps hw_selftest working while
+		 *      guaranteeing silent TX pads).
 		 * Note: NGPON_GBOX_TX_CTL.TXEN is intentionally left intact when in
 		 * XG-PON1 mode so NGPON TX MMIO remains clocked while laser stays OFF.
 		 */
 		v &= ~WAN_MISC_3_LASER_OE;
 		writel(v, pon->wan_top + WAN_TOP_MISC_3);
 		writel(force_off, pon->wan_top + WAN_TOP_FORCE_LBE_CTRL);
+		m2 |= WAN_MISC_2_PMD_TX_DISABLE;
+		writel(m2, pon->wan_top + WAN_TOP_MISC_2);
 	}
 
+	pon->serdes.misc_2 = m2;
 	pon->serdes.misc_3 = v;
 	pon->bob.laser_oe = allow;
 }
@@ -638,7 +665,7 @@ static int serdes_bringup_gpon_locked(struct bcm6856_pon_dev *pon)
 	writel(WAN_SERDES_PLL_CTL_50MHZ, pon->wan_top + WAN_TOP_SERDES_PLL_CTL);
 	serdes_release_misc2_resets_locked(pon, v);
 
-	writel(WAN_MISC_0_REFIN_EN, pon->wan_top + WAN_TOP_MISC_0);
+	serdes_write_misc0_locked(pon, WAN_MISC_0_REFIN_EN);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_1);
 
 	v = readl(pon->wan_top + WAN_TOP_MISC_3);
@@ -802,7 +829,7 @@ static int serdes_bringup_xgpon_locked(struct bcm6856_pon_dev *pon,
 	writel(WAN_SERDES_PLL_CTL_50MHZ, pon->wan_top + WAN_TOP_SERDES_PLL_CTL);
 	serdes_release_misc2_resets_locked(pon, v);
 
-	writel(WAN_MISC_0_REFIN_EN, pon->wan_top + WAN_TOP_MISC_0);
+	serdes_write_misc0_locked(pon, WAN_MISC_0_REFIN_EN);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_1);
 
 	v = readl(pon->wan_top + WAN_TOP_MISC_3);
@@ -907,7 +934,7 @@ static int serdes_bringup_epon1g_locked(struct bcm6856_pon_dev *pon)
 	       pon->wan_top + wan_top_ten_g_gbox(pon));
 
 	mem_reb = readl(pon->wan_top + WAN_TOP_MISC_3) & WAN_MISC_3_MEM_REB;
-	writel(0U, pon->wan_top + WAN_TOP_MISC_0);
+	serdes_write_misc0_locked(pon, 0U);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_1);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_2);
 	/* EPON LBE polarity is handled inside LIF_PON_CONTROL; keep LASER_INVERT=0! */
@@ -924,11 +951,16 @@ static int serdes_bringup_epon1g_locked(struct bcm6856_pon_dev *pon)
 	     (7U << WAN_MISC_2_TX_OSR_SHIFT);
 	writel(v, pon->wan_top + WAN_TOP_MISC_2);
 
-	v = readl(pon->wan_top + WAN_TOP_MISC_0);
-	writel(v & ~WAN_MISC_0_EPON_RX_WIDTH_2G, pon->wan_top + WAN_TOP_MISC_0);
+	if (!pon->soc || pon->soc->soc_id != BCM685XX_PON_SOC_6858) {
+		v = readl(pon->wan_top + WAN_TOP_MISC_0);
+		writel(v & ~WAN_MISC_0_EPON_RX_WIDTH_2G,
+		       pon->wan_top + WAN_TOP_MISC_0);
+	}
 
 	v = mem_reb |
 	    (WAN_MISC_3_LASER_MODE_EPON1G << WAN_MISC_3_LASER_MODE_SHIFT);
+	if (pon->soc && pon->soc->soc_id == BCM685XX_PON_SOC_6858)
+		v &= ~BCM6858_WAN_MISC_3_EPON_RX_WIDTH_2G;
 	writel(v, pon->wan_top + WAN_TOP_MISC_3);
 
 	writel(0x00000002U, pon->wan_top + wan_top_osr_ctrl(pon));
@@ -1016,7 +1048,7 @@ static int serdes_bringup_epon10g_asym_locked(struct bcm6856_pon_dev *pon)
 	       pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 
 	mem_reb = readl(pon->wan_top + WAN_TOP_MISC_3) & WAN_MISC_3_MEM_REB;
-	writel(0U, pon->wan_top + WAN_TOP_MISC_0);
+	serdes_write_misc0_locked(pon, 0U);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_1);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_2);
 	/* 10G-EPON Asym LBE polarity is handled inside LIF_PON_CONTROL; keep LASER_INVERT=0! */
@@ -1032,14 +1064,20 @@ static int serdes_bringup_epon10g_asym_locked(struct bcm6856_pon_dev *pon)
 	v |= WAN_MISC_2_AE_2P5_CLK | (7U << WAN_MISC_2_TX_OSR_SHIFT);
 	writel(v, pon->wan_top + WAN_TOP_MISC_2);
 
-	v = readl(pon->wan_top + WAN_TOP_MISC_0);
-	writel(v & ~WAN_MISC_0_EPON_RX_WIDTH_2G, pon->wan_top + WAN_TOP_MISC_0);
+	if (!pon->soc || pon->soc->soc_id != BCM685XX_PON_SOC_6858) {
+		v = readl(pon->wan_top + WAN_TOP_MISC_0);
+		writel(v & ~WAN_MISC_0_EPON_RX_WIDTH_2G,
+		       pon->wan_top + WAN_TOP_MISC_0);
+	}
 
+	/*
+	 * 10G-EPON Asym (stock EPON_10_1 = 0x13): XPCSTX is held in reset and
+	 * 1G LIF drives the 1.25G US burst LBE, so keep MISC_3 LASER_MODE=0
+	 * (EPON1G/LIF) and WAN_IF_SEL=00 on both BCM68560 and BCM68580.
+	 */
 	v = mem_reb;
-	if (!pon->soc || pon->soc->soc_id != BCM685XX_PON_SOC_6858)
-		v |= WAN_MISC_3_WAN_IF_SEL_HS |
-		     (WAN_MISC_3_LASER_MODE_EPON10G <<
-		      WAN_MISC_3_LASER_MODE_SHIFT);
+	if (pon->soc && pon->soc->soc_id == BCM685XX_PON_SOC_6858)
+		v &= ~BCM6858_WAN_MISC_3_EPON_RX_WIDTH_2G;
 	writel(v, pon->wan_top + WAN_TOP_MISC_3);
 
 	v = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
@@ -1122,7 +1160,7 @@ static int serdes_bringup_epon10g_sym_locked(struct bcm6856_pon_dev *pon)
 	       pon->wan_top + wan_top_ngpon_tx_ctl(pon));
 
 	mem_reb = readl(pon->wan_top + WAN_TOP_MISC_3) & WAN_MISC_3_MEM_REB;
-	writel(0U, pon->wan_top + WAN_TOP_MISC_0);
+	serdes_write_misc0_locked(pon, 0U);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_1);
 	writel(0U, pon->wan_top + WAN_TOP_MISC_2);
 	/* XPCSTX handles LBE polarity (CFGLSRENACTHI125); keep LASER_INVERT=0! */
@@ -1138,12 +1176,17 @@ static int serdes_bringup_epon10g_sym_locked(struct bcm6856_pon_dev *pon)
 	v |= WAN_MISC_2_AE_2P5_CLK;
 	writel(v, pon->wan_top + WAN_TOP_MISC_2);
 
-	v = readl(pon->wan_top + WAN_TOP_MISC_0);
-	writel(v & ~WAN_MISC_0_EPON_RX_WIDTH_2G, pon->wan_top + WAN_TOP_MISC_0);
+	if (!pon->soc || pon->soc->soc_id != BCM685XX_PON_SOC_6858) {
+		v = readl(pon->wan_top + WAN_TOP_MISC_0);
+		writel(v & ~WAN_MISC_0_EPON_RX_WIDTH_2G,
+		       pon->wan_top + WAN_TOP_MISC_0);
+	}
 
 	v = mem_reb |
 	    WAN_MISC_3_WAN_IF_SEL_HS |
 	    (WAN_MISC_3_LASER_MODE_EPON10G << WAN_MISC_3_LASER_MODE_SHIFT);
+	if (pon->soc && pon->soc->soc_id == BCM685XX_PON_SOC_6858)
+		v &= ~BCM6858_WAN_MISC_3_EPON_RX_WIDTH_2G;
 	writel(v, pon->wan_top + WAN_TOP_MISC_3);
 
 	v = readl(pon->wan_top + wan_top_ten_g_gbox(pon));
@@ -1885,7 +1928,7 @@ int bcm6856_pon_serdes_init(struct bcm6856_pon_dev *pon)
 	/* 1. Safe RESCAL + 50 MHz LC refclk + staged MISC_2 reset release */
 	serdes_ensure_rescal_locked(pon);
 	writel(WAN_SERDES_PLL_CTL_50MHZ, pon->wan_top + WAN_TOP_SERDES_PLL_CTL);
-	writel(WAN_MISC_0_REFIN_EN, pon->wan_top + WAN_TOP_MISC_0);
+	serdes_write_misc0_locked(pon, WAN_MISC_0_REFIN_EN);
 	val = readl(pon->wan_top + WAN_TOP_MISC_2);
 	if ((val & WAN_MISC_2_ALL_RSTB_MASK) != WAN_MISC_2_ALL_RSTB_MASK)
 		serdes_release_misc2_resets_locked(pon, val);

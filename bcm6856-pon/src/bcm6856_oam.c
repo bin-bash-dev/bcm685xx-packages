@@ -17,6 +17,27 @@ static const uint8_t OUI_CTC_STD[3] = { 0x11, 0x11, 0x11 };
 static const uint8_t OUI_HW_PRIV1[3] = { 0x00, 0x0F, 0x3E };
 static const uint8_t OUI_HW_PRIV2[3] = { 0xBC, 0x61, 0x4E };
 
+#define OAM_SYSFS_ACTIVE_MODE	"/sys/kernel/bcm6856_pon/active_mode"
+
+static bool oam_detect_10g_mode(struct oam_state *st)
+{
+	FILE *fp;
+	char buf[32];
+
+	if (!st)
+		return false;
+	if (st->mode_override)
+		return st->is_10g_epon;
+
+	fp = fopen(OAM_SYSFS_ACTIVE_MODE, "r");
+	if (!fp)
+		return st->is_10g_epon;
+	if (fgets(buf, sizeof(buf), fp))
+		st->is_10g_epon = (strncmp(buf, "epon-d10g", 9) == 0);
+	fclose(fp);
+	return st->is_10g_epon;
+}
+
 static void oam_emit_event(struct oam_state *st, const char *level,
 			   const char *ev, const char *detail)
 {
@@ -116,6 +137,14 @@ void oam_apply_config(struct oam_state *st, const struct pon_daemon_config *cfg)
 	st->last_auth_failure[0] = '\0';
 	if (st->cfg.force_service_ready && st->disc_state == OAM_DISC_SEND_ANY)
 		st->service_ready = true;
+}
+
+void oam_set_10g_mode(struct oam_state *st, bool is_10g)
+{
+	if (!st)
+		return;
+	st->is_10g_epon = is_10g;
+	st->mode_override = true;
 }
 
 bool oam_consume_dereg_request(struct oam_state *st)
@@ -1142,19 +1171,23 @@ static size_t handle_ctc_churning(struct oam_state *st, const uint8_t oui[3],
 {
 	uint8_t pdu[80];
 	size_t pos = 0, i;
-	bool is_aes128;
+	bool is_aes128, is_10g_churn;
 	uint8_t reply_code;
 
 	if (body_len < 2u || (body[0] != 0x00u && body[0] != 0x02u))
 		return 0;
 
 	/*
-	 * Support both standard CTC 2.1/3.0 Triple Churning (0x00 -> 0x01, 3B key)
-	 * and CTC 3.0 / 10G-EPON AES-128 key exchange (0x02 -> 0x03 or aes128_mode
-	 * / explicit 16B key_len request -> 16B key).
+	 * Support all three CTC 2.1/3.0 key-exchange formats:
+	 *   - 1G-EPON Triple Churning (0x00 -> 0x01, 3B key)
+	 *   - 10G-EPON CTC 3.0 Triple Churning in epon-d10g (0x00 -> 0x01, 9B = 3x3B key)
+	 *   - CTC 3.0 / 10G-EPON AES-128 (0x02 -> 0x03 or aes128_mode / explicit 16B -> 16B key)
 	 */
 	is_aes128 = (body[0] == 0x02u) || st->aes128_mode ||
 		    (body_len >= 3u && body[2] == 16u);
+	is_10g_churn = !is_aes128 &&
+		       (oam_detect_10g_mode(st) ||
+			(body_len >= 3u && body[2] == 9u));
 	reply_code = (body[0] == 0x02u) ? 0x03u : 0x01u;
 
 	st->last_churn_key_idx = body[1] & 0x01u;
@@ -1164,6 +1197,15 @@ static size_t handle_ctc_churning(struct oam_state *st, const uint8_t oui[3],
 		memcpy(st->last_churn_key, st->last_enc_key, 3u);
 		st->enc_key_mode = 1u; /* IEEE/CTC 10G-EPON AES-128 */
 		st->enc_key_len = 16u;
+	} else if (is_10g_churn) {
+		pon_random_bytes(st->last_enc_key, 9u);
+		for (i = 0; i < 9u; i++) {
+			if (st->last_enc_key[i] == 0)
+				st->last_enc_key[i] = (uint8_t)(0xA1u + i);
+		}
+		memcpy(st->last_churn_key, st->last_enc_key, 3u);
+		st->enc_key_mode = 3u; /* CTC 3.0 10G-EPON 9-byte Triple Churning */
+		st->enc_key_len = 9u;
 	} else {
 		pon_random_bytes(st->last_churn_key, 3u);
 		for (i = 0; i < 3u; i++) {
@@ -1171,7 +1213,7 @@ static size_t handle_ctc_churning(struct oam_state *st, const uint8_t oui[3],
 				st->last_churn_key[i] = (uint8_t)(0xA1u + i);
 		}
 		memcpy(st->last_enc_key, st->last_churn_key, 3u);
-		st->enc_key_mode = 3u; /* CTC Triple Churning */
+		st->enc_key_mode = 3u; /* CTC 1G-EPON 3-byte Triple Churning */
 		st->enc_key_len = 3u;
 	}
 	st->churn_llid_idx = st->last_rx_llid_idx;
@@ -1482,4 +1524,68 @@ void oam_dump_json(const struct oam_state *st, FILE *fp)
 		first = false;
 	}
 	fprintf(fp, "]\n  }");
+}
+
+bool oam_selftest_10g_churning(void)
+{
+	static const uint8_t req_churn_0[] = {
+		0x01, 0x80, 0xC2, 0x00, 0x00, 0x02,
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+		0x88, 0x09,
+		0x03, 0x00, 0x50, 0xFE, 0x11, 0x11, 0x11, 0x09,
+		0x00, 0x01
+	};
+	static const uint8_t req_aes128[] = {
+		0x01, 0x80, 0xC2, 0x00, 0x00, 0x02,
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+		0x88, 0x09,
+		0x03, 0x00, 0x50, 0xFE, 0x11, 0x11, 0x11, 0x09,
+		0x02, 0x00
+	};
+	struct oam_state oam;
+	uint8_t tx[128], key[16];
+	uint8_t llid = 0, kidx = 0, mode = 0, klen = 0;
+	size_t tx_len = 0, i;
+
+	/* 1. 1G-EPON: 3-byte churning (0x00 -> 0x01) */
+	oam_init(&oam, NULL, NULL);
+	oam.disc_state = OAM_DISC_SEND_ANY;
+	oam_set_10g_mode(&oam, false);
+	if (!oam_process_frame(&oam, req_churn_0, sizeof(req_churn_0), 1000ULL,
+			       tx, sizeof(tx), &tx_len) ||
+	    tx_len < OAM_MIN_FRAME_LEN ||
+	    tx[21] != CTC_OP_CHURNING || tx[22] != 0x01u || tx[23] != 0x01u ||
+	    !oam_consume_enc_key(&oam, &llid, &kidx, &mode, key, &klen) ||
+	    kidx != 1u || mode != 3u || klen != 3u ||
+	    memcmp(&tx[24], key, 3u) != 0 ||
+	    tx[27] != 0x00u || tx[28] != 0x00u || tx[32] != 0x00u)
+		return false;
+
+	/* 2. 10G-EPON (epon-d10g): 9-byte CTC 3.0 churning (0x00 -> 0x01) */
+	oam_set_10g_mode(&oam, true);
+	if (!oam_process_frame(&oam, req_churn_0, sizeof(req_churn_0), 2000ULL,
+			       tx, sizeof(tx), &tx_len) ||
+	    tx_len < OAM_MIN_FRAME_LEN ||
+	    tx[21] != CTC_OP_CHURNING || tx[22] != 0x01u || tx[23] != 0x01u ||
+	    !oam_consume_enc_key(&oam, &llid, &kidx, &mode, key, &klen) ||
+	    kidx != 1u || mode != 3u || klen != 9u ||
+	    memcmp(&tx[24], key, 9u) != 0 ||
+	    tx[33] != 0x00u)
+		return false;
+	for (i = 0; i < 9u; i++) {
+		if (key[i] == 0x00u)
+			return false;
+	}
+
+	/* 3. 10G-EPON AES-128 (0x02 -> 0x03, 16-byte key) still preserved */
+	if (!oam_process_frame(&oam, req_aes128, sizeof(req_aes128), 3000ULL,
+			       tx, sizeof(tx), &tx_len) ||
+	    tx_len < OAM_MIN_FRAME_LEN ||
+	    tx[21] != CTC_OP_CHURNING || tx[22] != 0x03u || tx[23] != 0x00u ||
+	    !oam_consume_enc_key(&oam, &llid, &kidx, &mode, key, &klen) ||
+	    kidx != 0u || mode != 1u || klen != 16u ||
+	    memcmp(&tx[24], key, 16u) != 0)
+		return false;
+
+	return true;
 }

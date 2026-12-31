@@ -119,8 +119,10 @@ struct oam_state {
 	struct oam_mcast_cfg mcast[OAM_MAX_VLAN_PORTS];
 	bool vlan_sync_pending;
 
-	/* Encryption (0x09 Triple Churning / CTC 3.0 AES-128), FEC (0x07/0x013A) & DBA (0x0A) */
+	/* Encryption (0x09 3B/9B Triple Churning / CTC 3.0 AES-128), FEC (0x07/0x013A) & DBA (0x0A) */
 	uint8_t last_rx_llid_idx;
+	bool is_10g_epon;	/* true when active PON mode is epon-d10g (9-byte CTC 3.0 churning) */
+	bool mode_override;	/* true when is_10g_epon was set explicitly via oam_set_10g_mode() */
 	bool aes128_mode;
 	bool churn_key_pending;
 	uint8_t churn_llid_idx;
@@ -167,6 +169,8 @@ void oam_init(struct oam_state *st, const struct pon_daemon_config *cfg,
 	      const struct omci_optical_ddm *ddm);
 void oam_apply_config(struct oam_state *st, const struct pon_daemon_config *cfg);
 void oam_reset_session(struct oam_state *st);
+void oam_set_10g_mode(struct oam_state *st, bool is_10g);
+bool oam_selftest_10g_churning(void);
 
 /* Derive Huawei 10G-EPON 0xE7 up_key & down_key from MAC */
 void oam_huawei_e7_derive_keys(const uint8_t mac[6], uint8_t up_key[16],

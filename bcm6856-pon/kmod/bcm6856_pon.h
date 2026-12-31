@@ -475,6 +475,7 @@ struct bcm6856_bob_state {
 
 	bool soft_tx_disable;
 	bool tx_fault;
+	bool tx_fault_gpio;
 	bool rx_los_i2c;
 	bool los_gpio;
 	bool los;
@@ -568,6 +569,18 @@ struct bcm6856_mac_state {
 	bool saw_10g_profile;
 	u8 profile_mismatch_cnt;
 	u8 ploam_tx_seq;
+	bool ngpon_o4_reg_armed;
+
+	/* GPON Upstream_Overhead & Extended_Burst_Length latched state */
+	bool gpon_oh_valid;
+	u8 gpon_oh_guard_bits;
+	u8 gpon_oh_t1_bits;
+	u8 gpon_oh_t2_bits;
+	u8 gpon_oh_t3_pat;
+	u8 gpon_oh_delim[3];
+	bool gpon_ext_burst_valid;
+	u8 gpon_ext_pre_unranged;
+	u8 gpon_ext_pre_ranged;
 
 	/* EPON / 10G-EPON hardware state */
 	u32 local_mpcp_tq;
@@ -714,9 +727,11 @@ struct bcm6856_pon_dev {
 	/* GPIOs & pinmux config from DT */
 	struct gpio_desc *los_gpio;
 	struct gpio_desc *tx_power_gpio;
+	struct gpio_desc *tx_fault_gpio;
 	struct gpio_desc *mod_def0_gpio;
 	struct gpio_desc *tx_pwr_down_gpio;
 	struct gpio_desc *rogue_gpio;
+	bool tx_power_invert_quirk;
 	bool has_tx_power_gpio_pin;
 	u32 tx_power_gpio_pin;
 	bool has_lbe_pin;
