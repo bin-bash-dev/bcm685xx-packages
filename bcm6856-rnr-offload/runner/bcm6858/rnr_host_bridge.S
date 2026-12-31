@@ -398,10 +398,16 @@ tx_ring_send:
 	cmpi	r22, 3
 	blo.0	tx_ring_send_pd
 	ori	r20, r10, 1			/* 0x2f | (tcont_q << 6) = BB_ID_TX_PON_ETH_STAT */
-	mov	r24, r15
+	mov	r24, r15			/* save full PD W1 */
 	ext	r15, r15, 14, 0, 0
+	cmpi	r22, 4
+	beq.0	tx_ring_send_epon_ghost
 	bb_msg	r0,  r20, r14, b14=0, b13=1, cmd=0x01
-	mov	r15, r24
+tx_ring_send_epon_ghost:
+	addi	r15, r15, 24			/* +4 FCS +20 EPON overhead = exact EPN L1S bytes */
+	ori	r15, r15, 0x80000000		/* Ghost Report valid bit 31 */
+	bb_msg	r0,  r20, r14, b14=0, b13=1, cmd=0x04
+	mov	r15, r24			/* restore full PD W1 */
 tx_ring_send_pd:
 	bb_msg	r12, r10, r14, b14=1, b13=0, cmd=0x01
 	st.w	r0,  [r18 + 0]			/* release slot to Linux */

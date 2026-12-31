@@ -1525,10 +1525,25 @@ fp_tx_emit_direct:
 fp_tx_direct_wan:
 	ld.w	r21, [FP_SCRATCH_TCONT]		/* tcont_q (0..39) */
 	ld.w	r8,  [FP_SCRATCH_WFLOW]		/* wan_flow (0..255) */
-	nop
+	ld.b	r23, [PON_TX_CFG_OFF + 3]	/* pon_mode: 3=EPON1G, 4=EPON10G (preserve r9/r11!) */
 	ins	r12, r8,  8,  0, 18		/* W2[25:18] = wan_flow, W2[26]=0 (WAN) */
 	movi	r10, 0x2e			/* BB_ID_TX_PON_ETH_PD */
 	ins	r10, r21, 6,  0, 6		/* 0x2e | (tcont_q << 6) */
+	movi	r14, 0
+	cmpi	r23, 3
+	blo.0	fp_tx_direct_wan_pd
+	ori	r8,  r10, 1			/* 0x2f | (tcont_q << 6) = BB_ID_TX_PON_ETH_STAT */
+	mov	r26, r15			/* save full PD W1 (preserve r9/r11!) */
+	ext	r15, r15, 14, 0, 0
+	cmpi	r23, 4
+	beq.0	fp_tx_direct_wan_ghost
+	bb_msg	r0,  r8,  r14, b14=0, b13=1, cmd=0x01
+fp_tx_direct_wan_ghost:
+	addi	r15, r15, 24			/* +4 FCS +20 EPON overhead = exact EPN L1S bytes */
+	ori	r15, r15, 0x80000000		/* Ghost Report valid bit 31 */
+	bb_msg	r0,  r8,  r14, b14=0, b13=1, cmd=0x04
+	mov	r15, r26			/* restore full PD W1 */
+fp_tx_direct_wan_pd:
 	bb_msg	r12, r10, r14, b14=1, b13=0, cmd=0x01
 	mov	r15, r22
 
@@ -2275,6 +2290,25 @@ tx_ring_send:
 	st.b	r23, [r21]			/* commit HOST_TX_CNT[p] or WAN_HOST_TX_CNT[q]++ */
 	ld.d	r12, [r18 + 8]			/* W2 (r12), W3 (r13) */
 	movi	r14, 0				/* W0 = 0 (r14:r15 = W0:W1) */
+	ext	r20, r10, 6, 0, 0
+	cmpi	r20, BB_ID_TX_PON_ETH_PD
+	bne.0	tx_ring_send_pd
+	ld.b	r22, [PON_TX_CFG_OFF + 3]
+	nop
+	cmpi	r22, 3
+	blo.0	tx_ring_send_pd
+	ori	r20, r10, 1			/* 0x2f | (tcont_q << 6) = BB_ID_TX_PON_ETH_STAT */
+	mov	r24, r15			/* save full PD W1 */
+	ext	r15, r15, 14, 0, 0
+	cmpi	r22, 4
+	beq.0	tx_ring_send_epon_ghost
+	bb_msg	r0,  r20, r14, b14=0, b13=1, cmd=0x01
+tx_ring_send_epon_ghost:
+	addi	r15, r15, 24			/* +4 FCS +20 EPON overhead = exact EPN L1S bytes */
+	ori	r15, r15, 0x80000000		/* Ghost Report valid bit 31 */
+	bb_msg	r0,  r20, r14, b14=0, b13=1, cmd=0x04
+	mov	r15, r24			/* restore full PD W1 */
+tx_ring_send_pd:
 	bb_msg	r12, r10, r14, b14=1, b13=0, cmd=0x01
 	st.w	r0,  [r18 + 0]			/* release slot to ARM64 */
 	addi	r18, r18, 16

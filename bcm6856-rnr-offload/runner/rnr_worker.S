@@ -718,10 +718,30 @@ fp_c1_wan_emit_go:
 	andi	r10, r10, 0xff
 	st.b	r10, [r14]			/* commit FP_C1_HEAD[6]++ */
 
-	/* Transmit directly to BBH_TX_WAN (0x2e | (tcont_q << 6)) */
+	/* Transmit directly to BBH_TX_WAN:
+	 *   - GPON/XG-PON/XGS-PON (pon_mode < 3): 0x2e PD only
+	 *   - 1G-EPON  (pon_mode == 3): 0x2f cmd=0x01 STS + 0x2f cmd=0x04 Ghost Report + 0x2e PD
+	 *   - 10G-EPON (pon_mode == 4): 0x2f cmd=0x04 Ghost Report + 0x2e PD (MACTYPE=4 auto-STS)
+	 */
 	movi	r14, 0
 	movi	r10, 0x2e
 	ins	r10, r24, 6, 0, 6
+	ld.b	r9,  [TX_C1_PON_CFG + 3]
+	nop
+	cmpi	r9,  3
+	blo.0	fp_c1_wan_pd_only
+	ori	r8,  r10, 1			/* 0x2f | (tcont_q << 6) = BB_ID_TX_PON_ETH_STAT */
+	mov	r11, r15			/* save full PD W1 */
+	ext	r15, r15, 14, 0, 0		/* W1_stat = pkt_len (bits[13:0], top bits 0) */
+	cmpi	r9,  4
+	beq.0	fp_c1_wan_epon_ghost
+	bb_msg	r0,  r8,  r14, b14=0, b13=1, cmd=0x01
+fp_c1_wan_epon_ghost:
+	addi	r15, r15, 24			/* +4 FCS +20 EPON overhead = exact EPN L1S bytes */
+	ori	r15, r15, 0x80000000		/* Ghost Report valid bit 31 */
+	bb_msg	r0,  r8,  r14, b14=0, b13=1, cmd=0x04
+	mov	r15, r11			/* restore full PD W1 */
+fp_c1_wan_pd_only:
 	bb_msg	r12, r10, r14, b14=1, b13=0, cmd=0x01
 
 	/* Commit TX_C1_WAN_FPCNT[tcont_q]++ & mirror FP_C1_TX_CNT[6]++ */
@@ -1077,7 +1097,22 @@ txq_wan_emit:
 	dma_wr.imm r8, r26, mode=1, len=8, flags=0x17
 	nop
 	nop
-	movi	r14, 0
+	ld.b	r9,  [TX_C1_PON_CFG + 3]	/* pon_mode: 3=EPON1G, 4=EPON10G */
+	movi	r14, 0				/* W0 = 0 (also 1-cycle load-use delay for r9) */
+	cmpi	r9,  3
+	blo.0	txq_wan_emit_pd
+	ori	r8,  r10, 1			/* 0x2f | (tcont_q << 6) = BB_ID_TX_PON_ETH_STAT */
+	mov	r26, r15			/* save full PD W1 */
+	mov	r15, r23			/* W1_stat = pkt_len (bits[13:0], top bits 0) */
+	cmpi	r9,  4
+	beq.0	txq_wan_epon_ghost
+	bb_msg	r0,  r8,  r14, b14=0, b13=1, cmd=0x01
+txq_wan_epon_ghost:
+	addi	r15, r15, 24			/* +4 FCS +20 EPON overhead = exact EPN L1S bytes */
+	ori	r15, r15, 0x80000000		/* Ghost Report valid bit 31 */
+	bb_msg	r0,  r8,  r14, b14=0, b13=1, cmd=0x04
+	mov	r15, r26			/* restore full PD W1 */
+txq_wan_emit_pd:
 	bb_msg	r12, r10, r14, b14=1, b13=0, cmd=0x01
 	jmp.0	txq_emit_stats
 
