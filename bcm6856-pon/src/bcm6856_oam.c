@@ -103,6 +103,7 @@ void oam_reset_session(struct oam_state *st)
 	memset(st->remote_info_tlv, 0, sizeof(st->remote_info_tlv));
 	st->ctc_disc_done = false;
 	st->ctc_version = 0;
+	st->ctc_std_offered = false;
 	st->ctc_prov_mask = 0;
 	st->send_any_since_ms = 0;
 	st->saw_type5_auth = false;
@@ -111,6 +112,8 @@ void oam_reset_session(struct oam_state *st)
 	st->e7_authed = false;
 	st->service_ready = false;
 	st->loid_challenge_since_ms = 0;
+	memset(st->vlans, 0, sizeof(st->vlans));
+	memset(st->mcast, 0, sizeof(st->mcast));
 }
 
 void oam_init(struct oam_state *st, const struct pon_daemon_config *cfg,
@@ -281,7 +284,7 @@ static size_t append_local_info_tlv(const struct oam_state *st, uint8_t *out)
 	out[2] = 0x01u; /* OAM version 1 */
 	pon_put_be16(&out[3], st->local_revision);
 	out[5] = 0x00u; /* State: parser FWD, mux FWD */
-	out[6] = 0x00u; /* OAM config: Passive mode (bit 0 = 0) */
+	out[6] = 0x08u; /* OAM config: Passive mode (bit 0 = 0), link events (bit 3 = 1) */
 	pon_put_be16(&out[7], OAM_MAX_PDU_SIZE); /* MTU 1500 */
 	memcpy(&out[9], st->cfg.onu_mac, 3); /* local_oui */
 	out[12] = st->cfg.onu_mac[3];
@@ -293,7 +296,7 @@ static size_t append_local_info_tlv(const struct oam_state *st, uint8_t *out)
 
 static size_t append_ctc_fe_tlv(const struct oam_state *st, uint8_t *out, bool ver_selected)
 {
-	static const uint8_t base_vers[] = { 0x01u, 0x13u, 0x20u, 0x21u, 0x30u };
+	static const uint8_t base_vers[] = { 0x30u, 0x21u, 0x20u, 0x13u, 0x01u };
 	size_t pos = 0, i;
 
 	if (ver_selected && st->ctc_version != 0) {
@@ -305,21 +308,28 @@ static size_t append_ctc_fe_tlv(const struct oam_state *st, uint8_t *out, bool v
 		return pos;
 	}
 
-	/* Advertise base {0x01, 0x13, 0x20, 0x21, 0x30} + any provincial 0xC1..0xC5 */
+	/*
+	 * CTC 2.1/3.0 Extended OAM Discovery version list reply:
+	 * Byte 5 = ext_support (0x01), Byte 6 = 0x00 (version list indicator!),
+	 * followed by (OUI3, ver) pairs in descending order + any OLT-offered 0xC1..0xC5.
+	 */
 	out[pos++] = 0xFEu;
 	out[pos++] = 0x00u; /* placeholder for len */
 	memcpy(&out[pos], st->cfg.ctc_oui, 3); pos += 3;
 	out[pos++] = 0x01u; /* ext_support */
-	out[pos++] = 0x30u; /* highest standard version */
+	out[pos++] = 0x00u; /* version list indicator */
 
 	for (i = 0; i < sizeof(base_vers); i++) {
 		memcpy(&out[pos], st->cfg.ctc_oui, 3); pos += 3;
 		out[pos++] = base_vers[i];
 	}
-	for (i = 0; i < 5; i++) {
-		if (st->ctc_prov_mask & (1u << i)) {
-			memcpy(&out[pos], st->cfg.ctc_oui, 3); pos += 3;
-			out[pos++] = (uint8_t)(0xC1u + i);
+	/* Append provincial 0xC1..0xC5 ONLY when OLT did not offer standard CTC (0x30/0x21/...) */
+	if (!st->ctc_std_offered) {
+		for (i = 5; i > 0; i--) {
+			if (st->ctc_prov_mask & (1u << (i - 1u))) {
+				memcpy(&out[pos], st->cfg.ctc_oui, 3); pos += 3;
+				out[pos++] = (uint8_t)(0xC1u + (i - 1u));
+			}
 		}
 	}
 	out[1] = (uint8_t)pos;
@@ -354,9 +364,14 @@ static size_t handle_info_pdu(struct oam_state *st, const uint8_t *pdu, size_t p
 	bool olt_local_stable = (rx_flags & OAM_FLAG_LOCAL_STABLE) != 0;
 	bool saw_ctc_fe = false;
 	bool ctc_ver_select = false;
+	bool ctc_is_list = false;
 	size_t pos = 4;
 	uint8_t resp[256];
 	size_t resp_len;
+
+	/* If OLT dropped LOCAL_STABLE after a link bounce / deregister, reset cleanly */
+	if (st->disc_state == OAM_DISC_SEND_ANY && !olt_local_stable)
+		oam_reset_session(st);
 
 	/* Parse TLVs (tolerant while LOCAL_STABLE: ignore revision/vendor/missing Remote TLV) */
 	while (pos + 2u <= pdu_len) {
@@ -375,17 +390,45 @@ static size_t handle_info_pdu(struct oam_state *st, const uint8_t *pdu, size_t p
 			const uint8_t *oui = &pdu[pos + 2u];
 			if (is_ctc_oui(st, oui) || is_huawei_oui(oui)) {
 				saw_ctc_fe = true;
-				if (l == 7u) {
+				if (l == 7u && pdu[pos + 6u] != 0x00u) {
 					/* 7-byte version selection: FE 07 <OUI> 01 <ver> */
+					bool was_done = st->ctc_disc_done &&
+							st->ctc_version == pdu[pos + 6u];
 					st->ctc_version = pdu[pos + 6u];
 					st->ctc_disc_done = true;
 					ctc_ver_select = true;
+					if (!was_done) {
+						char msg[64];
+						snprintf(msg, sizeof(msg),
+							 "CTC extended OAM discovery complete (ver=0x%02x)",
+							 (unsigned int)st->ctc_version);
+						oam_emit_event(st, "info", "oam_ctc_disc_done", msg);
+					}
 				} else {
-					/* Scan OLT advertised list for provincial 0xC1..0xC5 */
+					/* OLT offered a CTC version list; clear stale CTC session if renegotiating */
 					size_t p = pos + 7u;
+					ctc_is_list = true;
+					if (st->ctc_disc_done) {
+						st->ctc_disc_done = false;
+						st->ctc_version = 0;
+						st->ctc_std_offered = false;
+						st->ctc_prov_mask = 0;
+						st->saw_type5_auth = false;
+						st->eligible_set_count = 0;
+						st->auth_state = OAM_AUTH_NONE;
+						st->service_ready = st->cfg.force_service_ready;
+						st->loid_challenge_since_ms = 0;
+						memset(st->vlans, 0, sizeof(st->vlans));
+						memset(st->mcast, 0, sizeof(st->mcast));
+					}
+					st->ctc_std_offered = false;
 					while (p + 4u <= pos + l) {
 						uint8_t ver = pdu[p + 3u];
-						if (ver >= 0xC1u && ver <= 0xC5u)
+						if (ver == 0x30u || ver == 0x21u ||
+						    ver == 0x20u || ver == 0x13u ||
+						    ver == 0x01u)
+							st->ctc_std_offered = true;
+						else if (ver >= 0xC1u && ver <= 0xC5u)
 							st->ctc_prov_mask |= (uint8_t)(1u << (ver - 0xC1u));
 						p += 4u;
 					}
@@ -394,6 +437,7 @@ static size_t handle_info_pdu(struct oam_state *st, const uint8_t *pdu, size_t p
 		}
 		pos += l;
 	}
+	(void)ctc_is_list;
 
 	/* Passive Discovery state machine */
 	if (!olt_local_eval && !olt_local_stable) {
@@ -401,16 +445,22 @@ static size_t handle_info_pdu(struct oam_state *st, const uint8_t *pdu, size_t p
 		return 0;
 	}
 
+	/*
+	 * Strict passive CTC rule (OAM-05 / P0-5): NEVER inject 0xFE TLV before
+	 * the OLT sends 0xFE first; doing so causes Huawei/ZTE/Cortina OLTs to
+	 * abort CTC extended discovery and deregister the ONU.
+	 */
 	if (st->disc_state == OAM_DISC_PASSIVE_WAIT) {
 		if (st->has_remote_tlv) {
 			if (olt_local_stable) {
 				st->disc_state = OAM_DISC_SEND_ANY;
 				st->send_any_since_ms = now_ms;
+				oam_emit_event(st, "info", "oam_discovery_done", "IEEE 802.3ah SEND_ANY");
 			} else {
 				st->disc_state = OAM_DISC_SEND_LOCAL_REMOTE_OK;
 			}
 			st->last_ka_ms = now_ms;
-			resp_len = build_info_pdu(st, resp, true, ctc_ver_select);
+			resp_len = build_info_pdu(st, resp, saw_ctc_fe, ctc_ver_select);
 			return finalize_oam_tx(st, resp, resp_len, OAM_MIN_FRAME_LEN, tx, tx_cap);
 		}
 		return 0;
@@ -425,11 +475,11 @@ static size_t handle_info_pdu(struct oam_state *st, const uint8_t *pdu, size_t p
 			oam_emit_event(st, "info", "oam_discovery_done", "IEEE 802.3ah SEND_ANY");
 		}
 		st->last_ka_ms = now_ms;
-		resp_len = build_info_pdu(st, resp, saw_ctc_fe || !st->ctc_disc_done, ctc_ver_select);
+		resp_len = build_info_pdu(st, resp, saw_ctc_fe, ctc_ver_select);
 		return finalize_oam_tx(st, resp, resp_len, OAM_MIN_FRAME_LEN, tx, tx_cap);
 	}
 
-	/* Already in OAM_DISC_SEND_ANY: stay tolerant, only answer immediately on CTC 0xFE */
+	/* Already in OAM_DISC_SEND_ANY: reply immediately on CTC 0xFE or OLT Info PDU */
 	if (saw_ctc_fe) {
 		st->last_ka_ms = now_ms;
 		resp_len = build_info_pdu(st, resp, true, ctc_ver_select);
@@ -478,6 +528,11 @@ static size_t handle_ctc_auth(struct oam_state *st, const uint8_t oui[3],
 
 	if (auth_code == 0x01u) {
 		/* Auth Request (accept relaxed len >= 1B and malformed 0x0101) */
+		uint16_t auth_len = (body_len >= 3u) ? pon_get_be16(&body[1]) : 0u;
+		bool has_loid = oam_loid_configured(&st->cfg);
+		bool explicit_loid_req = (auth_len == 0x0101u) ||
+					 (auth_len >= 1u && body_len >= 4u && body[3] == 0x01u);
+
 		pdu[pos++] = 0x03u;
 		pon_put_be16(&pdu[pos], current_oam_flags(st));
 		pos += 2;
@@ -486,26 +541,37 @@ static size_t handle_ctc_auth(struct oam_state *st, const uint8_t oui[3],
 		pdu[pos++] = CTC_OP_AUTH;
 		pdu[pos++] = 0x02u; /* Auth Response */
 
-		if (oam_loid_configured(&st->cfg)) {
-			size_t min_len = st->cfg.huawei_compat ? OAM_HUAWEI_LOID_LEN : OAM_MIN_FRAME_LEN;
+		if (has_loid || explicit_loid_req) {
+			/*
+			 * Reply Auth_Type 0x01 (LOID + Password) with zero-filled
+			 * fields on pure-MAC OLTs (e.g. Beijing Unicom Cortina) that
+			 * send 3 probing 05 01 00 01 01 challenges and deregister on
+			 * NAK(0x01). Only enter LOID_PENDING when LOID is configured.
+			 */
+			size_t min_len = (has_loid && st->cfg.huawei_compat) ?
+					 OAM_HUAWEI_LOID_LEN : OAM_MIN_FRAME_LEN;
 			pon_put_be16(&pdu[pos], 37u); pos += 2; /* 1 + 24 + 12 */
-			pdu[pos++] = 0x02u; /* Auth type = LOID */
-			copy_padded_field(&pdu[pos], 24, st->cfg.loid, st->cfg.loid_pad_oam);
+			pdu[pos++] = 0x01u; /* Auth type = LOID + Password (CTC 2.1/3.0 = 0x01) */
+			copy_padded_field(&pdu[pos], 24, has_loid ? st->cfg.loid : "",
+					  st->cfg.loid_pad_oam);
 			pos += 24;
-			copy_padded_field(&pdu[pos], 12, st->cfg.loid_pass, st->cfg.loid_pad_oam);
+			/* 12-byte CTC password is ALWAYS left-aligned (trailing-NUL padded) */
+			copy_padded_field(&pdu[pos], 12, has_loid ? st->cfg.loid_pass : "",
+					  PON_PAD_TRAILING);
 			pos += 12;
-			if (st->auth_state == OAM_AUTH_NONE ||
-			    st->auth_state == OAM_AUTH_LOID_PENDING) {
+			if (has_loid &&
+			    (st->auth_state == OAM_AUTH_NONE ||
+			     st->auth_state == OAM_AUTH_LOID_PENDING)) {
 				st->auth_state = OAM_AUTH_LOID_PENDING;
 				if (st->loid_challenge_since_ms == 0)
 					st->loid_challenge_since_ms = now_ms;
 			}
 			return finalize_oam_tx(st, pdu, pos, min_len, tx, tx_cap);
 		} else {
-			/* Non-LOID / empty LOID: send 60B padded NAK [OUI 05 02 00 02 02 01] */
+			/* Unsupported Auth_Type / bare non-LOID probe -> 60B NAK [OUI 05 02 00 02 02 01] */
 			pon_put_be16(&pdu[pos], 0x0002u); pos += 2;
 			pdu[pos++] = 0x02u;
-			pdu[pos++] = 0x01u; /* NAK / desire MAC */
+			pdu[pos++] = 0x01u; /* NAK / desire LOID+Pass */
 			return finalize_oam_tx(st, pdu, pos, OAM_MIN_FRAME_LEN, tx, tx_cap);
 		}
 	} else if (auth_code == 0x03u) {
@@ -748,17 +814,18 @@ static void handle_get_leaf(struct oam_state *st, uint32_t obj_inst,
 			append_var(out, pos, cap, branch, leaf, val, 8u);
 			return;
 		}
-		case 0x0007u: { /* ONU Capabilities-2 (15B) */
+		case 0x0007u: { /* ONU Capabilities-2 (16B: incl. batteryBackup=0) */
 			uint8_t nlan = st->cfg.lan_ports ? st->cfg.lan_ports : 4u;
 			pon_put_be32(&val[0], (uint32_t)st->cfg.onu_type);
-			val[4] = st->cfg.llid_count ? st->cfg.llid_count : 1u;
+			val[4] = (st->cfg.llid_count > 1u) ? 1u : 0u; /* multiLLID: 0=single, 1=multi */
 			val[5] = 0u; /* protection */
 			val[6] = 1u; /* num PON IF */
 			val[7] = 0u; /* num slots */
 			val[8] = 1u; /* num IF types */
 			pon_put_be32(&val[9], 0u); /* GE type */
 			pon_put_be16(&val[13], nlan);
-			append_var(out, pos, cap, branch, leaf, val, 15u);
+			val[15] = 0u; /* batteryBackup = unsupported */
+			append_var(out, pos, cap, branch, leaf, val, 16u);
 			return;
 		}
 		case 0x000Au: { /* CTC 3.0 Encryption Mode (1=Triple Churning, 2=AES-128) */
@@ -828,6 +895,12 @@ static void handle_get_leaf(struct oam_state *st, uint32_t obj_inst,
 			struct oam_mcast_cfg *m = find_or_alloc_mcast(st, obj_inst, false);
 			val[0] = m ? m->group_max : 16u;
 			append_var(out, pos, cap, branch, leaf, val, 1u);
+			return;
+		}
+		case 0x0061u: { /* ONU Power Saving Capabilities (2B: sleep_mode=0, early_wakeup=0) */
+			val[0] = 0x00u;
+			val[1] = 0x00u;
+			append_var(out, pos, cap, branch, leaf, val, 2u);
 			return;
 		}
 		default:
@@ -1148,6 +1221,7 @@ static size_t handle_ctc_set(struct oam_state *st, const uint8_t oui[3],
 	if (saw_eligible_set) {
 		st->eligible_set_count++;
 		if (st->eligible_set_count >= 3u &&
+		    st->auth_state != OAM_AUTH_MAC_3SET &&
 		    st->auth_state != OAM_AUTH_LOID_OK &&
 		    st->auth_state != OAM_AUTH_HUAWEI_E7_OK &&
 		    st->auth_state != OAM_AUTH_FAILED) {
@@ -1334,22 +1408,23 @@ bool oam_process_frame(struct oam_state *st, const uint8_t *rx, size_t rx_len,
 		switch (ext_op) {
 		case CTC_OP_GET_REQ:
 			*tx_len = handle_ctc_get(st, oui, body, body_len, tx, tx_cap);
-			return *tx_len > 0;
+			break;
 		case CTC_OP_SET_REQ:
 			*tx_len = handle_ctc_set(st, oui, body, body_len, now_ms, tx, tx_cap);
-			return *tx_len > 0;
+			break;
 		case CTC_OP_AUTH:
 			*tx_len = handle_ctc_auth(st, oui, body, body_len, now_ms, tx, tx_cap);
-			return *tx_len > 0;
+			break;
 		case CTC_OP_CHURNING:
 			*tx_len = handle_ctc_churning(st, oui, body, body_len, tx, tx_cap);
-			return *tx_len > 0;
+			break;
 		case CTC_OP_DBA:
 			*tx_len = handle_ctc_dba(st, oui, body, body_len, tx, tx_cap);
-			return *tx_len > 0;
+			break;
 		default:
 			return false;
 		}
+		return *tx_len > 0;
 	}
 
 	return false;

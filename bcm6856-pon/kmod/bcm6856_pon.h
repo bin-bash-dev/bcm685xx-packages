@@ -83,7 +83,7 @@
 #define BCM6858_BPCM_DEV_WAN		0x010bU
 #define BCM6858_PINMUX_FUNC_GPIO	5U
 
-/* Standard SFF-8472 SFP+ I2C addresses */
+/* Standard SFF-8472 optical transceiver I2C addresses */
 #define SFF8472_A0_I2C_ADDR		0x50U
 #define SFF8472_A2_I2C_ADDR		0x51U
 
@@ -857,9 +857,13 @@ struct bcm6856_pon_dev {
 	struct bcm6856_gem_entry gems[BCM6856_MAX_GEMS];
 	struct bcm6856_vlan_rule vlan_rules[BCM6856_MAX_VLAN_RULES];
 
-	/* Safety watchdog & fast EPON/MAC poll + reboot notifier */
+	/* Safety watchdog & fast EPON/MAC poll + discovery TX pre-queue + reboot notifier */
 	struct delayed_work watchdog_work;
 	struct delayed_work epon_poll_work;
+	struct delayed_work epon_disc_work;
+	u8 epon_disc_llid_idx;
+	u16 epon_disc_g_len;
+	u16 epon_disc_sync_t;
 	struct notifier_block reboot_nb;
 
 	/* Sysfs / Debugfs */
@@ -1017,6 +1021,7 @@ int bcm6856_pon_epon_init(struct bcm6856_pon_dev *pon,
 			  enum bcm6856_pon_mode mode);
 void bcm6856_pon_epon_stop(struct bcm6856_pon_dev *pon);
 void bcm6856_pon_epon_poll(struct bcm6856_pon_dev *pon);
+void bcm6856_pon_epon_disc_work_fn(struct work_struct *work);
 void bcm6856_pon_epon_rx_frame(struct bcm6856_pon_dev *pon,
 			       const u8 *data, u32 len, u8 llid_idx,
 			       u16 ethertype);
@@ -1029,6 +1034,7 @@ int bcm6856_pon_epon_set_us_fec(struct bcm6856_pon_dev *pon, u8 llid_idx,
 int bcm6856_pon_epon_set_dba(struct bcm6856_pon_dev *pon, u8 llid_idx,
 			     u8 qsets, u16 thresh);
 void bcm6856_pon_epon_read_counters(struct bcm6856_pon_dev *pon);
+void bcm6856_pon_epon_sync_mac(struct bcm6856_pon_dev *pon);
 int bcm6856_pon_epon_set_loopback(struct bcm6856_pon_dev *pon, bool enable);
 
 #endif /* __BCM6856_PON_H__ */

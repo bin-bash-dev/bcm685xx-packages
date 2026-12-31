@@ -63,6 +63,7 @@
 #define EAGLE_REG_TX_DRIVER		0xd092U
 #define EAGLE_REG_TX_FED_CTRL_0		0xd0a0U
 #define EAGLE_REG_TX_FIR_CTRL		0xd0a1U
+#define EAGLE_REG_AMS_TX_CTRL_2		0xd0a2U
 #define EAGLE_REG_AMS_PLL_CTRL_0	0xd0b0U
 #define EAGLE_REG_AMS_PLL_CTRL_1	0xd0b1U
 #define EAGLE_REG_AMS_PLL_CTRL_2	0xd0b2U
@@ -75,6 +76,9 @@
 #define EAGLE_REG_SIGDET_CTRL_2		0xd0c2U
 #define EAGLE_REG_SIGDET_CTRL_3		0xd0c3U
 #define EAGLE_REG_DIG_LPBK_CTRL		0xd0d2U
+#define EAGLE_REG_TXFIR_PRE_POST1	0xd110U
+#define EAGLE_REG_TXFIR_MAIN_POST2	0xd111U
+#define EAGLE_REG_TXFIR_POST3		0xd119U
 #define EAGLE_REG_PLL_CAL_CTL_7		0xd127U
 #define EAGLE_REG_PLL_CAL_STATUS	WAN_PMI_REG_PLL_LOCK
 #define EAGLE_REG_CORE_PLL_DP_RST	0xd154U
@@ -1128,6 +1132,10 @@ static const struct eagle_pmi_op eagle_epon10g_sym_pre_lock_ops[] = {
 	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_2, 0x000aU, 0x001eU }, /* single tune */
 	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_2, 0x0001U, 0x0001U }, /* cal en */
 	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_0, 0x0800U, 0x0800U }, /* VCO/CP en */
+	{ 0x0900U, EAGLE_REG_AMS_PLL_CTRL_2, 0x0001U, 0x0001U }, /* PLL1 cal en */
+	{ 0x0900U, EAGLE_REG_AMS_PLL_CTRL_0, 0x0800U, 0x0800U }, /* PLL1 VCO/CP */
+	{ 0x0800U, EAGLE_REG_AMS_PLL_CTRL_2, 0x0000U, 0x001eU }, /* PLL0 clr tune */
+	{ 0x0900U, EAGLE_REG_AMS_PLL_CTRL_2, 0x0000U, 0x001eU }, /* PLL1 clr tune */
 	{ 0x0800U, EAGLE_REG_TX_PI_LMM,      0x0000U, 0x0007U }, /* TX PI=0 */
 	{ 0x0800U, EAGLE_REG_OSR_MODE_CTRL,  0xc000U, 0xffffU }, /* TX=0, RX=0 */
 	{ 0x08ffU, EAGLE_REG_TX_PI_CTRL_0,   0x2003U, 0xffffU }, /* EPON PI */
@@ -1211,8 +1219,40 @@ static int serdes_bringup_epon10g_sym_locked(struct bcm6856_pon_dev *pon)
 	if (ret)
 		return ret;
 
-	writel(0x09U, pon->wan_top + WAN_TOP_TOD_CONFIG_0);
-	writel(0x01U, pon->wan_top + WAN_TOP_TOD_CONFIG_0);
+	/*
+	 * Stock bcm_pondrv.ko set_tx_amp_fir() for 10G/10G Sym EPON:
+	 * preserve tx_amp[3:0] (default 0xc) while clearing drivermode[15:4],
+	 * and program TXFIR override taps (pre=0, main=90, post1=22, post2=0, post3=0).
+	 */
+	{
+		u16 amp = 0x000cU;
+
+		(void)pmi_rd_locked(pon, WAN_PMI_LANE_PLL0,
+				    EAGLE_REG_AMS_TX_CTRL_2, &amp);
+		ret = pmi_wr_locked(pon, WAN_PMI_LANE_PLL0,
+				    EAGLE_REG_AMS_TX_CTRL_2,
+				    amp & 0x000fU, 0xffffU);
+		if (ret)
+			return ret;
+		ret = pmi_wr_locked(pon, WAN_PMI_LANE_PLL0,
+				    EAGLE_REG_TXFIR_PRE_POST1,
+				    0x02c0U, 0x07ffU);
+		if (ret)
+			return ret;
+		ret = pmi_wr_locked(pon, WAN_PMI_LANE_PLL0,
+				    EAGLE_REG_TXFIR_MAIN_POST2,
+				    0x005aU, 0x0fffU);
+		if (ret)
+			return ret;
+		ret = pmi_wr_locked(pon, WAN_PMI_LANE_PLL0,
+				    EAGLE_REG_TXFIR_POST3,
+				    0x0000U, 0x000fU);
+		if (ret)
+			return ret;
+	}
+
+	writel(0x00060009U, pon->wan_top + WAN_TOP_TOD_CONFIG_0);
+	writel(0x00060001U, pon->wan_top + WAN_TOP_TOD_CONFIG_0);
 
 	serdes_set_laser_oe_locked(pon, false);
 	return 0;

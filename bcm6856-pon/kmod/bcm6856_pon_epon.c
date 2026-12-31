@@ -141,8 +141,11 @@ static inline u32 epon_rst_xpcsrx_bit(const struct bcm6856_pon_dev *pon)
 #define EPN_DN_GNT_MISALIGN_PAUSE	(EPN_OFF + 0x108U)
 #define EPN_AES_CFG_0			(EPN_OFF + 0x118U)
 #define EPN_DISC_GRANT_OVR_HD		(EPN_OFF + 0x11cU)
+#define EPN_DN_DISCOVERY_SEED		(EPN_OFF + 0x120U)
+#define EPN_DN_DISCOVERY_INC		(EPN_OFF + 0x124U)
 #define EPN_DN_DISCOVERY_SIZE		(EPN_OFF + 0x128U)
 #define EPN_FEC_IPG_LENGTH		(EPN_OFF + 0x12cU)
+#define EPN_TX_L2S_QUE_EMPTY		(EPN_OFF + 0x2c0U)
 #define EPN_FEC_IPG_1G_US		0x142a390aU
 #define EPN_FEC_IPG_10G_US_FEC		0x140d0d0aU
 #define EPN_FEC_IPG_10G_US_NOFEC	0x1405050aU
@@ -219,6 +222,7 @@ static inline u32 epon_rst_xpcsrx_bit(const struct bcm6856_pon_dev *pon)
 #define XIF_PORT_DATA(w)		(XIF_OFF + 0x014U + 4U * (w))
 #define XIF_GNT_OVERHEAD		(XIF_OFF + 0x05cU)
 #define XIF_DISCOVER_OVERHEAD		(XIF_OFF + 0x060U)
+#define XIF_DISCOVER_INFO		(XIF_OFF + 0x064U)
 #define XIF_OVERSIZE_THRESH		(XIF_OFF + 0x068U)
 #define XIF_MPCP_TIME			(XIF_OFF + 0x14cU)
 
@@ -425,9 +429,49 @@ static inline u32 epn_spare_ctl_off(const struct bcm6856_pon_dev *pon)
 	return epon_is_bcm6858(pon) ? (EPN_OFF + 0x6c4U) : EPN_SPARE_CTL;
 }
 
+/*
+ * BCM68580 has contiguous 32-LLID AES_CFG_0 (+0x11c) and AES_CFG_1 (+0x120),
+ * shifting DISC_GRANT_OVR_HD..DN_DISCOVERY_SIZE by +0x008 relative to BCM68560:
+ *   - AES_CFG_1          : 68580 +0x120, 68560 +0x334
+ *   - DISC_GRANT_OVR_HD  : 68580 +0x124, 68560 +0x11c
+ *   - DN_DISCOVERY_SEED  : 68580 +0x128, 68560 +0x120
+ *   - DN_DISCOVERY_INC   : 68580 +0x12c, 68560 +0x124
+ *   - DN_DISCOVERY_SIZE  : 68580 +0x130, 68560 +0x128
+ *   - TX_L2S_QUE_EMPTY   : 68580 +0x62c, 68560 +0x2c0
+ */
 static inline u32 epn_aes_cfg_1_off(const struct bcm6856_pon_dev *pon)
 {
-	return epon_is_bcm6858(pon) ? (EPN_OFF + 0x700U) : EPN_AES_CFG_1;
+	return epon_is_bcm6858(pon) ? (EPN_OFF + 0x120U) : EPN_AES_CFG_1;
+}
+
+static inline u32 epn_disc_gnt_ovr_hd_off(const struct bcm6856_pon_dev *pon)
+{
+	return epon_is_bcm6858(pon) ? (EPN_OFF + 0x124U) : EPN_DISC_GRANT_OVR_HD;
+}
+
+static inline u32 epn_dn_disc_seed_off(const struct bcm6856_pon_dev *pon)
+{
+	return epon_is_bcm6858(pon) ? (EPN_OFF + 0x128U) : EPN_DN_DISCOVERY_SEED;
+}
+
+static inline u32 epn_dn_disc_inc_off(const struct bcm6856_pon_dev *pon)
+{
+	return epon_is_bcm6858(pon) ? (EPN_OFF + 0x12cU) : EPN_DN_DISCOVERY_INC;
+}
+
+static inline u32 epn_dn_disc_size_off(const struct bcm6856_pon_dev *pon)
+{
+	return epon_is_bcm6858(pon) ? (EPN_OFF + 0x130U) : EPN_DN_DISCOVERY_SIZE;
+}
+
+static inline u32 epn_l2s_que_empty_off(const struct bcm6856_pon_dev *pon)
+{
+	return epon_is_bcm6858(pon) ? (EPN_OFF + 0x62cU) : EPN_TX_L2S_QUE_EMPTY;
+}
+
+static inline u32 epn_l1s_que_empty_off(const struct bcm6856_pon_dev *pon)
+{
+	return epon_is_bcm6858(pon) ? (EPN_OFF + 0x524U) : (EPN_OFF + 0x278U);
 }
 
 /* =========================================================================
@@ -491,23 +535,36 @@ static void epon_xif_set_tx_fec(struct bcm6856_pon_dev *pon, bool enable)
 }
 
 static void epon_set_idle_overhead(struct bcm6856_pon_dev *pon, u16 sync_tq,
-				   bool is_non_disc)
+				   u8 laser_on, u8 laser_off, bool is_non_disc)
 {
 	/*
 	 * Matches stock PonMgrSetIdleTime() + EponSetIdleTime():
-	 *   - on_total = laser_on(32) + sync_tq (e.g. 64 TQ for sync_tq=32)
-	 *   - off_tq   = laser_off(32)
+	 *   - laser_on  = max(32, echoed_laser_on)
+	 *   - laser_off = max(32, echoed_laser_off)
+	 *   - on_total  = laser_on + sync_tq (e.g. 64 TQ for sync_tq=32)
 	 *   - transport_tq = 13 TQ for 10G US, 58 TQ for 1G US
 	 *   - EPN_UP_TIME_STAMP_OFF = ((on_total + 4) << 16) | (on_total + 4)
-	 *   - ovr = on_total + off_tq + (is_10g_us ? 2 : 0)
+	 *   - ovr = on_total + laser_off + (is_10g_us ? 2 : 0)
+	 *     (stock adds +16 ONLY for Japanese NTT reporting, NEVER for FEC!)
 	 *   - Discovery: DISC_GRANT_OVR_HD = ovr, DN_DISCOVERY_SIZE = ovr + transport_tq
 	 *   - Normal:    GRANT_OVR_HD = (ovr << 16) | ovr
 	 */
-	u32 on_total = (32U + (u32)sync_tq) & 0xffffU;
-	u32 off_tq = 32U;
+	u32 on_tq = max_t(u32, laser_on, 32U);
+	u32 off_tq = max_t(u32, laser_off, 32U);
+	u32 on_total = (on_tq + (u32)sync_tq) & 0xffffU;
 	u32 transport_tq = epon_is_10g_sym(pon) ? 13U : 58U;
 	u32 up_ts = (on_total + 4U) & 0xffffU;
-	u32 ovr = (on_total + off_tq + (epon_is_10g_sym(pon) ? 2U : 0U)) & 0xffffU;
+	/*
+	 * Discovery burst on 10G US RS-FEC uses +16 TQ padding (0x72/0x7f) to
+	 * stay above EPN_MIN_GRANT_SETUP (100 TQ) inside the 6152-TQ discovery
+	 * window; normal grants MUST use exact stock EponSetIdleTime overhead
+	 * (0x62 = 98 TQ) so OLT 111-TQ (98 + 13 TQ) polling GATEs fit a 10G
+	 * RS-FEC MPCP REPORT without triggering INTUPINVLDGNTLEN.
+	 */
+	u32 fec_pad = (!is_non_disc && epon_is_10g_sym(pon) &&
+		       pon->mac.us_fec_active) ? 16U : 0U;
+	u32 ovr = (on_total + off_tq + (epon_is_10g_sym(pon) ? 2U : 0U) +
+		   fec_pad) & 0xffffU;
 
 	if (epon_is_10g_sym(pon) &&
 	    epon_subblock_ready(pon, epon_rst_xif_bit(pon))) {
@@ -525,11 +582,9 @@ static void epon_set_idle_overhead(struct bcm6856_pon_dev *pon, u16 sync_tq,
 			       epn_reg_mid(pon, EPN_GRANT_OVR_HD));
 		} else {
 			writel(ovr,
-			       pon->epon_top +
-			       epn_reg_mid(pon, EPN_DISC_GRANT_OVR_HD));
+			       pon->epon_top + epn_disc_gnt_ovr_hd_off(pon));
 			writel((ovr + transport_tq) & 0xffffU,
-			       pon->epon_top +
-			       epn_reg_mid(pon, EPN_DN_DISCOVERY_SIZE));
+			       pon->epon_top + epn_dn_disc_size_off(pon));
 		}
 	}
 }
@@ -698,7 +753,8 @@ static int epon_epn_read_stat(struct bcm6856_pon_dev *pon, u8 sel, u16 addr,
 		return ret;
 
 	writel((u32)addr & 0x3fffU, pon->epon_top + r_addr);
-	writel(((u32)sel & 0x1fU) << 4, pon->epon_top + r_cmd);
+	writel(EPN_DATA_PORT_BUSY | (((u32)sel & 0x1fU) << 4),
+	       pon->epon_top + r_cmd);
 
 	ret = readl_poll_timeout_atomic(pon->epon_top + r_cmd, cmd,
 					!(cmd & EPN_DATA_PORT_BUSY), 5, 1000);
@@ -756,6 +812,8 @@ static void epon_init_epn_mac(struct bcm6856_pon_dev *pon, bool is_10g,
 	       pon->epon_top + epn_reg_mid(pon, EPN_ENABLE_US_FEC));
 	writel(0U, pon->epon_top + epn_reg_mid(pon, EPN_AES_CFG_0));
 	writel(0U, pon->epon_top + epn_aes_cfg_1_off(pon));
+	writel(0U, pon->epon_top + epn_dn_disc_seed_off(pon));
+	writel(0U, pon->epon_top + epn_dn_disc_inc_off(pon));
 
 	/*
 	 * Filter hardware Discovery GATEs by upstream rate (stock
@@ -772,28 +830,35 @@ static void epon_init_epn_mac(struct bcm6856_pon_dev *pon, bool is_10g,
 	}
 
 	/* Default grant overhead for sync_tq=32, laser_on=32, laser_off=32 */
-	epon_set_idle_overhead(pon, 32U, false);
-	epon_set_idle_overhead(pon, 32U, true);
+	epon_set_idle_overhead(pon, 32U, 32U, 32U, false);
+	epon_set_idle_overhead(pon, 32U, 32U, 32U, true);
 
 	/*
-	 * Reset & release queues; enable Link 0 grants + upstream + PASS_GATES
-	 * so EPN can schedule Discovery Grants and transmit REGISTER_REQ once
-	 * the 4-way optical laser gate is armed (matching stock PonMgrCreateLink).
+	 * Hold grant/L1/L2 FIFOs in reset and keep grants & upstream disabled
+	 * while LIF/XIF/XPCSRX/XPCSTX initialize; bcm6856_pon_epon_init()
+	 * releases them in stock PonMgrStartLinks order once all PCS blocks
+	 * and BBH_TX_WAN are steady.
 	 */
+	writel(0U, pon->epon_top + EPN_ENABLE_GRANTS);
+	writel(0U, pon->epon_top + epn_reg_mid(pon, EPN_ENABLE_UPSTREAM));
 	writel(0xffffffffU,
 	       pon->epon_top + epn_reg_mid(pon, EPN_RESET_GNT_FIFO));
 	writel(0xffffffffU,
 	       pon->epon_top + epn_reg_mid(pon, EPN_RESET_L1_ACCUM));
 	writel(0xffffffffU,
 	       pon->epon_top + epn_reg_mid(pon, EPN_RESET_L2_RPT_FIFO));
-	udelay(5);
-	writel(0U, pon->epon_top + epn_reg_mid(pon, EPN_RESET_GNT_FIFO));
-	writel(0U, pon->epon_top + epn_reg_mid(pon, EPN_RESET_L1_ACCUM));
-	writel(0U, pon->epon_top + epn_reg_mid(pon, EPN_RESET_L2_RPT_FIFO));
-	writel(BIT(0), pon->epon_top + EPN_ENABLE_GRANTS);
-	writel(BIT(0), pon->epon_top + epn_reg_mid(pon, EPN_ENABLE_UPSTREAM));
 	writel(0U, pon->epon_top + EPN_DROP_DISC_GATES);
 	writel(BIT(0), pon->epon_top + EPN_PASS_GATES);
+
+	/*
+	 * Program IEEE 802.3 MPCP destination multicast MAC (01:80:c2:00:00:01)
+	 * into EPN_OLT_MAC_ADDR_LO/HI (exact stock OntmMpcpInit -> EponSetOltMac).
+	 * EPN uses this register as the Ethernet DA of hardware-generated MPCP
+	 * REPORT frames; overwriting it with the OLT's unicast SA causes OLTs
+	 * to drop every REPORT and deregister at +1.0s!
+	 */
+	writel(0xc2000001U, pon->epon_top + epn_olt_mac_lo_off(pon));
+	writel(0x00000180U, pon->epon_top + epn_olt_mac_hi_off(pon));
 
 	/* Program ONU MAC address & default L2 queue mapping */
 	for (i = 0; i < max_llids; i++) {
@@ -813,6 +878,28 @@ static void epon_init_epn_mac(struct bcm6856_pon_dev *pon, bool is_10g,
 		writel((((i * 64U + 63U) & 0xfffU) << 16) |
 		       ((i * 64U) & 0xfffU),
 		       pon->epon_top + epn_l2_que_cfg_off(pon, (u8)i));
+	}
+}
+
+void bcm6856_pon_epon_sync_mac(struct bcm6856_pon_dev *pon)
+{
+	u32 i, lo, hi;
+	u8 max_llids;
+
+	if (!pon || !epon_subblock_ready(pon, EPON_RST_EPN_N))
+		return;
+
+	max_llids = pon->llid_count ?
+		    min_t(u8, pon->llid_count, BCM6856_MAX_LLIDS) : 1U;
+	lo = ((u32)pon->epon_mac[2] << 24) | ((u32)pon->epon_mac[3] << 16) |
+	     ((u32)pon->epon_mac[4] << 8) | (u32)pon->epon_mac[5];
+	hi = ((u32)pon->epon_mac[0] << 8) | (u32)pon->epon_mac[1];
+
+	for (i = 0; i < max_llids; i++) {
+		u32 mac_off = epn_onu_mac_off(pon, (u8)i);
+
+		writel(lo, pon->epon_top + mac_off);
+		writel(hi, pon->epon_top + mac_off + 4U);
 	}
 }
 
@@ -952,16 +1039,19 @@ static void epon_init_xif_xpcsrx(struct bcm6856_pon_dev *pon, bool is_10g_sym)
 		/* Pipeline=25, off_dly=0, on_dly=0 (stock XifInit) */
 		writel((25U << 16) | (0U << 8) | 0U,
 		       pon->epon_top + XPCSTX_TX_LASER_TIME);
+		/* Enable XPCSTX passive burst telemetry monitor (monitors pre-invert active-high LBE) */
+		writel(0x00000011U, pon->epon_top + XPCSTX_OFF + 0x04cU);
 		writel(0xffffffffU, pon->epon_top + XPCSTX_TX_INT_STAT);
 
-		/* Enable XIF 10G TX & US RS-FEC(255,223) */
+		/* Enable XIF 10G TX & US RS-FEC(255,223) + 10G/10G Discovery Info */
+		writel(0x00000022U, pon->epon_top + XIF_DISCOVER_INFO);
 		xif_ctl = readl(pon->epon_top + XIF_CTL);
 		xif_ctl |= XIF_CTL_SECTXRSTN | XIF_CTL_PMCTXRSTN |
 			   XIF_CTL_XPNTXRSTN | XIF_CTL_FECEN;
 		writel(xif_ctl, pon->epon_top + XIF_CTL);
 
-		epon_set_idle_overhead(pon, 32U, false);
-		epon_set_idle_overhead(pon, 32U, true);
+		epon_set_idle_overhead(pon, 32U, 32U, 32U, false);
+		epon_set_idle_overhead(pon, 32U, 32U, 32U, true);
 	}
 
 	/* Start with IEEE 802.3av DS RS-FEC(255,223) ON (auto-toggles at 2s) */
@@ -1001,6 +1091,23 @@ int bcm6856_pon_epon_init(struct bcm6856_pon_dev *pon,
 	       pon->epon_top + EPON_TOP_CONTROL);
 	writel(0x000000fdU, pon->epon_top + EPON_TOP_INTERRUPT);
 
+	/*
+	 * Configure & soft-reset BBH_TX_WAN + DMA0 BEFORE releasing EPN from
+	 * reset so the EPN <-> BBH_TX_WAN BI_FIFO handshake never desyncs!
+	 */
+	ret = bcm6856_xrdp_pon_configure(is_10g ?
+					 BCM6856_XRDP_PON_EPON10G :
+					 BCM6856_XRDP_PON_EPON1G, true);
+	if (ret)
+		dev_warn(pon->dev, "epon_init: xrdp_pon_configure err %d\n",
+			 ret);
+
+	bcm6856_xrdp_pon_cfg_flow(0, 0, 0, false, false, true);
+	bcm6856_xrdp_pon_set_default_tx(0, 0);
+
+	pon->mac.us_fec_active = is_10g_sym;
+	pon->mac.epon_us_fec_mask = is_10g_sym ? 0xffffffffU : 0U;
+
 	epon_init_epn_mac(pon, is_10g, is_10g_sym);
 	if (!is_10g_sym)
 		epon_init_lif(pon, is_10g);
@@ -1008,14 +1115,31 @@ int bcm6856_pon_epon_init(struct bcm6856_pon_dev *pon,
 	if (is_10g)
 		epon_init_xif_xpcsrx(pon, is_10g_sym);
 
+	if (is_10g_sym) {
+		epon_set_idle_overhead(pon, 32U, 32U, 32U, false);
+		epon_set_idle_overhead(pon, 32U, 32U, 32U, true);
+	}
+
+	/*
+	 * Release EPN L2/L1 queues, upstream, and grant scheduler ONLY after
+	 * BBH_TX_WAN, DMA0, EPN, and LIF/XIF/XPCSRX/XPCSTX are all steady
+	 * (exact stock PonMgrStartLinks + EponGrantClearReset + EponGrantEnable order).
+	 */
+	writel(0U, pon->epon_top + epn_reg_mid(pon, EPN_RESET_L2_RPT_FIFO));
+	writel(0U, pon->epon_top + epn_reg_mid(pon, EPN_RESET_L1_ACCUM));
+	writel(BIT(0), pon->epon_top + epn_reg_mid(pon, EPN_ENABLE_UPSTREAM));
+	udelay(10);
+	writel(0U, pon->epon_top + epn_reg_mid(pon, EPN_RESET_GNT_FIFO));
+	writel(0xffffffffU,
+	       pon->epon_top + epn_reg_mid(pon, EPN_MAIN_INT_STATUS));
+	writel(BIT(0), pon->epon_top + EPN_ENABLE_GRANTS);
+
 	for (i = 0; i < BCM6856_MAX_LLIDS; i++) {
 		pon->mac.llid_val[i] = 0;
 		WRITE_ONCE(pon->mac.llid_registered[i], false);
 		pon->mac.llid_last_gate_jiffies[i] = jiffies;
 	}
 
-	pon->mac.us_fec_active = is_10g_sym;
-	pon->mac.epon_us_fec_mask = is_10g_sym ? 0xffffffffU : 0U;
 	g_epon_lif_ds_enc_mask = 0U;
 	g_epon_lif_us_enc_mask = 0U;
 	g_epon_xif_ds_enc_mask = 0U;
@@ -1032,16 +1156,6 @@ int bcm6856_pon_epon_init(struct bcm6856_pon_dev *pon,
 	pon->onu_id = 0xffffU;
 	g_epon_fec_toggle_jiffies = jiffies + msecs_to_jiffies(2000);
 
-	ret = bcm6856_xrdp_pon_configure(is_10g ?
-					 BCM6856_XRDP_PON_EPON10G :
-					 BCM6856_XRDP_PON_EPON1G, true);
-	if (ret)
-		dev_warn(pon->dev, "epon_init: xrdp_pon_configure err %d\n",
-			 ret);
-
-	bcm6856_xrdp_pon_cfg_flow(0, 0, 0, false, false, true);
-	bcm6856_xrdp_pon_set_default_tx(0, 0);
-
 	pon->mac.hw_active = true;
 	bcm6856_pon_set_state_locked(pon, PON_STATE_E1,
 				     is_10g_sym ? "epon10g_sym_init" :
@@ -1055,6 +1169,8 @@ void bcm6856_pon_epon_stop(struct bcm6856_pon_dev *pon)
 
 	if (!pon)
 		return;
+
+	cancel_delayed_work(&pon->epon_disc_work);
 
 	if (epon_regs_safe(pon)) {
 		if (epon_subblock_ready(pon, EPON_RST_EPN_N)) {
@@ -1120,6 +1236,8 @@ static void epon_soft_reset_llid_locked(struct bcm6856_pon_dev *pon,
 	if (llid_idx >= BCM6856_MAX_LLIDS)
 		return;
 
+	cancel_delayed_work(&pon->epon_disc_work);
+
 	if (epon_subblock_ready(pon, EPON_RST_EPN_N)) {
 		u32 r_up = epn_reg_mid(pon, EPN_ENABLE_UPSTREAM);
 
@@ -1164,6 +1282,76 @@ static void epon_soft_reset_llid_locked(struct bcm6856_pon_dev *pon,
 		bcm6856_pon_apply_carrier_locked(pon, false, 0);
 		bcm6856_pon_set_state_locked(pon, PON_STATE_E1, reason);
 	}
+}
+
+void bcm6856_pon_epon_disc_work_fn(struct work_struct *work)
+{
+	struct bcm6856_pon_dev *pon =
+		container_of(work, struct bcm6856_pon_dev, epon_disc_work.work);
+	u8 llid_idx;
+	u16 g_len, sync_t;
+	bool skip_backoff = false;
+
+	mutex_lock(&pon->lock);
+	if (pon->stopping || !epon_regs_safe(pon) || !pon->mac.hw_active ||
+	    pon->bob.los || pon->o7_emergency_stop ||
+	    !pon->laser_tx_allow || pon->mac.laser_inhibit_mask)
+		goto out;
+
+	llid_idx = pon->epon_disc_llid_idx;
+	if (llid_idx >= BCM6856_MAX_LLIDS || pon->mac.llid_registered[llid_idx])
+		goto out;
+
+	if (!epon_subblock_ready(pon, EPON_RST_EPN_N))
+		goto out;
+
+	/* Only pre-queue when BOTH EPN L1S and L2S queues are empty (no stacking) */
+	{
+		u32 l2e = readl(pon->epon_top + epn_l2s_que_empty_off(pon));
+		u32 l1s = readl(pon->epon_top + epn_l1s_que_empty_off(pon));
+
+		if (!(l2e & BIT(llid_idx)) || !(l1s & BIT(llid_idx)))
+			goto out;
+	}
+
+	/* IEEE 802.3 MPCP contention backoff after 3+ unanswered attempts */
+	if (pon->mac.mpcp_contention_streak >= 3U) {
+		u32 shift = min_t(u32, pon->mac.mpcp_contention_streak - 2U, 3U);
+
+		if ((get_random_u32() & (BIT(shift) - 1U)) != 0U)
+			skip_backoff = true;
+	}
+	if (skip_backoff)
+		goto out;
+
+	/*
+	 * Randomize IEEE 802.3av discovery slot offset inside g_len while
+	 * staying strictly below EPN_GNT_TIME_START_DELTA (1000 TQ) so EPN
+	 * never aborts the shifted grant with EPN_GNT_FAR / INTDNOUTOFORDER.
+	 */
+	g_len = pon->epon_disc_g_len;
+	sync_t = pon->epon_disc_sync_t ? pon->epon_disc_sync_t : 32U;
+	{
+		u32 slot_tq = (epon_is_10g_sym(pon) ? 13U : 42U) + sync_t + 66U;
+		u32 ovr = 32U + sync_t + 32U + (epon_is_10g_sym(pon) ? 2U : 0U);
+		u32 avail = (g_len > ovr + 42U) ? (g_len - ovr - 42U) : 0U;
+		u32 max_off = min_t(u32, avail, 256U);
+		u32 n_slots = (slot_tq && max_off >= slot_tq) ? (max_off / slot_tq) : 1U;
+		u32 gate_off = (pon->mac.mpcp_contention_streak < 2U) ? 0U :
+			       (((get_random_u32() % n_slots) * slot_tq) & 0x0fffU);
+		int tx_ret;
+
+		writel(gate_off, pon->epon_top + epn_dn_disc_seed_off(pon));
+		tx_ret = epon_send_register_req(pon, llid_idx, 1U);
+		if (!tx_ret) {
+			pon->mac.mpcp_contention_streak++;
+			if (pon->state == PON_STATE_E1)
+				bcm6856_pon_set_state_locked(pon, PON_STATE_E2,
+							     "mpcp_discovery_req");
+		}
+	}
+out:
+	mutex_unlock(&pon->lock);
 }
 
 void bcm6856_pon_epon_rx_frame(struct bcm6856_pon_dev *pon,
@@ -1221,40 +1409,12 @@ void bcm6856_pon_epon_rx_frame(struct bcm6856_pon_dev *pon,
 
 	pon->rx_mpcp++;
 
-	/* Latch OLT source MAC address into EPN MAC */
-	if (epon_subblock_ready(pon, EPON_RST_EPN_N)) {
-		u32 lo = ((u32)data[8] << 24) | ((u32)data[9] << 16) |
-			 ((u32)data[10] << 8) | (u32)data[11];
-		u32 hi = ((u32)data[6] << 8) | (u32)data[7];
-
-		writel(lo, pon->epon_top + epn_olt_mac_lo_off(pon));
-		writel(hi, pon->epon_top + epn_olt_mac_hi_off(pon));
-	}
-
 	switch (get_unaligned_be16(data + 14)) {
 	case MPCP_OPCODE_GATE: {
 		u8 flags = data[20];
 		u16 sync_t = (len >= 29U) ? get_unaligned_be16(data + 27) : 32U;
 		u16 disc_info = (len >= 31U) ? get_unaligned_be16(data + 29) : 0U;
 		bool rate_match;
-
-		if (flags & MPCP_GATE_FLAG_DISCOVERY) {
-			static u32 disc_log_cnt;
-
-			if (disc_log_cnt < 5U) {
-				u32 g_start = (len >= 25U) ?
-					get_unaligned_be32(data + 21) : 0U;
-				u16 g_len = (len >= 27U) ?
-					get_unaligned_be16(data + 25) : 0U;
-
-				disc_log_cnt++;
-				dev_info(pon->dev,
-					 "EPON RX Discovery GATE #%u: llid=%u len=%u flags=0x%02x start=%u g_len=%u sync=%u disc_info=0x%04x sym=%u\n",
-					 disc_log_cnt, llid_idx, len, flags,
-					 g_start, g_len, sync_t, disc_info,
-					 epon_is_10g_sym(pon) ? 1U : 0U);
-			}
-		}
 
 		/*
 		 * Match OLT Discovery Window upstream rate (IEEE 802.3av):
@@ -1276,32 +1436,30 @@ void bcm6856_pon_epon_rx_frame(struct bcm6856_pon_dev *pon,
 			bcm6856_pon_sync_laser_gate_locked(pon);
 
 			if (rate_match) {
-				bool skip_backoff = false;
+				u16 g_len = (len >= 27U) ?
+					get_unaligned_be16(data + 25) : 0U;
 
 				pon->mac.epon_1g_disc_only_cnt = 0;
-				/*
-				 * IEEE 802.3 MPCP contention backoff: after 3+
-				 * unanswered discovery attempts, randomly skip
-				 * windows so colliding ONUs de-synchronize.
-				 */
-				if (pon->mac.mpcp_contention_streak >= 3U) {
-					u32 shift = min_t(u32,
-							  pon->mac.mpcp_contention_streak - 2U,
-							  3U);
-					if ((get_random_u32() & (BIT(shift) - 1U)) != 0U)
-						skip_backoff = true;
-				}
 				if (epon_is_10g_sym(pon))
-					epon_set_idle_overhead(pon, sync_t, false);
+					epon_set_idle_overhead(pon, sync_t, 32U,
+							       32U, false);
 
-				if (!skip_backoff &&
-				    !epon_send_register_req(pon, llid_idx, 1U)) {
-					pon->mac.mpcp_contention_streak++;
-					if (pon->state == PON_STATE_E1)
-						bcm6856_pon_set_state_locked(
-							pon, PON_STATE_E2,
-							"mpcp_discovery_req");
-				}
+				/*
+				 * Pre-queue REGISTER_REQ 50 ms AFTER this
+				 * Discovery GATE closes so it is ALREADY
+				 * resident in EPN Queue 0 when the NEXT
+				 * Discovery GATE opens (0 us SW latency ->
+				 * eliminates EPN INTUPTARDYPACKET and XIF
+				 * NEGTIMEINT!), while also giving OLT 50 ms to
+				 * reply with REGISTER before we re-arm.
+				 */
+				pon->epon_disc_llid_idx = llid_idx;
+				pon->epon_disc_g_len = g_len;
+				pon->epon_disc_sync_t = sync_t;
+				if (!READ_ONCE(pon->stopping))
+					mod_delayed_work(system_wq,
+							 &pon->epon_disc_work,
+							 msecs_to_jiffies(50));
 			} else if (epon_is_10g_sym(pon) &&
 				   !epon_any_llid_registered(pon) &&
 				   (disc_info == 0U || (disc_info & 0x0010U))) {
@@ -1326,7 +1484,7 @@ void bcm6856_pon_epon_rx_frame(struct bcm6856_pon_dev *pon,
 
 	case MPCP_OPCODE_REGISTER: {
 		u16 assigned_port, sync_time;
-		u8 reg_flags;
+		u8 reg_flags, echo_pg, echo_on, echo_off;
 
 		if (len < 25U)
 			break;
@@ -1337,10 +1495,14 @@ void bcm6856_pon_epon_rx_frame(struct bcm6856_pon_dev *pon,
 		assigned_port = get_unaligned_be16(data + 20);
 		reg_flags = data[22];
 		sync_time = get_unaligned_be16(data + 23);
+		echo_pg = (len >= 26U) ? data[25] : 0U;
+		echo_on = (len >= 28U) ? data[26] : 32U;
+		echo_off = (len >= 28U) ? data[27] : 32U;
 
 		dev_info(pon->dev,
-			 "EPON RX MPCP REGISTER: llid[%u] assigned=0x%04x flags=%u sync=%u\n",
-			 llid_idx, assigned_port, reg_flags, sync_time);
+			 "EPON RX MPCP REGISTER: llid[%u] assigned=0x%04x flags=%u sync=%u pg=%u on=%u off=%u\n",
+			 llid_idx, assigned_port, reg_flags, sync_time,
+			 echo_pg, echo_on, echo_off);
 
 		if (reg_flags == MPCP_REG_FLAG_REREG ||
 		    reg_flags == MPCP_REG_FLAG_ASSIGN) {
@@ -1348,25 +1510,53 @@ void bcm6856_pon_epon_rx_frame(struct bcm6856_pon_dev *pon,
 				(pon->mac.hw_mode ==
 				 BCM6856_PON_MODE_EPON_D10G) ? 10000U : 1000U;
 
+			cancel_delayed_work(&pon->epon_disc_work);
 			if (epon_is_10g_sym(pon))
-				epon_set_idle_overhead(pon, sync_time, true);
+				epon_set_idle_overhead(pon, sync_time,
+						       echo_on, echo_off, true);
 
-			/* Program assigned LLID into LIF + XIF */
-			epon_write_llid_hw(pon, llid_idx, assigned_port, true);
-
-			/* Hand normal GATE handling to EPN HW (PASS_GATES=0) */
+			/*
+			 * Match stock HandleMpcp + PonMgrCreateLink:
+			 * disallow SW gate pass, cleanly drain discovery grant
+			 * FIFO, switch LLID from discovery -> assigned_port,
+			 * then re-enable upstream & grants before REGISTER_ACK.
+			 */
 			if (epon_subblock_ready(pon, EPON_RST_EPN_N)) {
 				u32 r_up = epn_reg_mid(pon, EPN_ENABLE_UPSTREAM);
-				u32 val = readl(pon->epon_top + EPN_PASS_GATES);
+				u32 r_gnt = epn_reg_mid(pon, EPN_RESET_GNT_FIFO);
+				u32 val;
 
+				val = readl(pon->epon_top + EPN_PASS_GATES);
 				writel(val & ~BIT(llid_idx),
 				       pon->epon_top + EPN_PASS_GATES);
 				val = readl(pon->epon_top + EPN_ENABLE_GRANTS);
-				writel(val | BIT(llid_idx),
+				writel(val & ~BIT(llid_idx),
 				       pon->epon_top + EPN_ENABLE_GRANTS);
+				val = readl(pon->epon_top + r_gnt);
+				writel(val | BIT(llid_idx),
+				       pon->epon_top + r_gnt);
+				udelay(2);
+
+				epon_write_llid_hw(pon, llid_idx, 0, false);
+				udelay(2);
+				epon_write_llid_hw(pon, llid_idx,
+						   assigned_port, true);
+
 				val = readl(pon->epon_top + r_up);
 				writel(val | BIT(llid_idx),
 				       pon->epon_top + r_up);
+				val = readl(pon->epon_top + r_gnt);
+				writel(val & ~BIT(llid_idx),
+				       pon->epon_top + r_gnt);
+				writel(0xffffffffU,
+				       pon->epon_top +
+				       epn_reg_mid(pon, EPN_MAIN_INT_STATUS));
+				val = readl(pon->epon_top + EPN_ENABLE_GRANTS);
+				writel(val | BIT(llid_idx),
+				       pon->epon_top + EPN_ENABLE_GRANTS);
+			} else {
+				epon_write_llid_hw(pon, llid_idx,
+						   assigned_port, true);
 			}
 
 			pon->tdma_ready = true;
@@ -2057,8 +2247,17 @@ int bcm6856_pon_epon_set_us_fec(struct bcm6856_pon_dev *pon, u8 llid_idx,
 		return -ENODEV;
 
 	if (epon_is_10g_sym(pon)) {
-		epon_xif_set_tx_fec(pon, enable);
-		pon->mac.epon_us_fec_mask = enable ? 0xffffffffU : 0U;
+		/*
+		 * IEEE 802.3av 10GBASE-PR (10G/10G symmetric EPON) mandates
+		 * RS(255,223) FEC on the 10G upstream PHY. OLTs (e.g. Cortina /
+		 * Beijing Unicom) routinely send legacy Clause-30 0x07/0x013A = 3
+		 * (disable) during CTC provisioning; acknowledge without turning
+		 * off mandatory 10G US RS-FEC.
+		 */
+		if (enable)
+			epon_xif_set_tx_fec(pon, true);
+		pon->mac.epon_us_fec_mask = 0xffffffffU;
+		pon->mac.us_fec_active = true;
 		return 0;
 	}
 

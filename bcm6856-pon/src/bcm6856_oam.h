@@ -105,6 +105,7 @@ struct oam_state {
 	/* CTC Extended Discovery */
 	uint8_t ctc_version;
 	bool ctc_disc_done;
+	bool ctc_std_offered;  /* true when OLT list offered standard CTC (0x30/0x21/...) */
 	uint8_t ctc_prov_mask; /* bits 0..4 for 0xC1..0xC5 advertised by OLT */
 
 	/* 3-Mode Auth Matrix */

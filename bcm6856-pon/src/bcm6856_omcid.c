@@ -489,6 +489,24 @@ static bool write_sysfs_str(const char *path, const char *val)
 	return n == (ssize_t)strlen(val);
 }
 
+static bool read_sysfs_str(const char *path, char *buf, size_t cap)
+{
+	int fd;
+	ssize_t n;
+
+	if (!buf || cap < 2u)
+		return false;
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	n = read(fd, buf, cap - 1u);
+	close(fd);
+	if (n < 0)
+		return false;
+	buf[n] = '\0';
+	return true;
+}
+
 static void write_status_json(const struct daemon_ctx *d, bool running)
 {
 	char tmp[256];
@@ -1413,14 +1431,25 @@ static bool selftest_oam_suite(bool *t_disc, bool *t_fe, bool *t_hw_loid,
 	oam.last_rx_ms = 1000ULL;
 	{
 		static const uint8_t probe_05[] = { 0x03, 0x00, 0x50, 0xFE, 0x11, 0x11, 0x11, 0x05, 0x01 };
+		static const uint8_t probe_05_loid[] = {
+			0x03, 0x00, 0x50, 0xFE, 0x11, 0x11, 0x11, 0x05, 0x01, 0x00, 0x01, 0x01
+		};
 		static const uint8_t reset_c9[] = { 0x03, 0x00, 0x50, 0xFE, 0x11, 0x11, 0x11, 0x03, 0xC9, 0x00, 0x01, 0x00, 0x00 };
 		static const uint8_t set_c7[] = { 0x03, 0x00, 0x50, 0xFE, 0x11, 0x11, 0x11, 0x03, 0xC7, 0x00, 0x12, 0x01, 0x00, 0x00 };
 
-		/* Probing 05 01 -> 60B NAK [OUI 05 02 00 02 02 01] */
+		/* Unsupported / bare non-LOID probe -> 60B NAK [OUI 05 02 00 02 02 01] */
 		rx_len = build_oam_eth(rx, olt_mac, probe_05, sizeof(probe_05));
-		*t_nak = oam_process_frame(&oam, rx, rx_len, 1100, tx, sizeof(tx), &tx_len) &&
-			 tx_len == 60u &&
-			 memcmp(&tx[18], "\x11\x11\x11\x05\x02\x00\x02\x02\x01", 9) == 0;
+		bool nak_ok = oam_process_frame(&oam, rx, rx_len, 1100, tx, sizeof(tx), &tx_len) &&
+			      tx_len == 60u &&
+			      memcmp(&tx[18], "\x11\x11\x11\x05\x02\x00\x02\x02\x01", 9) == 0;
+
+		/* Probing 05 01 00 01 01 on pure-MAC line -> 62B empty-LOID reply (NOT NAK!), stays OAM_AUTH_NONE */
+		rx_len = build_oam_eth(rx, olt_mac, probe_05_loid, sizeof(probe_05_loid));
+		bool empty_ok = oam_process_frame(&oam, rx, rx_len, 1150, tx, sizeof(tx), &tx_len) &&
+				tx_len == 62u &&
+				memcmp(&tx[18], "\x11\x11\x11\x05\x02\x00\x25\x01", 8) == 0 &&
+				oam.auth_state == OAM_AUTH_NONE;
+		*t_nak = nak_ok && empty_ok;
 
 		/* ResetONU 0xC9 MUST NOT count towards 3-SET */
 		rx_len = build_oam_eth(rx, olt_mac, reset_c9, sizeof(reset_c9));
@@ -3208,12 +3237,25 @@ static int run_daemon(struct daemon_ctx *d)
 								uint8_t f_llid = 0;
 								bool f_en = false;
 								if (oam_consume_fec_update(&d->oam, &f_llid, &f_en)) {
-									char fcmd[48];
-									snprintf(fcmd, sizeof(fcmd),
-										 "epon_fec %u %u\n",
-										 (unsigned int)f_llid,
-										 f_en ? 1u : 0u);
-									(void)write_sysfs_str(SYSFS_DATAPATH_CTL, fcmd);
+									bool skip_10g_off = false;
+									if (!f_en) {
+										char mbuf[32] = "", sbuf[2048] = "";
+										if (read_sysfs_str("/sys/kernel/bcm6856_pon/active_mode",
+												   mbuf, sizeof(mbuf)) &&
+										    strncmp(mbuf, "epon-d10g", 9) == 0 &&
+										    read_sysfs_str("/sys/kernel/bcm6856_pon/status",
+												   sbuf, sizeof(sbuf)) &&
+										    strstr(sbuf, "10g_sym") != NULL)
+											skip_10g_off = true;
+									}
+									if (!skip_10g_off) {
+										char fcmd[48];
+										snprintf(fcmd, sizeof(fcmd),
+											 "epon_fec %u %u\n",
+											 (unsigned int)f_llid,
+											 f_en ? 1u : 0u);
+										(void)write_sysfs_str(SYSFS_DATAPATH_CTL, fcmd);
+									}
 								}
 							}
 							/* Apply OAM DBA (0x0A) thresholds to EPN hardware */

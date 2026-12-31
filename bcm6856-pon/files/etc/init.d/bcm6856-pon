@@ -64,12 +64,13 @@ start_service() {
 
 	# Step 3: Laser remains strictly OFF unless UCI laser_tx_enable=1; if armed,
 	# run a procd-managed one-shot instance guarded by STOP_SENTINEL under flock()
-	# so stop_service() kills it and can never be raced by a stale apply.
+	# that waits for passive wantypedet / downstream TDMA sync (up to 60s) before
+	# asserting laser_tx_allow=1, without resetting mode or bypassing any kernel interlock.
 	if [ "$laser_tx_enable" = "1" ] && [ -x "$PON_CTL" ]; then
 		procd_open_instance laser_arm
 		procd_set_param command /bin/sh -c \
-			'sleep 2; exec 9>"$1"; flock -x 9 2>/dev/null || exit 0; [ ! -f "$2" ] && "$3" apply >/dev/null 2>&1 || true' \
-			_ "$LASER_LOCK" "$STOP_SENTINEL" "$PON_CTL"
+			'LOCK="$1"; STOP="$2"; i=0; while [ "$i" -lt 30 ]; do sleep 2; i=$((i + 1)); [ -f "$STOP" ] && exit 0; [ -w /sys/kernel/bcm6856_pon/laser_tx_allow ] || continue; if grep -q "^tdma_ready=1$" /sys/kernel/bcm6856_pon/status 2>/dev/null && grep -q "^los=0$" /sys/kernel/bcm6856_pon/status 2>/dev/null; then ( exec 9>"$LOCK"; flock -x 9 2>/dev/null || exit 0; [ ! -f "$STOP" ] && printf "1\n" > /sys/kernel/bcm6856_pon/laser_tx_allow 2>/dev/null ) && exit 0; fi; done; exit 0' \
+			_ "$LASER_LOCK" "$STOP_SENTINEL"
 		procd_close_instance
 	fi
 }
