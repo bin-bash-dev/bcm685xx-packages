@@ -37,6 +37,7 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/jiffies.h>
+#include <linux/of.h>
 #include <linux/random.h>
 #include <linux/string.h>
 #include <linux/unaligned.h>
@@ -194,6 +195,7 @@ static inline u32 epon_rst_xpcsrx_bit(const struct bcm6856_pon_dev *pon)
 #define LIF_MPCP_TIME			(LIF_OFF + 0x08cU)
 #define LIF_LASER_ON_DELTA		(LIF_OFF + 0x094U)
 #define LIF_LASER_OFF_IDLE		(LIF_OFF + 0x098U)
+#define LIF_FEC_INIT_IDLE		(LIF_OFF + 0x09cU)
 #define LIF_SEC_UP_MPCP_OFF		(LIF_OFF + 0x0b4U)
 #define LIF_FEC_PER_LLID		(LIF_OFF + 0x0b8U)
 #define LIF_RX_LINE_CODE_ERR		(LIF_OFF + 0x0bcU)
@@ -346,6 +348,13 @@ static inline bool epon_is_10g_sym(const struct bcm6856_pon_dev *pon)
 {
 	return pon && pon->mac.hw_mode == BCM6856_PON_MODE_EPON_D10G &&
 	       pon_epon_10g_is_sym(pon);
+}
+
+static bool tewa_asym(const struct bcm6856_pon_dev *pon)
+{
+	return pon->soc && pon->soc->soc_id == BCM685XX_PON_SOC_6856 &&
+	       pon->mac.hw_mode == BCM6856_PON_MODE_EPON_D10G &&
+	       !epon_is_10g_sym(pon) && of_machine_is_compatible("tianyi,tewa-1108v");
 }
 
 /*
@@ -566,11 +575,18 @@ static void epon_set_idle_overhead(struct bcm6856_pon_dev *pon, u16 sync_tq,
 	u32 ovr = (on_total + off_tq + (epon_is_10g_sym(pon) ? 2U : 0U) +
 		   fec_pad) & 0xffffU;
 
-	if (epon_is_10g_sym(pon) &&
+	if ((epon_is_10g_sym(pon) || tewa_asym(pon)) &&
 	    epon_subblock_ready(pon, epon_rst_xif_bit(pon))) {
 		writel(on_total,
 		       pon->epon_top + (is_non_disc ? XIF_GNT_OVERHEAD :
 						      XIF_DISCOVER_OVERHEAD));
+	}
+	/* Stock PonMgrSetIdleTime also updates the upstream LIF on 10G/1G. */
+	if (tewa_asym(pon) && epon_subblock_ready(pon, EPON_RST_LIF_N)) {
+		writel((on_total << 16) | (off_tq | 0x80U),
+		       pon->epon_top + LIF_LASER_OFF_IDLE);
+		writel(on_total, pon->epon_top + LIF_FEC_INIT_IDLE);
+		writel(on_total + 4U, pon->epon_top + LIF_SEC_UP_MPCP_OFF);
 	}
 
 	if (epon_subblock_ready(pon, EPON_RST_EPN_N)) {
@@ -931,11 +947,12 @@ static void epon_init_lif(struct bcm6856_pon_dev *pon, bool is_10g_asym)
 	       pon->epon_top + LIF_FEC_CONTROL);
 	writel(0U, pon->epon_top + LIF_FEC_PER_LLID);
 
-	/* Laser burst on/off timing defaults (32 TQ = 512 ns) */
-	writel(32U, pon->epon_top + LIF_LASER_ON_DELTA);
-	writel((32U << 16) | (32U | 0x80U),
-	       pon->epon_top + LIF_LASER_OFF_IDLE);
-	writel(36U, pon->epon_top + LIF_SEC_UP_MPCP_OFF);
+	if (!tewa_asym(pon)) {
+		writel(32U, pon->epon_top + LIF_LASER_ON_DELTA);
+		writel((32U << 16) | (32U | 0x80U),
+		       pon->epon_top + LIF_LASER_OFF_IDLE);
+		writel(36U, pon->epon_top + LIF_SEC_UP_MPCP_OFF);
+	}
 
 	/* Release security sub-block resets; never encrypt MPCP/OAM */
 	writel(LIF_SEC_UPRSTN_PRE | LIF_SEC_DNRSTN_PRE |
@@ -1115,7 +1132,7 @@ int bcm6856_pon_epon_init(struct bcm6856_pon_dev *pon,
 	if (is_10g)
 		epon_init_xif_xpcsrx(pon, is_10g_sym);
 
-	if (is_10g_sym) {
+	if (is_10g_sym || tewa_asym(pon)) {
 		epon_set_idle_overhead(pon, 32U, 32U, 32U, false);
 		epon_set_idle_overhead(pon, 32U, 32U, 32U, true);
 	}
